@@ -3,12 +3,19 @@ name = "tbtools"
 version = "0.8.0"
 edition = "2024"
 
+[features]
+default = []
+# Enables the BPF based tbtune tool. This needs clang (with BPF target
+# support) and libelf development files to be installed.
+bpf = ["dep:libbpf-rs", "dep:libbpf-cargo"]
+
 [dependencies]
 nu-ansi-term = "0.50"
 clap = { version = "4.0", features = ["derive"] }
 csv = "1.3.0"
 cursive = { version = "0.21.1", default-features = false, features = ["crossterm-backend"] }
 include_dir = { version = "0.7.3", features = ["glob"] }
+libbpf-rs = { version = "0.26.1", optional = true }
 nix = { version = "0.31.2", features = ["ioctl", "mount", "poll", "time", "user"] }
 num-traits = "0.2.15"
 rand = "0.9.3"
@@ -19,3 +26,11 @@ uuid = "1.7.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 udev = "0.9.0"
+
+[build-dependencies]
+libbpf-cargo = { version = "0.26.1", optional = true }
+
+[[bin]]
+name = "tbtune"
+path = "src/bin/tbtune.rs"
+required-features = ["bpf"]

@@ -2,6 +2,7 @@
 # Copyright (C) 2023, Intel Corporation
 
 CARGO = cargo
+CLANG = clang
 INSTALL = install
 LN = ln
 RM = rm
@@ -13,6 +14,11 @@ RMDIR = rmdir
 CFLAGS = -r
 IFLAGS =
 
+BPF ?= $(if $(shell command -v $(CLANG) 2>/dev/null),1,0)
+ifeq ($(BPF),1)
+FEATURES = --features bpf
+endif
+
 # For buildroot, override $PREFIX if using something else
 BR_HOME ?= $(HOME)/devel/buildroot
 PREFIX ?= $(BR_HOME)/output/target/usr
@@ -21,10 +27,10 @@ TOOLS = tbadapters tbauth tbdump tbget tblist tbmargin tbmonitor tbsb tbset tbst
 SCRIPTS = ber-selftest.sh ber-test.sh nvm-version.sh pcie-downstream-mapping.sh reset-port.sh tb-bandwidth.sh tx-compliance.sh
 
 build:
-	$(CARGO) build $(CFLAGS)
+	$(CARGO) build $(CFLAGS) $(FEATURES)
 
 run:
-	$(CARGO) run $(CFLAGS)
+	$(CARGO) run $(CFLAGS) $(FEATURES)
 
 install-scripts:
 	$(INSTALL) -d $(PREFIX)/share/tbtools/scripts
@@ -44,7 +50,7 @@ uninstall-completion:
 	$(RM) -f $(PREFIX)/share/bash-completion/completions/tbtools-completion.bash
 
 install-binaries:
-	$(CARGO) install $(IFLAGS) --path . --root $(PREFIX)
+	$(CARGO) install $(IFLAGS) $(FEATURES) --path . --root $(PREFIX)
 	# Create convenient lstb symlink as well
 	$(LN) -sf tblist $(PREFIX)/bin/lstb
 
