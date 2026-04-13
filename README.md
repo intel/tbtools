@@ -53,6 +53,11 @@ Following tools are currently available:
   if the driver is built into the kernel. All this also requires that you
   have `CONFIG_TRACING=y` in your kernel config.
 
+`tbtune`
+: Utility that can be used to tune some parts of the driver. This is
+  built on top of BPF so it is only built if the `bpf` feature is
+  enabled (see [Building](#building) below).
+
 `tbtunnels`
 : Utility that dumps all tunnels in the domain.
 
@@ -91,10 +96,30 @@ by passing `--bin` option to cargo:
 $ cargo build --bin tblist --bin tbdump
 ```
 
+`tbtune` needs to compile a BPF program so it is not built by default.
+If you want it too, you need `clang` (with BPF target support) and the
+`libelf` development files installed, and then enable the `bpf` feature:
+```
+$ cargo build --features bpf
+```
+
+When building through the `Makefile` this is done automatically if
+`clang` is found. It can be forced either way with `make BPF=1` or
+`make BPF=0`.
+
 The tools can be built on other Unix systems too. There is no access to the
 devices but for example traces taken on a Linux system can be viewed there:
 ```
 $ tbtrace dump --input trace.out --dmesg dmesg.out --html > trace.html
+```
+
+## Generating `vmlinux.h` for `tbtune`
+
+In case there are changes in the BTF format the `vmlinux.h` for `tbtune`
+can be regenerated as follows:
+
+```
+$ bpftool btf dump file /sys/kernel/btf/thunderbolt -B /sys/kernel/btf/vmlinux format c > vmlinux.h
 ```
 
 ## Installing

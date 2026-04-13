@@ -27,6 +27,8 @@ pub mod state;
 pub mod stream;
 pub mod trace;
 pub mod tree;
+#[cfg(feature = "bpf")]
+pub mod tune;
 pub mod tunnel;
 pub mod typec;
 #[cfg(not(target_os = "linux"))]

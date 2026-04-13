@@ -2,6 +2,7 @@
 # Copyright (C) 2023, Intel Corporation
 
 CARGO = cargo
+CLANG = clang
 INSTALL = install
 LN = ln
 RM = rm
@@ -12,6 +13,11 @@ RMDIR = rmdir
 #IFLAGS = --debug
 CFLAGS = -r
 IFLAGS =
+
+BPF ?= $(if $(shell command -v $(CLANG) 2>/dev/null),1,0)
+ifeq ($(BPF),1)
+FEATURES = --features bpf
+endif
 
 # For buildroot, override $PREFIX if using something else
 BR_HOME ?= $(HOME)/devel/buildroot
@@ -30,10 +36,10 @@ SCRIPTS = tb-bandwidth.sh tx-compliance.sh
 PYTHON_SCRIPTS = ber.py ber-selftest.py ber-test.py dp-tunnel-status.py nvm-version.py pcie-downstream-mapping.py reset-port.py
 
 build:
-	$(CARGO) build $(CFLAGS)
+	$(CARGO) build $(CFLAGS) $(FEATURES)
 
 run:
-	$(CARGO) run $(CFLAGS)
+	$(CARGO) run $(CFLAGS) $(FEATURES)
 
 install-scripts:
 	$(INSTALL) -d $(PREFIX)/share/tbtools/scripts
@@ -53,7 +59,7 @@ uninstall-completion:
 	$(RM) -f $(PREFIX)/share/bash-completion/completions/tbtools-completion.bash
 
 install-binaries:
-	$(CARGO) install $(IFLAGS) --path . --root $(PREFIX)
+	$(CARGO) install $(IFLAGS) $(FEATURES) --path . --root $(PREFIX)
 	# Create convenient lstb symlink as well
 	$(LN) -sf tblist $(PREFIX)/bin/lstb
 
