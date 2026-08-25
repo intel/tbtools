@@ -122,6 +122,11 @@ can be regenerated as follows:
 $ bpftool btf dump file /sys/kernel/btf/thunderbolt -B /sys/kernel/btf/vmlinux format c > vmlinux.h
 ```
 
+Or if in kernel source directory:
+```
+$ bpftool btf dump file drivers/thunderbolt/thunderbolt.ko -B vmlinux format c > vmlinux.h
+```
+
 ## Installing
 
 You can also install the tools to the default Cargo directory by running
