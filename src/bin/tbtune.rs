@@ -3,7 +3,7 @@
 // Copyright (C) 2026, Intel Corporation
 // Author: Mika Westerberg <westeri@kernel.org>
 
-use clap::{self, ArgGroup, Parser, Subcommand};
+use clap::{self, ArgGroup, Parser, Subcommand, ValueEnum};
 use libbpf_rs::{
     Error, MapCore, MapFlags,
     skel::{OpenSkel, SkelBuilder},
@@ -48,6 +48,29 @@ use fixup::{
     FixupSkel, FixupSkelBuilder,
     types::{adapter_fixup, rodata, tunnel},
 };
+
+/// Data path of a router that only supports a single one.
+#[derive(Copy, Clone, Debug, ValueEnum)]
+enum DataPath {
+    /// Do not limit the number of data paths
+    Any,
+    /// Prefer PCIe tunneling
+    Pcie,
+    /// Prefer USB3 Gen T tunneling
+    #[value(name = "usb3-gt")]
+    Usb3GenT,
+}
+
+impl DataPath {
+    // These match `enum tb_switch_data_path` in the kernel.
+    fn as_u8(self) -> u8 {
+        match self {
+            Self::Any => 0,
+            Self::Pcie => 1,
+            Self::Usb3GenT => 2,
+        }
+    }
+}
 
 #[derive(Parser, Debug)]
 #[command(version)]
@@ -110,6 +133,19 @@ enum Commands {
         /// Do not enable any CL states.
         #[arg(long, group = "states", conflicts_with_all = ["cl0s", "cl1", "cl2"])]
         disable: bool,
+    },
+    /// Selects the data path of a router that only supports a single one.
+    #[command(arg_required_else_help = true)]
+    DataPath {
+        /// Router vendor ID.
+        #[arg(short, long, value_parser = parse_num::<u16>)]
+        vendor: u16,
+        /// Router device ID.
+        #[arg(short, long, value_parser = parse_num::<u16>)]
+        device: u16,
+        /// Data path to use instead of the one the router advertises in its DROM.
+        #[arg(value_enum)]
+        data_path: DataPath,
     },
     /// Force a given DP IN/OUT pair for DP tunneling.
     ForceDp {
@@ -397,6 +433,18 @@ fn main() -> Result<(), Error> {
             rodata.clx_domain = domain;
             rodata.clx_route = route.unwrap_or(0);
             rodata.clx_states = clx_states;
+        }
+        Commands::DataPath {
+            vendor,
+            device,
+            data_path,
+        } => {
+            fixup_ops.vendor = vendor;
+            fixup_ops.device = device;
+
+            let rodata = rodata_mut(open_skel.maps.rodata_data.as_deref_mut());
+            rodata.apply_data_path = true;
+            rodata.data_path = data_path.as_u8();
         }
         Commands::KeepDp { domain } => {
             find_dp_tunnels(domain, &mut tunnels)?;

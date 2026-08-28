@@ -48,6 +48,9 @@ const volatile u8 clx_domain;
 const volatile u64 clx_route;
 const volatile u8 clx_states;
 
+const volatile bool apply_data_path;
+const volatile u8 data_path;
+
 struct adapter_fixup {
 	u8 adapter;
 	u8 order;
@@ -143,6 +146,10 @@ void BPF_PROG(switch_fixup, struct tb_switch *sw)
 	if (apply_quirks && quirks != sw->quirks) {
 		sw->quirks = quirks;
 		bpf_printk("%llx: quirks updated: %x\n", route, quirks);
+	}
+	if (apply_data_path && sw->data_path != data_path) {
+		sw->data_path = data_path;
+		bpf_printk("%llx: data path updated: %d\n", route, data_path);
 	}
 }
 
