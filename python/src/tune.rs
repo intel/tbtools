@@ -66,7 +66,7 @@ fn attach(
 ///         ...
 ///
 /// CL states, tunnels and counters the driver should use apply only when it enables CL states or
-/// creates tunnels. The ones there are now are not changed. What credits(), fixup() and
+/// creates tunnels. The ones there are now are not changed. What credits(), data_path(), fixup() and
 /// quirks() change in the driver stays after the Tuning is closed.
 #[pymodule(name = "tune")]
 pub mod tune_module {
@@ -75,7 +75,7 @@ pub mod tune_module {
 
     use super::{attach, to_py_err, tune};
     use pyo3::prelude::*;
-    use tb::tune::{AdapterFixup, AdapterPair, Credits, PathFilter, PathKind};
+    use tb::tune::{AdapterFixup, AdapterPair, Credits, DataPath, PathFilter, PathKind};
 
     /// Changes how many credits the driver allocates in the given router.
     ///
@@ -143,6 +143,15 @@ pub mod tune_module {
             hopid,
         };
         attach(py, || tune::counters(&filter))
+    }
+
+    /// Selects the data path of a router that only supports a single one.
+    ///
+    /// It is one of "any", "pcie" and "usb3-gt".
+    #[pyfunction]
+    fn data_path(py: Python<'_>, vendor: u16, device: u16, data_path: &str) -> PyResult<Tuning> {
+        let data_path: DataPath = data_path.parse().map_err(to_py_err)?;
+        attach(py, || tune::data_path(vendor, device, data_path))
     }
 
     /// Uses the source adapter only for tunnels to the given destination adapter.

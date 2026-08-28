@@ -34,6 +34,8 @@ class Tune(unittest.TestCase):
         with self.assertRaises(ValueError):
             tune.credits(0x8086, 0x1234, dp_main=0)
         with self.assertRaises(ValueError):
+            tune.data_path(0x8086, 0x1234, "dp")
+        with self.assertRaises(ValueError):
             tune.limit_dp(0x8086, 0x1234, [13, 64])
         with self.assertRaises(ValueError):
             tune.force_tunnel(0, 0, 1, 13)

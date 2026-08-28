@@ -72,6 +72,38 @@ pub struct Credits {
     pub dma: Option<u8>,
 }
 
+/// Data path of a router that only supports a single one.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+pub enum DataPath {
+    /// Do not limit the number of data paths
+    Any,
+    /// Prefer PCIe tunneling
+    Pcie,
+    /// Prefer USB3 Gen T tunneling
+    #[value(name = "usb3-gt")]
+    Usb3GenT,
+}
+
+impl FromStr for DataPath {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        <Self as ValueEnum>::from_str(s, false)
+            .map_err(|_| invalid_input(format!("unsupported data path: {s}")))
+    }
+}
+
+impl DataPath {
+    // These match `enum tb_switch_data_path` in the kernel.
+    fn as_u8(self) -> u8 {
+        match self {
+            Self::Any => 0,
+            Self::Pcie => 1,
+            Self::Usb3GenT => 2,
+        }
+    }
+}
+
 /// What kind of tunnel the path is part of.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
 pub enum PathKind {
@@ -284,6 +316,18 @@ pub fn clx(domain: u8, route: Option<u64>, cl0s: bool, cl1: bool, cl2: bool) -> 
         rodata.clx_domain = domain;
         rodata.clx_route = route.unwrap_or(0);
         rodata.clx_states = states;
+    })
+}
+
+/// Selects the data path of a router that only supports a single one.
+///
+/// This is used instead of the one the router has in its DROM.
+pub fn data_path(vendor: u16, device: u16, data_path: DataPath) -> Result<Tuning> {
+    attach(&[], None, |ops, rodata| {
+        ops.vendor = vendor;
+        ops.device = device;
+        rodata.apply_data_path = true;
+        rodata.data_path = data_path.as_u8();
     })
 }
 

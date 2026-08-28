@@ -8,7 +8,7 @@ use num_traits::Num;
 use std::{io, str::FromStr};
 
 use tbtools::{
-    tune::{self, AdapterFixup, AdapterPair, Credits, PathFilter, PathKind},
+    tune::{self, AdapterFixup, AdapterPair, Credits, DataPath, PathFilter, PathKind},
     util,
 };
 
@@ -91,6 +91,19 @@ enum Commands {
         /// HopID in the adapter.
         #[arg(short = 'H', long, value_parser = clap::value_parser!(u16).range(1..2048))]
         hopid: Option<u16>,
+    },
+    /// Selects the data path of a router that only supports a single one.
+    #[command(arg_required_else_help = true)]
+    DataPath {
+        /// Router vendor ID.
+        #[arg(short, long, value_parser = parse_num::<u16>)]
+        vendor: u16,
+        /// Router device ID.
+        #[arg(short, long, value_parser = parse_num::<u16>)]
+        device: u16,
+        /// Data path to use instead of the one the router advertises in its DROM.
+        #[arg(value_enum)]
+        data_path: DataPath,
     },
     /// Force a given DP IN/OUT pair for DP tunneling.
     ForceDp {
@@ -224,6 +237,11 @@ fn main() -> io::Result<()> {
             adapter,
             hopid,
         })?,
+        Commands::DataPath {
+            vendor,
+            device,
+            data_path,
+        } => tune::data_path(vendor, device, data_path)?,
         Commands::KeepDp { domain } => {
             let mut pairs = tune::dp_tunnels(domain)?;
             if pairs.is_empty() {
