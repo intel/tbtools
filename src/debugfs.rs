@@ -1148,6 +1148,19 @@ impl Adapter {
         })
     }
 
+    /// Finds the XDomain connected to this lane adapter from `devices`.
+    ///
+    /// Returns `None` if there is another router or nothing at all behind this adapter.
+    pub fn downstream_xdomain<'a>(&self, devices: &'a [Device]) -> Option<&'a Device> {
+        if self.is_upstream() {
+            return None;
+        }
+        let downstream_route = self.downstream_route()?;
+        devices.iter().find(|d| {
+            d.is_xdomain() && d.domain_index() == self.domain && d.route() == downstream_route
+        })
+    }
+
     /// Reads the adapter register space.
     ///
     /// Must be called before accessing any other register space.
