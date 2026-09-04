@@ -22,7 +22,7 @@
 //!      }
 //!      if let Some(adapters) = device.adapters() {
 //!          for adapter in adapters {
-//!              if !adapter.is_enabled() {
+//!              if !adapter.is_valid() {
 //!                  continue;
 //!              }
 //!              if let Some(tunnels) = Tunnel::discover(device, adapter, &devices) {
@@ -184,14 +184,15 @@ pub struct Tunnel<'a> {
 impl<'a> Tunnel<'a> {
     /// Discovers all tunnels starting from source adapter `adapter`.
     ///
-    /// The `adapter` must be enabled belong to `device` and `devices` must contain all the devices
-    /// in the domain or at least the ones that the tunnels pass through.
+    /// The `adapter` must belong to `device` and `devices` must contain all the devices in the
+    /// domain or at least the ones that the tunnels pass through.
     pub fn discover(
         device: &'a Device,
         adapter: &'a Adapter,
         devices: &'a [Device],
     ) -> Option<Vec<Self>> {
-        if !adapter.is_enabled() {
+        // Protocol adapters need to be enabled.
+        if adapter.is_protocol() && !adapter.is_enabled() {
             return None;
         }
 
@@ -200,6 +201,9 @@ impl<'a> Tunnel<'a> {
             debugfs::Type::DisplayPortIn => Self::discover_dp(device, adapter, devices),
             debugfs::Type::PcieDown => Self::discover_pcie(device, adapter, devices),
             debugfs::Type::HostInterface => Self::discover_dma(device, adapter, devices),
+            debugfs::Type::Lane if adapter.downstream_xdomain(devices).is_some() => {
+                Self::discover_dma(device, adapter, devices)
+            }
             _ => None,
         }
     }
@@ -285,46 +289,46 @@ impl<'a> Tunnel<'a> {
     fn discover_one_dma(
         src_device: &'a Device,
         src_adapter: &'a Adapter,
-        ring: u16,
+        hopid: u16,
         devices: &'a [Device],
     ) -> Option<Self> {
         let mut paths = Vec::new();
 
-        if let Some(down_path) =
-            Self::discover_path("DMA TX", src_device, src_adapter, ring, devices)
-        {
-            paths.push(down_path);
-        }
+        let down_path = Self::discover_path("DMA TX", src_device, src_adapter, hopid, devices)?;
 
-        // For the RX direction, look at any XDomain device and find a tunnel that ends up using
-        // the same ring. We know that Linux always uses same ring number for both directions so
-        // that's our RX path then.
-        'rx_path: for device in devices {
-            if !device.is_xdomain() {
-                continue;
-            }
+        let dst_device = down_path.dst_device();
+        let dst_adapter = down_path.dst_adapter();
+        let dst_hop = down_path.dst_hop();
+        let min_hop = dst_adapter.min_hop()?;
+        let max_hop = dst_adapter.max_hop()?;
 
-            if let Some(parent) = device.parent_from(devices)
-                && let Some(downstream_adapter) = parent.downstream_adapter(device)
-            {
-                let downstream_adapter = parent.adapter(downstream_adapter)?;
-                let min_hop = downstream_adapter.min_hop()?;
-                let max_hop = downstream_adapter.max_hop()?;
+        paths.push(down_path);
 
-                for hop in min_hop..=max_hop {
-                    if let Some(up_path) =
-                        Self::discover_path("DMA RX", parent, downstream_adapter, hop, devices)
-                        && up_path.dst_hop() == ring
-                    {
-                        paths.push(up_path);
-                        break 'rx_path;
-                    }
+        if src_adapter.kind() == debugfs::Type::HostInterface {
+            // Walk the HopIDs of the other end and pick the path that leads back to the HopID we
+            // started from.
+            for hop in min_hop..=max_hop {
+                if let Some(up_path) =
+                    Self::discover_path("DMA RX", dst_device, dst_adapter, hop, devices)
+                    && up_path.dst_device().route() == src_device.route()
+                    && up_path.dst_adapter().adapter() == src_adapter.adapter()
+                    && up_path.dst_hop() == hopid
+                {
+                    paths.push(up_path);
+                    break;
                 }
             }
-        }
-
-        if paths.is_empty() {
-            return None;
+        } else if dst_adapter.kind() == debugfs::Type::HostInterface {
+            // This is the other direction of a tunnel of this host. It is reported from the host
+            // interface side already unless that direction does not exist in which case it is
+            // uni-directional tunnel and we report it.
+            if let Some(up_path) =
+                Self::discover_path("DMA TX", dst_device, dst_adapter, dst_hop, devices)
+                && up_path.dst_device().route() == src_device.route()
+                && up_path.dst_adapter().adapter() == src_adapter.adapter()
+            {
+                return None;
+            }
         }
 
         Some(Self {
