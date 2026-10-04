@@ -15,6 +15,10 @@
 #define TB_TYPE_DP_IN		0x0e0101
 #define TB_TYPE_DP_OUT		0x0e0102
 
+#define TB_CL0S			(1 << 0)
+#define TB_CL1			(1 << 1)
+#define TB_CL2			(1 << 2)
+
 #define USB3_GX_CREDITS		(1 << 0)
 #define DP_AUX_CREDITS		(1 << 1)
 #define DP_MAIN_CREDITS		(1 << 2)
@@ -38,6 +42,11 @@ const volatile bool apply_dp_limit;
 const volatile u16 dp_limit_vendor;
 const volatile u16 dp_limit_device;
 const volatile u64 dp_limit_adapters;
+
+const volatile bool apply_clx;
+const volatile u8 clx_domain;
+const volatile u64 clx_route;
+const volatile u8 clx_states;
 
 struct adapter_fixup {
 	u8 adapter;
@@ -180,6 +189,25 @@ void BPF_PROG(port_fixup, struct tb_port *port)
 	}
 }
 
+SEC("struct_ops/clx_preference")
+int BPF_PROG(clx_preference, const struct tb_switch *sw)
+{
+	u64 route = tb_route(sw);
+
+	if (!apply_clx)
+		return -EOPNOTSUPP;
+
+	if (sw->tb->index != clx_domain)
+		return -EOPNOTSUPP;
+
+	/* Let the driver decide for the other routers */
+	if (clx_route && route != clx_route)
+		return -EOPNOTSUPP;
+
+	bpf_printk("%llx: preferred CL states: %#x\n", route, clx_states);
+	return clx_states;
+}
+
 struct lookup {
 	const struct tb_port *src;
 	const struct tb_port *dst;
@@ -256,6 +284,7 @@ SEC(".struct_ops.link")
 struct tb_bpf_ops fixup_ops = {
 	.switch_fixup = (void *)switch_fixup,
 	.port_fixup = (void *)port_fixup,
+	.clx_preference = (void *)clx_preference,
 	.tunnel_preference = (void *)tunnel_preference,
 };
 
