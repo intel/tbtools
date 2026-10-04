@@ -32,9 +32,12 @@ enum Commands {
         /// Router device ID.
         #[arg(short, long, value_parser = parse_num::<u16>)]
         device: u16,
-        /// New USB3 credits.
+        /// New USB3 Gen X credits.
         #[arg(short = 'U', long, value_parser = clap::value_parser!(u8).range(0..=127), group = "credits")]
         usb3_gx_credits: Option<u8>,
+        /// New USB3 Gen T credits.
+        #[arg(short = 'T', long, value_parser = clap::value_parser!(u8).range(0..=127), group = "credits")]
+        usb3_gt_credits: Option<u8>,
         /// New DP AUX credits.
         #[arg(short = 'A', long, value_parser = clap::value_parser!(u8).range(0..=127), group = "credits")]
         dp_aux_credits: Option<u8>,
@@ -139,6 +142,21 @@ enum Commands {
         #[arg(short = 'O', long, required = true, value_parser = clap::value_parser!(u8).range(1..64))]
         out_adapter: Vec<u8>,
     },
+    /// Force a given USB3 Gen T adapter pair for USB3 Gen T tunneling.
+    ForceUsb3Gt {
+        /// Domain number.
+        #[arg(short, long, default_value_t = 0)]
+        domain: u8,
+        /// Downstream USB3 Gen T adapter of the host router.
+        #[arg(short = 'D', long, value_parser = clap::value_parser!(u8).range(1..64))]
+        down_adapter: u8,
+        /// Route string of the device router with the upstream USB3 Gen T adapter.
+        #[arg(value_parser = util::parse_route, short, long)]
+        up_route: u64,
+        /// Upstream USB3 Gen T adapter of the device router.
+        #[arg(short = 'U', long, value_parser = clap::value_parser!(u8).range(1..64))]
+        up_adapter: u8,
+    },
     /// Read the existing DP tunnel configuration and keep that in future hotplugs.
     KeepDp {
         /// Domain number.
@@ -201,6 +219,7 @@ fn main() -> io::Result<()> {
             vendor,
             device,
             usb3_gx_credits,
+            usb3_gt_credits,
             dp_aux_credits,
             dp_main_credits,
             pcie_credits,
@@ -208,6 +227,7 @@ fn main() -> io::Result<()> {
         } => {
             let credits = Credits {
                 usb3_gx: usb3_gx_credits,
+                usb3_gt: usb3_gt_credits,
                 dp_aux: dp_aux_credits,
                 dp_main: dp_main_credits,
                 pcie: pcie_credits,
@@ -274,6 +294,19 @@ fn main() -> io::Result<()> {
             src_adapter: in_adapter,
             dst_route: out_route,
             dst_adapter: out_adapter,
+        }])?,
+        Commands::ForceUsb3Gt {
+            domain,
+            down_adapter,
+            up_route,
+            up_adapter,
+        } => tune::force_tunnels(&[AdapterPair {
+            domain,
+            // The downstream adapter is always in the host router.
+            src_route: 0,
+            src_adapter: down_adapter,
+            dst_route: up_route,
+            dst_adapter: up_adapter,
         }])?,
         Commands::Fixup {
             vendor,

@@ -112,19 +112,19 @@ pub enum TmuRate {
 /// Required for USB4 hubs and standalone add-in-card USB4 hosts.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Usb3PortMap {
-    /// Downstream USB 3 port number of the internal SuperSpeed Plus host or hub.
+    /// Downstream USB3 port number of the internal SuperSpeed Plus host or hub.
     pub usb3_port_num: u8,
-    /// USB Type-C connector number the USB 3 port is connected to (only valid if `usb_type_c` is
+    /// USB Type-C connector number the USB3 port is connected to (only valid if `usb_type_c` is
     /// `true`.
     pub pd_port_num: u8,
     /// Index number of the internal SuperSpeed Plus host controller.
     pub xhci_index: u8,
-    /// Set to `true` if USB 3 port is connected to USB Type-C connector.
+    /// Set to `true` if USB3 port is connected to USB Type-C connector.
     pub usb_type_c: bool,
-    /// USB 3 adapter number that is connected to the USB 3 port (only valid if `tunneling` is
+    /// USB3 adapter number that is connected to the USB3 port (only valid if `tunneling` is
     /// `true`.
     pub usb3_adapter_num: u8,
-    /// Set to `true` if USB 3 port is connected to USB 3 adapter.
+    /// Set to `true` if USB3 port is connected to USB3 adapter.
     pub tunneling: bool,
 }
 
@@ -133,8 +133,8 @@ pub struct Usb3PortMap {
 pub enum SingleDataPathPreference {
     /// PCIe tunneling is preferred.
     PcieTunneling,
-    /// USB 3 GenT tunneling is preferred.
-    Usb3GenTTunneling,
+    /// USB3 Gen T tunneling is preferred.
+    Usb3GtTunneling,
     Reserved(u8),
 }
 
@@ -453,7 +453,7 @@ impl<'a> DromEntry<'a> {
 
                 DROM_KIND_SINGLE_DATA_PATH => match bytes.get(2)? & 0x3 {
                     0 => Self::SingleDataPath(SingleDataPathPreference::PcieTunneling),
-                    1 => Self::SingleDataPath(SingleDataPathPreference::Usb3GenTTunneling),
+                    1 => Self::SingleDataPath(SingleDataPathPreference::Usb3GtTunneling),
                     v => Self::SingleDataPath(SingleDataPathPreference::Reserved(v)),
                 },
 
@@ -810,7 +810,7 @@ mod test {
     fn parse_single_data_path() {
         assert_eq!(
             DromEntry::parse(&[0x3, 0xe, 0x1], &[]),
-            DromEntry::SingleDataPath(SingleDataPathPreference::Usb3GenTTunneling)
+            DromEntry::SingleDataPath(SingleDataPathPreference::Usb3GtTunneling)
         );
     }
 

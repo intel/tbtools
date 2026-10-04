@@ -41,6 +41,7 @@ mod fixup {
     pub const DP_MAIN_CREDITS: u32 = 1 << 2;
     pub const PCIE_CREDITS: u32 = 1 << 3;
     pub const DMA_CREDITS: u32 = 1 << 4;
+    pub const USB3_GT_CREDITS: u32 = 1 << 5;
 
     // These match the CL states in fixup.bpf.c.
     pub const TB_CL0S: u8 = 1 << 0;
@@ -65,6 +66,7 @@ pub struct Tuning(#[allow(dead_code)] Link);
 #[derive(Clone, Debug, Default)]
 pub struct Credits {
     pub usb3_gx: Option<u8>,
+    pub usb3_gt: Option<u8>,
     pub dp_aux: Option<u8>,
     pub dp_main: Option<u8>,
     pub pcie: Option<u8>,
@@ -255,6 +257,7 @@ fn attach(
 pub fn credits(vendor: u16, device: u16, credits: &Credits) -> Result<Tuning> {
     let all = [
         credits.usb3_gx,
+        credits.usb3_gt,
         credits.dp_aux,
         credits.dp_main,
         credits.pcie,
@@ -274,6 +277,10 @@ pub fn credits(vendor: u16, device: u16, credits: &Credits) -> Result<Tuning> {
         if let Some(usb3_gx) = credits.usb3_gx {
             rodata.credits_mask |= fixup::USB3_GX_CREDITS;
             rodata.usb3_gx_credits = usb3_gx;
+        }
+        if let Some(usb3_gt) = credits.usb3_gt {
+            rodata.credits_mask |= fixup::USB3_GT_CREDITS;
+            rodata.usb3_gt_credits = usb3_gt;
         }
         if let Some(dp_aux) = credits.dp_aux {
             rodata.credits_mask |= fixup::DP_AUX_CREDITS;

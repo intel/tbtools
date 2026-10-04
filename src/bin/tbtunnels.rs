@@ -119,7 +119,7 @@ fn dump_details(tunnel: &Tunnel, args: &Args) {
 
     match tunnel.details() {
         Ok(None) => (),
-        Ok(Some(Details::Usb3 {
+        Ok(Some(Details::Usb3Gx {
             allocated_up,
             allocated_down,
         })) => {
@@ -128,6 +128,26 @@ fn dump_details(tunnel: &Tunnel, args: &Args) {
 
             println!("  Allocated Upstream Bandwidth: {allocated_up} Mb/s");
             println!("  Allocated Downstream Bandwidth: {allocated_down} Mb/s");
+        }
+        Ok(Some(Details::Usb3Gt {
+            down_index,
+            up_index,
+            host_controller,
+            port_number,
+            tx_rate,
+            rx_rate,
+        })) => {
+            let down_index = color_number(down_index.into());
+            let up_index = color_number(up_index.into());
+            let host_controller = color_number(host_controller);
+            let port_number = color_number(port_number);
+
+            println!("  Downstream Gen T Port Index: {down_index}");
+            println!("  Upstream Gen T Port Index: {up_index}");
+            println!("  USB3 Host Controller Index: {host_controller}");
+            println!("  Gen T Port Number: {port_number}");
+            println!("  Active Tx Link Rate: {tx_rate}");
+            println!("  Active Rx Link Rate: {rx_rate}");
         }
         Ok(Some(Details::DisplayPort { link_rate, lanes })) => {
             let link_rate = color_number(link_rate);

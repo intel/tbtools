@@ -19,6 +19,8 @@
 #define TB_TYPE_PCIE_UP		0x100102
 #define TB_TYPE_USB3_GX_DOWN	0x200101
 #define TB_TYPE_USB3_GX_UP	0x200102
+#define TB_TYPE_USB3_GT_DOWN	0x210101
+#define TB_TYPE_USB3_GT_UP	0x210102
 
 #define TB_CL0S			(1 << 0)
 #define TB_CL1			(1 << 1)
@@ -29,6 +31,7 @@
 #define DP_MAIN_CREDITS		(1 << 2)
 #define PCIE_CREDITS		(1 << 3)
 #define DMA_CREDITS		(1 << 4)
+#define USB3_GT_CREDITS		(1 << 5)
 
 #define PATH_PCIE		1
 #define PATH_USB3		2
@@ -42,6 +45,7 @@ const volatile u8 dp_aux_credits;
 const volatile u8 dp_main_credits;
 const volatile u8 pcie_credits;
 const volatile u8 dma_credits;
+const volatile u8 usb3_gt_credits;
 
 const volatile bool apply_quirks;
 const volatile u32 quirks;
@@ -154,6 +158,11 @@ void BPF_PROG(switch_fixup, struct tb_switch *sw)
 	    sw->max_dma_credits != dma_credits) {
 		sw->max_dma_credits = dma_credits;
 		bpf_printk("%llx: DMA credits: %d\n", route, dma_credits);
+	}
+	if ((credits_mask & USB3_GT_CREDITS) &&
+	    sw->max_usb3_gt_credits != usb3_gt_credits) {
+		sw->max_usb3_gt_credits = usb3_gt_credits;
+		bpf_printk("%llx: USB3 Gen T credits: %d\n", route, usb3_gt_credits);
 	}
 	if (apply_quirks && quirks != sw->quirks) {
 		sw->quirks = quirks;
@@ -307,6 +316,8 @@ static inline u8 path_kind(const struct tb_port *src)
 		return PATH_PCIE;
 	case TB_TYPE_USB3_GX_DOWN:
 	case TB_TYPE_USB3_GX_UP:
+	case TB_TYPE_USB3_GT_DOWN:
+	case TB_TYPE_USB3_GT_UP:
 		return PATH_USB3;
 	case TB_TYPE_DP_IN:
 	case TB_TYPE_DP_OUT:

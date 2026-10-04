@@ -81,13 +81,14 @@ pub mod tune_module {
     ///
     /// The ones that are None are not changed. The dma applies only to host routers.
     #[pyfunction]
-    #[pyo3(signature = (vendor, device, *, usb3_gx=None, dp_aux=None, dp_main=None, pcie=None, dma=None))]
+    #[pyo3(signature = (vendor, device, *, usb3_gx=None, usb3_gt=None, dp_aux=None, dp_main=None, pcie=None, dma=None))]
     #[allow(clippy::too_many_arguments)]
     fn credits(
         py: Python<'_>,
         vendor: u16,
         device: u16,
         usb3_gx: Option<u8>,
+        usb3_gt: Option<u8>,
         dp_aux: Option<u8>,
         dp_main: Option<u8>,
         pcie: Option<u8>,
@@ -95,6 +96,7 @@ pub mod tune_module {
     ) -> PyResult<Tuning> {
         let credits = Credits {
             usb3_gx,
+            usb3_gt,
             dp_aux,
             dp_main,
             pcie,
@@ -156,7 +158,8 @@ pub mod tune_module {
 
     /// Uses the source adapter only for tunnels to the given destination adapter.
     ///
-    /// The source is DP IN and the destination is DP OUT.
+    /// For DP the source is DP IN and the destination is DP OUT. For USB3 Gen T these are the
+    /// downstream and the upstream adapter.
     #[pyfunction]
     #[pyo3(signature = (src_route, src_adapter, dst_route, dst_adapter, *, domain=0))]
     fn force_tunnel(
