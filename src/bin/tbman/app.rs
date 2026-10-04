@@ -912,7 +912,7 @@ macro_rules! add_flag_if_exists {
 
 fn add_adapter_specific(layout: &mut LinearLayout, width: usize, adapter: &Adapter) {
     match adapter.kind() {
-        Type::Usb3Up | Type::Usb3Down => {
+        Type::Usb3GxUp | Type::Usb3GxDown => {
             if let Some(reg) = adapter.register_by_name("ADP_USB3_GX_CS_0") {
                 add_flag_if_exists!(layout, reg, width, "V", "Valid:");
             }
@@ -1233,10 +1233,13 @@ impl TunnelEntry {
     /// Returns the most important detail to be shown in the list.
     fn summary(&self) -> String {
         match &self.details {
-            Ok(Some(Details::Usb3 {
+            Ok(Some(Details::Usb3Gx {
                 allocated_up,
                 allocated_down,
             })) => format!("↑ {allocated_up} ↓ {allocated_down} Mb/s"),
+            Ok(Some(Details::Usb3Gt {
+                tx_rate, rx_rate, ..
+            })) => format!("↑ {rx_rate} ↓ {tx_rate}"),
             Ok(Some(Details::DisplayPort { link_rate, lanes })) => {
                 format!("{link_rate} Mb/s x {lanes}")
             }
@@ -1262,12 +1265,27 @@ impl TunnelEntry {
         }
 
         match &self.details {
-            Ok(Some(Details::Usb3 {
+            Ok(Some(Details::Usb3Gx {
                 allocated_up,
                 allocated_down,
             })) => fields.extend([
                 ("Allocated Upstream:", mbps(allocated_up)),
                 ("Allocated Downstream:", mbps(allocated_down)),
+            ]),
+            Ok(Some(Details::Usb3Gt {
+                down_index,
+                up_index,
+                host_controller,
+                port_number,
+                tx_rate,
+                rx_rate,
+            })) => fields.extend([
+                ("Downstream Port Index:", down_index.to_string()),
+                ("Upstream Port Index:", up_index.to_string()),
+                ("Host Controller Index:", host_controller.to_string()),
+                ("Gen T Port Number:", port_number.to_string()),
+                ("Active Tx Link Rate:", tx_rate.clone()),
+                ("Active Rx Link Rate:", rx_rate.clone()),
             ]),
             Ok(Some(Details::DisplayPort { link_rate, lanes })) => {
                 fields.push(("Link Rate:", format!("{link_rate} Mb/s x {lanes}")));
@@ -4773,7 +4791,7 @@ impl DromItem {
 
                 for mapping in mappings {
                     fields.push(DromField {
-                        name: "USB 3 Port Number".to_string(),
+                        name: "USB3 Port Number".to_string(),
                         value: format!("{}", mapping.usb3_port_num),
                     });
                     fields.push(DromField {
@@ -4807,8 +4825,8 @@ impl DromItem {
                     name: "Preference: ".to_string(),
                     value: match pref {
                         SingleDataPathPreference::PcieTunneling => String::from("PCIe Tunneling"),
-                        SingleDataPathPreference::Usb3GenTTunneling => {
-                            String::from("USB 3 GenT Tunneling")
+                        SingleDataPathPreference::Usb3GtTunneling => {
+                            String::from("USB3 Gen T Tunneling")
                         }
                         SingleDataPathPreference::Reserved(v) => format!("Reserved {v}"),
                     }

@@ -18,13 +18,13 @@
       {"start_bit": 27, "end_bit": 27, "name": "Egress Shared Buffering Enable Flag", "short_name": "ESE", "access": "R/W"},
       {"start_bit": 28, "end_bit": 28, "name": "Pending Packets", "short_name": "PP", "access": "RO"}
     ], "unnamed": [{"start_bit": 4, "end_bit": 7, "access": "Rsvd"}, {"start_bit": 11, "end_bit": 11, "access": "Rsvd"}, {"start_bit": 29, "end_bit": 29, "access": "RsvdZ"}, {"start_bit": 30, "end_bit": 31, "access": "Rsvd"}]},
-    {"offset": 0, "adapter_type": ["Host Interface", "USB 3 Down", "USB 3 Up", "PCIe Down", "PCIe Up", "DisplayPort IN", "DisplayPort OUT", "USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "PATH_CS_0", "bitfields": [
+    {"offset": 0, "adapter_type": ["Host Interface", "USB3 Gen X Down", "USB3 Gen X Up", "PCIe Down", "PCIe Up", "DisplayPort IN", "DisplayPort OUT", "USB3 Gen T Down", "USB3 Gen T Up"], "name": "PATH_CS_0", "bitfields": [
       {"start_bit": 0, "end_bit": 6, "name": "Output HopID", "access": "R/W"},
       {"start_bit": 11, "end_bit": 16, "name": "Output Adapter", "access": "R/W"},
       {"start_bit": 17, "end_bit": 23, "name": "Path Credits Allocated", "access": "VD"},
       {"start_bit": 31, "end_bit": 31, "name": "Valid", "access": "R/W"}
     ], "unnamed": [{"start_bit": 7, "end_bit": 10, "access": "Rsvd"}, {"start_bit": 24, "end_bit": 30, "access": "Rsvd"}]},
-    {"offset": 1, "adapter_type": ["Host Interface", "USB 3 Down", "USB 3 Up", "PCIe Down", "PCIe Up", "DisplayPort IN", "DisplayPort OUT", "USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "PATH_CS_1", "bitfields": [
+    {"offset": 1, "adapter_type": ["Host Interface", "USB3 Gen X Down", "USB3 Gen X Up", "PCIe Down", "PCIe Up", "DisplayPort IN", "DisplayPort OUT", "USB3 Gen T Down", "USB3 Gen T Up"], "name": "PATH_CS_1", "bitfields": [
       {"start_bit": 0, "end_bit": 3, "name": "Weight", "access": "R/W"},
       {"start_bit": 8, "end_bit": 10, "name": "Priority", "access": "R/W"},
       {"start_bit": 12, "end_bit": 22, "name": "Counter ID", "access": "R/W"},
@@ -941,26 +941,26 @@
     {"offset": 1, "cap_id": 4, "adapter_type": ["PCIe Down", "PCIe Up"], "name": "ADP_PCIE_CS_1", "bitfields": [
       {"start_bit": 0, "end_bit": 0, "name": "Extended Encapsulation", "short_name": "EE", "access": "R/W"}
     ], "unnamed": [{"start_bit": 1, "end_bit": 31, "access": "Rsvd"}]},
-    {"offset": 0, "cap_id": 4, "adapter_type": ["USB 3 Down", "USB 3 Up"], "name": "ADP_USB3_GX_CS_0", "bitfields": [
+    {"offset": 0, "cap_id": 4, "adapter_type": ["USB3 Gen X Down", "USB3 Gen X Up"], "name": "ADP_USB3_GX_CS_0", "bitfields": [
       {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer", "access": "RO"},
       {"start_bit": 8, "end_bit": 15, "name": "Capability ID", "access": "RO"},
       {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
       {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
     ], "unnamed": [{"start_bit": 16, "end_bit": 29, "access": "Rsvd"}]},
-    {"offset": 1, "cap_id": 4, "adapter_type": ["USB 3 Down", "USB 3 Up"], "name": "ADP_USB3_GX_CS_1", "bitfields": [
+    {"offset": 1, "cap_id": 4, "adapter_type": ["USB3 Gen X Down", "USB3 Gen X Up"], "name": "ADP_USB3_GX_CS_1", "bitfields": [
       {"start_bit": 0, "end_bit": 11, "name": "Consumed Upstream Bandwidth", "access": "RO"},
       {"start_bit": 12, "end_bit": 23, "name": "Consumed Downstream Bandwidth", "access": "RO"},
       {"start_bit": 31, "end_bit": 31, "name": "Host Controller Ack", "short_name": "HCA", "access": "RO"}
     ], "unnamed": [{"start_bit": 24, "end_bit": 30, "access": "Rsvd"}]},
-    {"offset": 2, "cap_id": 4, "adapter_type": ["USB 3 Down", "USB 3 Up"], "name": "ADP_USB3_GX_CS_2", "bitfields": [
+    {"offset": 2, "cap_id": 4, "adapter_type": ["USB3 Gen X Down", "USB3 Gen X Up"], "name": "ADP_USB3_GX_CS_2", "bitfields": [
       {"start_bit": 0, "end_bit": 11, "name": "Allocated Upstream Bandwidth", "access": "R/W"},
       {"start_bit": 12, "end_bit": 23, "name": "Allocated Downstream Bandwidth", "access": "R/W"},
       {"start_bit": 31, "end_bit": 31, "name": "Connection Manager Request", "short_name": "CMR", "access": "R/W"}
     ], "unnamed": [{"start_bit": 24, "end_bit": 30, "access": "Rsvd"}]},
-    {"offset": 3, "cap_id": 4, "adapter_type": ["USB 3 Down", "USB 3 Up"], "name": "ADP_USB3_GX_CS_3", "bitfields": [
+    {"offset": 3, "cap_id": 4, "adapter_type": ["USB3 Gen X Down", "USB3 Gen X Up"], "name": "ADP_USB3_GX_CS_3", "bitfields": [
       {"start_bit": 0, "end_bit": 5, "name": "Scale", "access": "R/W"}
     ], "unnamed": [{"start_bit": 6, "end_bit": 31, "access": "Rsvd"}]},
-    {"offset": 4, "cap_id": 4, "adapter_type": ["USB 3 Down", "USB 3 Up"], "name": "ADP_USB3_GX_CS_4", "bitfields": [
+    {"offset": 4, "cap_id": 4, "adapter_type": ["USB3 Gen X Down", "USB3 Gen X Up"], "name": "ADP_USB3_GX_CS_4", "bitfields": [
       {"start_bit": 0, "end_bit": 6, "name": "Actual Link Rate", "access": "RO"},
       {"start_bit": 7, "end_bit": 7, "name": "USB3 Link Valid", "short_name": "ULV", "access": "RO"},
       {"start_bit": 8, "end_bit": 11, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
@@ -977,16 +977,16 @@
       ]},
       {"start_bit": 12, "end_bit": 18, "name": "Maximum Supported Link Rate", "access": "RO"}
     ], "unnamed": [{"start_bit": 19, "end_bit": 31, "access": "Rsvd"}]},
-    {"offset": 0, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_CS_0", "bitfields": [
+    {"offset": 0, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_CS_0", "bitfields": [
       {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer", "access": "RO"},
       {"start_bit": 8, "end_bit": 15, "name": "Capability ID", "access": "RO"},
       {"start_bit": 16, "end_bit": 22, "name": "Gen T Port Count", "access": "RO"},
       {"start_bit": 23, "end_bit": 23, "name": "Gen X Adapter Coupled", "short_name": "XAG", "access": "RO"}
     ], "unnamed": [{"start_bit": 24, "end_bit": 31, "access": "Rsvd"}]},
-    {"offset": 1, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_CS_1", "bitfields": [
+    {"offset": 1, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_CS_1", "bitfields": [
       {"start_bit": 0, "end_bit": 7, "name": "Bundle Weight"}
     ]},
-    {"offset": 2, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
+    {"offset": 2, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
       {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
@@ -1008,7 +1008,7 @@
       {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
       {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
     ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
-    {"offset": 3, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
+    {"offset": 3, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
       {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
@@ -1029,7 +1029,7 @@
       {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
       {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
     ], "unnamed": [{"start_bit": 9, "end_bit": 29, "access": "Rsvd"}]},
-    {"offset": 4, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
+    {"offset": 4, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
       {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
@@ -1051,7 +1051,7 @@
       {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
       {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
     ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
-    {"offset": 5, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
+    {"offset": 5, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
       {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
@@ -1072,7 +1072,7 @@
       {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
       {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
     ], "unnamed": [{"start_bit": 9, "end_bit": 29, "access": "Rsvd"}]},
-    {"offset": 6, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
+    {"offset": 6, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
       {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
@@ -1094,7 +1094,7 @@
       {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
       {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
     ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
-    {"offset": 7, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
+    {"offset": 7, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
       {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
@@ -1115,7 +1115,7 @@
       {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
       {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
     ], "unnamed": [{"start_bit": 9, "end_bit": 29, "access": "Rsvd"}]},
-    {"offset": 8, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
+    {"offset": 8, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
       {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
@@ -1137,7 +1137,7 @@
       {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
       {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
     ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
-    {"offset": 9, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
+    {"offset": 9, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
       {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
@@ -1158,7 +1158,7 @@
       {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
       {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
     ], "unnamed": [{"start_bit": 9, "end_bit": 29, "access": "Rsvd"}]},
-    {"offset": 10, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
+    {"offset": 10, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
       {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
@@ -1180,7 +1180,7 @@
       {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
       {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
     ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
-    {"offset": 11, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
+    {"offset": 11, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
       {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
@@ -1201,7 +1201,7 @@
       {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
       {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
     ], "unnamed": [{"start_bit": 9, "end_bit": 29, "access": "Rsvd"}]},
-    {"offset": 12, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
+    {"offset": 12, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
       {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
@@ -1223,7 +1223,7 @@
       {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
       {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
     ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
-    {"offset": 13, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
+    {"offset": 13, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
       {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
@@ -1244,7 +1244,7 @@
       {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
       {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
     ], "unnamed": [{"start_bit": 9, "end_bit": 29, "access": "Rsvd"}]},
-    {"offset": 14, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
+    {"offset": 14, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
       {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
@@ -1266,7 +1266,7 @@
       {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
       {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
     ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
-    {"offset": 15, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
+    {"offset": 15, "cap_id": 4, "adapter_type": ["USB3 Gen T Down", "USB3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
       {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},

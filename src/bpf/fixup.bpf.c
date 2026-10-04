@@ -20,6 +20,7 @@
 #define DP_MAIN_CREDITS		(1 << 2)
 #define PCIE_CREDITS		(1 << 3)
 #define DMA_CREDITS		(1 << 4)
+#define USB3_GT_CREDITS		(1 << 5)
 
 const volatile u32 credits_mask;
 
@@ -28,6 +29,7 @@ const volatile u8 dp_aux_credits;
 const volatile u8 dp_main_credits;
 const volatile u8 pcie_credits;
 const volatile u8 dma_credits;
+const volatile u8 usb3_gt_credits;
 
 const volatile bool apply_quirks;
 const volatile u32 quirks;
@@ -123,6 +125,11 @@ void BPF_PROG(switch_fixup, struct tb_switch *sw)
 	    sw->max_dma_credits != dma_credits) {
 		sw->max_dma_credits = dma_credits;
 		bpf_printk("%llx: DMA credits: %d\n", route, dma_credits);
+	}
+	if ((credits_mask & USB3_GT_CREDITS) &&
+	    sw->max_usb3_gt_credits != usb3_gt_credits) {
+		sw->max_usb3_gt_credits = usb3_gt_credits;
+		bpf_printk("%llx: USB3 Gen T credits: %d\n", route, usb3_gt_credits);
 	}
 	if (apply_quirks && quirks != sw->quirks) {
 		sw->quirks = quirks;

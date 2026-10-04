@@ -33,6 +33,7 @@ mod fixup {
     pub const DP_MAIN_CREDITS: u32 = 1 << 2;
     pub const PCIE_CREDITS: u32 = 1 << 3;
     pub const DMA_CREDITS: u32 = 1 << 4;
+    pub const USB3_GT_CREDITS: u32 = 1 << 5;
 
     // See max_entries in fixup.bpf.c.
     pub const MAX_TUNNELS: usize = 10;
@@ -63,9 +64,12 @@ enum Commands {
         /// Router device ID.
         #[arg(short, long, value_parser = parse_num::<u16>)]
         device: u16,
-        /// New USB3 credits.
+        /// New USB3 Gen X credits.
         #[arg(short = 'U', long, value_parser = clap::value_parser!(u8).range(0..=127), group = "credits")]
         usb3_gx_credits: Option<u8>,
+        /// New USB3 Gen T credits.
+        #[arg(short = 'T', long, value_parser = clap::value_parser!(u8).range(0..=127), group = "credits")]
+        usb3_gt_credits: Option<u8>,
         /// New DP AUX credits.
         #[arg(short = 'A', long, value_parser = clap::value_parser!(u8).range(0..=127), group = "credits")]
         dp_aux_credits: Option<u8>,
@@ -112,6 +116,21 @@ enum Commands {
         /// DP OUT adapter that is allowed to be tunneled. Can be given multiple times.
         #[arg(short = 'O', long, required = true, value_parser = clap::value_parser!(u8).range(1..64))]
         out_adapter: Vec<u8>,
+    },
+    /// Force a given USB3 Gen T adapter pair for USB3 Gen T tunneling.
+    ForceUsb3Gt {
+        /// Domain number.
+        #[arg(short, long, default_value_t = 0)]
+        domain: u8,
+        /// Downstream USB3 Gen T adapter of the host router.
+        #[arg(short = 'D', long, value_parser = clap::value_parser!(u8).range(1..64))]
+        down_adapter: u8,
+        /// Route string of the device router with the upstream USB3 Gen T adapter.
+        #[arg(value_parser = util::parse_route, short, long)]
+        up_route: u64,
+        /// Upstream USB3 Gen T adapter of the device router.
+        #[arg(short = 'U', long, value_parser = clap::value_parser!(u8).range(1..64))]
+        up_adapter: u8,
     },
     /// Read the existing DP tunnel configuration and keep that in future hotplugs.
     KeepDp {
@@ -279,13 +298,14 @@ fn main() -> Result<(), Error> {
     let fixup_ops = open_skel.struct_ops.fixup_ops_mut();
 
     let mut fixup: Option<adapter_fixup> = None;
-    let mut dp_tunnels: Vec<tunnel> = Vec::new();
+    let mut tunnels: Vec<tunnel> = Vec::new();
 
     match args.command {
         Commands::Credits {
             vendor,
             device,
             usb3_gx_credits,
+            usb3_gt_credits,
             dp_aux_credits,
             dp_main_credits,
             pcie_credits,
@@ -316,10 +336,14 @@ fn main() -> Result<(), Error> {
                 rodata.credits_mask |= fixup::DMA_CREDITS;
                 rodata.dma_credits = dma_credits;
             }
+            if let Some(usb3_gt_credits) = usb3_gt_credits {
+                rodata.credits_mask |= fixup::USB3_GT_CREDITS;
+                rodata.usb3_gt_credits = usb3_gt_credits;
+            }
         }
         Commands::KeepDp { domain } => {
-            find_dp_tunnels(domain, &mut dp_tunnels)?;
-            if dp_tunnels.is_empty() {
+            find_dp_tunnels(domain, &mut tunnels)?;
+            if tunnels.is_empty() {
                 eprintln!("Warning: no DP tunnels found in domain {domain}, nothing to keep");
             }
         }
@@ -341,12 +365,28 @@ fn main() -> Result<(), Error> {
             out_route,
             out_adapter,
         } => {
-            dp_tunnels.push(tunnel {
+            tunnels.push(tunnel {
                 domain,
                 src_route: in_route,
                 src_adapter: in_adapter,
                 dst_route: out_route,
                 dst_adapter: out_adapter,
+                ..Default::default()
+            });
+        }
+        Commands::ForceUsb3Gt {
+            domain,
+            down_adapter,
+            up_route,
+            up_adapter,
+        } => {
+            tunnels.push(tunnel {
+                domain,
+                // The downstream adapter is always in the host router.
+                src_route: 0,
+                src_adapter: down_adapter,
+                dst_route: up_route,
+                dst_adapter: up_adapter,
                 ..Default::default()
             });
         }
@@ -399,16 +439,16 @@ fn main() -> Result<(), Error> {
         set_fixup(&mut skel, &fixup);
     }
 
-    if dp_tunnels.len() > fixup::MAX_TUNNELS {
+    if tunnels.len() > fixup::MAX_TUNNELS {
         eprintln!(
-            "Warning: found {} DP tunnels but only {} can be pinned, ignoring the rest",
-            dp_tunnels.len(),
+            "Warning: found {} tunnels but only {} can be pinned, ignoring the rest",
+            tunnels.len(),
             fixup::MAX_TUNNELS
         );
-        dp_tunnels.truncate(fixup::MAX_TUNNELS);
+        tunnels.truncate(fixup::MAX_TUNNELS);
     }
 
-    dp_tunnels.iter().enumerate().for_each(|(i, t)| {
+    tunnels.iter().enumerate().for_each(|(i, t)| {
         set_tunnel(&mut skel, i as u32, t);
     });
 

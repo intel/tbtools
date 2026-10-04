@@ -104,7 +104,6 @@ fn color_action(event: &Event) -> String {
 
 fn color_type_name(type_name: &str) -> String {
     let type_name = match type_name {
-        "USB3" => "USB 3",
         "DP" => "DisplayPort",
         "PCI" => "PCIe",
         t => t,

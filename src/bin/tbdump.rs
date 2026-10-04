@@ -496,14 +496,14 @@ fn dump_drom(drom: &Drom, args: &Args) {
             DromEntry::Usb3PortMapping(mappings) => {
                 println!("  USB Port Mappings:");
                 for mapping in mappings {
-                    println!("    USB 3 Port {}", mapping.usb3_port_num);
+                    println!("    USB3 Port {}", mapping.usb3_port_num);
                     println!("      xHCI Index: {}", mapping.xhci_index);
                     if mapping.usb_type_c {
                         println!("      PD Port: {}", mapping.pd_port_num);
                     }
                     if mapping.tunneling {
                         println!(
-                            "      USB 3 Downstream Adapter: {}",
+                            "      USB3 Downstream Adapter: {}",
                             color_adapter_num(mapping.usb3_adapter_num)
                         );
                     }
@@ -515,8 +515,8 @@ fn dump_drom(drom: &Drom, args: &Args) {
                     "  Preferred Single Data Path: {}",
                     match pref {
                         SingleDataPathPreference::PcieTunneling => String::from("PCIe Tunneling"),
-                        SingleDataPathPreference::Usb3GenTTunneling =>
-                            String::from("USB 3 GenT Tunneling"),
+                        SingleDataPathPreference::Usb3GtTunneling =>
+                            String::from("USB3 Gen T Tunneling"),
                         SingleDataPathPreference::Reserved(v) => format!("Reserved {v}"),
                     }
                 );

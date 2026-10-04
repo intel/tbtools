@@ -92,7 +92,7 @@ fn protocol_state(adapter: &Adapter) -> (&str, Style) {
             }
         }
 
-        Type::Usb3Down | Type::Usb3Up => {
+        Type::Usb3GxDown | Type::Usb3GxUp => {
             if let Some(reg) = adapter.register_by_name("ADP_USB3_GX_CS_4")
                 && let Some(field) = reg.field_by_name("PLS")
             {

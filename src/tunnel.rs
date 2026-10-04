@@ -30,14 +30,15 @@
 
 use crate::{
     Device,
-    debugfs::{self, Adapter, BitFields, PathEntry},
+    debugfs::{self, Adapter, BitFields, PathEntry, Register},
 };
 use std::{
     fmt::{self, Display},
     io::{Error, ErrorKind, Result},
 };
 
-const USB3_HOPID: u16 = 8;
+const USB3_GX_HOPID: u16 = 8;
+const USB3_GT_HOPID: u16 = 8;
 const DP_AUX_TX_HOPID: u16 = 8;
 const DP_AUX_RX_HOPID: u16 = 8;
 const DP_VIDEO_HOPID: u16 = 9;
@@ -46,8 +47,10 @@ const PCIE_HOPID: u16 = 8;
 /// Type of the tunnel.
 #[derive(Copy, Clone, PartialEq)]
 pub enum Type {
-    /// USB 3.x GenX tunnel.
-    Usb3,
+    /// USB3 Gen X tunnel.
+    Usb3Gx,
+    /// USB3 Gen T tunnel.
+    Usb3Gt,
     /// DisplayPort tunnel.
     DisplayPort,
     /// PCIe tunnel.
@@ -59,7 +62,8 @@ pub enum Type {
 impl Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let s = match *self {
-            Self::Usb3 => "USB 3",
+            Self::Usb3Gx => "USB3 Gen X",
+            Self::Usb3Gt => "USB3 Gen T",
             Self::DisplayPort => "DisplayPort",
             Self::Pcie => "PCIe",
             Self::Dma => "DMA",
@@ -82,12 +86,27 @@ pub enum Direction {
 /// All bandwidths are in Mb/s.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Details {
-    /// USB 3.x GenX tunnel.
-    Usb3 {
+    /// USB3 Gen X tunnel.
+    Usb3Gx {
         /// Bandwidth allocated for upstream direction.
         allocated_up: u32,
         /// Bandwidth allocated for downstream direction.
         allocated_down: u32,
+    },
+    /// USB3 Gen T tunnel.
+    Usb3Gt {
+        /// Gen T Port Index of the downstream adapter.
+        down_index: u16,
+        /// Gen T Port Index of the upstream adapter.
+        up_index: u16,
+        /// USB3 Host Controller Index.
+        host_controller: u32,
+        /// Gen T Port Number.
+        port_number: u32,
+        /// Active transmit link rate.
+        tx_rate: String,
+        /// Active receive link rate.
+        rx_rate: String,
     },
     /// DisplayPort tunnel.
     DisplayPort {
@@ -272,7 +291,8 @@ impl<'a> Tunnel<'a> {
         }
 
         match adapter.kind() {
-            debugfs::Type::Usb3Down => Self::discover_usb3(device, adapter, devices),
+            debugfs::Type::Usb3GxDown => Self::discover_usb3_gx(device, adapter, devices),
+            debugfs::Type::Usb3GtDown => Self::discover_usb3_gt(device, adapter, devices),
             debugfs::Type::DisplayPortIn => Self::discover_dp(device, adapter, devices),
             debugfs::Type::PcieDown => Self::discover_pcie(device, adapter, devices),
             debugfs::Type::HostInterface => Self::discover_dma(device, adapter, devices),
@@ -283,29 +303,89 @@ impl<'a> Tunnel<'a> {
         }
     }
 
-    fn discover_usb3(
+    fn discover_usb3_gx(
         src_device: &'a Device,
         src_adapter: &'a Adapter,
         devices: &'a [Device],
     ) -> Option<Vec<Self>> {
         let mut paths = Vec::new();
 
-        let down_path =
-            Self::discover_path("USB 3 Down", src_device, src_adapter, USB3_HOPID, devices)?;
+        let down_path = Self::discover_path(
+            "USB3 Gen X Down",
+            src_device,
+            src_adapter,
+            USB3_GX_HOPID,
+            devices,
+        )?;
         let up_path = Self::discover_path(
-            "USB 3 Up",
+            "USB3 Gen X Up",
             down_path.dst_device(),
             down_path.dst_adapter(),
-            USB3_HOPID,
+            USB3_GX_HOPID,
             devices,
         )?;
         paths.push(down_path);
         paths.push(up_path);
 
         Some(vec![Self {
-            kind: Type::Usb3,
+            kind: Type::Usb3Gx,
             paths,
         }])
+    }
+
+    fn discover_one_usb3_gt(
+        src_device: &'a Device,
+        src_adapter: &'a Adapter,
+        index: u16,
+        devices: &'a [Device],
+    ) -> Option<Self> {
+        let mut paths = Vec::new();
+
+        let down_path = Self::discover_path(
+            "USB3 Gen T Down",
+            src_device,
+            src_adapter,
+            USB3_GT_HOPID + index,
+            devices,
+        )?;
+        // The Gen T Port Index of the upstream adapter does not need to match the downstream one
+        // so continue from the HopID the downstream path ended up in.
+        let up_path = Self::discover_path(
+            "USB3 Gen T Up",
+            down_path.dst_device(),
+            down_path.dst_adapter(),
+            down_path.dst_hop(),
+            devices,
+        )?;
+        paths.push(down_path);
+        paths.push(up_path);
+
+        Some(Self {
+            kind: Type::Usb3Gt,
+            paths,
+        })
+    }
+
+    fn discover_usb3_gt(
+        src_device: &'a Device,
+        src_adapter: &'a Adapter,
+        devices: &'a [Device],
+    ) -> Option<Vec<Self>> {
+        let mut tunnels = Vec::new();
+
+        // Each Gen T Port of the adapter may have a tunnel of its own.
+        for index in 0..src_adapter.usb3_gt_port_count()? {
+            if !src_adapter.usb3_gt_port_is_enabled(index) {
+                continue;
+            }
+            if let Some(tunnel) =
+                Self::discover_one_usb3_gt(src_device, src_adapter, index, devices)
+            {
+                tunnels.push(tunnel);
+            }
+        }
+
+        Some(tunnels)
     }
 
     fn discover_dp(
@@ -515,6 +595,30 @@ impl<'a> Tunnel<'a> {
         &self.paths
     }
 
+    /// Returns Gen T Port Index of the starting adapter of this tunnel.
+    ///
+    /// Returns `None` if this is not an [`Usb3Gt`](Type::Usb3Gt) tunnel.
+    pub fn usb3_gt_down_index(&self) -> Option<u16> {
+        if self.kind != Type::Usb3Gt {
+            return None;
+        }
+        self.paths[0].hops[0]
+            .entry()
+            .in_hop()
+            .checked_sub(USB3_GT_HOPID)
+    }
+
+    /// Returns Gen T Port Index of the ending adapter of this tunnel.
+    ///
+    /// This does not need to match [`usb3_gt_down_index()`](Self::usb3_gt_down_index).
+    /// Returns `None` if this is not an [`Usb3Gt`](Type::Usb3Gt) tunnel.
+    pub fn usb3_gt_up_index(&self) -> Option<u16> {
+        if self.kind != Type::Usb3Gt {
+            return None;
+        }
+        self.paths[0].dst_hop().checked_sub(USB3_GT_HOPID)
+    }
+
     /// Returns direction of this tunnel.
     pub fn direction(&self) -> Direction {
         // Host-to-host tunnel can start and end in the same router.
@@ -540,29 +644,54 @@ impl<'a> Tunnel<'a> {
     /// these if they start from the host router.
     pub fn details(&self) -> Result<Option<Details>> {
         match self.kind {
-            Type::Usb3 if self.src_device().is_host_router() => self.usb3_details().map(Some),
+            Type::Usb3Gx if self.src_device().is_host_router() => self.usb3_gx_details().map(Some),
+            Type::Usb3Gt if self.src_device().is_host_router() => self.usb3_gt_details().map(Some),
             Type::DisplayPort => self.dp_details().map(Some),
             _ => Ok(None),
         }
     }
 
-    fn usb3_details(&self) -> Result<Details> {
+    fn usb3_gx_details(&self) -> Result<Details> {
         let adapter = self.src_adapter();
         let registers = adapter
             .register_by_name("ADP_USB3_GX_CS_2")
             .zip(adapter.register_by_name("ADP_USB3_GX_CS_3"));
         let Some((cs2, cs3)) = registers else {
             return Err(invalid_data(format!(
-                "invalid USB 3 Down adapter: {}",
+                "invalid USB3 Gen X Down adapter: {}",
                 adapter.adapter()
             )));
         };
         let scale = cs3.field("Scale");
 
-        Ok(Details::Usb3 {
+        Ok(Details::Usb3Gx {
             allocated_up: usb3_bw_to_mbps(cs2.field("Allocated Upstream Bandwidth"), scale),
             allocated_down: usb3_bw_to_mbps(cs2.field("Allocated Downstream Bandwidth"), scale),
         })
+    }
+
+    fn usb3_gt_details(&self) -> Result<Details> {
+        let adapter = self.src_adapter();
+
+        if let Some(down_index) = self.usb3_gt_down_index()
+            && let Some(up_index) = self.usb3_gt_up_index()
+            && let Some(pcs0) = adapter.usb3_gt_port_cs_0(down_index)
+            && let Some(pcs1) = adapter.usb3_gt_port_cs_1(down_index)
+        {
+            Ok(Details::Usb3Gt {
+                down_index,
+                up_index,
+                host_controller: pcs0.field("USB3 Host Controller Index"),
+                port_number: pcs0.field("Gen T Port Number"),
+                tx_rate: usb3_gt_link_rate(pcs1, "Active Tx Link Rate"),
+                rx_rate: usb3_gt_link_rate(pcs1, "Active Rx Link Rate"),
+            })
+        } else {
+            Err(invalid_data(format!(
+                "invalid USB3 Gen T Down adapter: {}",
+                adapter.adapter()
+            )))
+        }
     }
 
     fn dp_details(&self) -> Result<Details> {
@@ -616,6 +745,14 @@ impl<'a> Tunnel<'a> {
 fn usb3_bw_to_mbps(bw: u32, scale: u32) -> u32 {
     let uframes = (bw as u128 * 512) << scale;
     (uframes * 8000 / 1000000).try_into().unwrap_or(u32::MAX)
+}
+
+fn usb3_gt_link_rate(reg: &Register, name: &str) -> String {
+    let rate = reg.field(name);
+
+    reg.field_by_name(name)
+        .and_then(|f| f.value_name(rate))
+        .map_or_else(|| format!("unknown ({rate})"), String::from)
 }
 
 #[cfg(test)]

@@ -572,7 +572,7 @@ const tunnels = [];
                 continue;
             }
 
-            const kind = [src, dst].map(e => typeOf(e).match(/^(PCIe|USB 3(?: Gen T)?|DisplayPort)/)?.[1]).find(Boolean);
+            const kind = [src, dst].map(e => typeOf(e).match(/^(PCIe|USB3 Gen [XT]|DisplayPort)/)?.[1]).find(Boolean);
             if (!kind || src.route === dst.route) continue;
             if (kind === "DisplayPort") {
                 const tx = paths.find(q => same(q.src, src) && same(q.dst, dst) && q.src.hop === 8);

@@ -89,14 +89,14 @@ pub enum Type {
     PcieDown,
     /// PCIe upstream adapter.
     PcieUp,
-    /// USB 3.x (Gen X) downstream adapter.
-    Usb3Down,
-    /// USB 3.x (Gen X) upstream adapter.
-    Usb3Up,
-    /// USB 3.x (Gen T) downstream adapter.
-    Usb3GenTDown,
-    /// USB 3.x (Gen T) upstream adapter.
-    Usb3GenTUp,
+    /// USB3 Gen X downstream adapter.
+    Usb3GxDown,
+    /// USB3 Gen X upstream adapter.
+    Usb3GxUp,
+    /// USB3 Gen T downstream adapter.
+    Usb3GtDown,
+    /// USB3 Gen T upstream adapter.
+    Usb3GtUp,
 }
 
 impl From<&str> for Type {
@@ -109,10 +109,11 @@ impl From<&str> for Type {
             "DisplayPort OUT" => Self::DisplayPortOut,
             "PCIe Down" => Self::PcieDown,
             "PCIe Up" => Self::PcieUp,
-            "USB 3 Down" => Self::Usb3Down,
-            "USB 3 Up" => Self::Usb3Up,
-            "USB 3 Gen T Down" => Self::Usb3GenTDown,
-            "USB 3 Gen T Up" => Self::Usb3GenTUp,
+            // Recorded traces can have the old names too.
+            "USB3 Gen X Down" | "USB 3 Down" => Self::Usb3GxDown,
+            "USB3 Gen X Up" | "USB 3 Up" => Self::Usb3GxUp,
+            "USB3 Gen T Down" | "USB 3 Gen T Down" => Self::Usb3GtDown,
+            "USB3 Gen T Up" | "USB 3 Gen T Up" => Self::Usb3GtUp,
             _ => Self::Unknown,
         }
     }
@@ -128,10 +129,10 @@ impl Display for Type {
             Self::DisplayPortOut => "DisplayPort OUT",
             Self::PcieDown => "PCIe Down",
             Self::PcieUp => "PCIe Up",
-            Self::Usb3Down => "USB 3 Down",
-            Self::Usb3Up => "USB 3 Up",
-            Self::Usb3GenTDown => "USB 3 Gen T Down",
-            Self::Usb3GenTUp => "USB 3 Gen T Up",
+            Self::Usb3GxDown => "USB3 Gen X Down",
+            Self::Usb3GxUp => "USB3 Gen X Up",
+            Self::Usb3GtDown => "USB3 Gen T Down",
+            Self::Usb3GtUp => "USB3 Gen T Up",
             _ => "Unknown",
         };
         write!(f, "{s}")
@@ -1157,10 +1158,10 @@ impl Adapter {
             usb4::ADP_CS_2_TYPE_DP_OUT => Type::DisplayPortOut,
             usb4::ADP_CS_2_TYPE_PCIE_DOWN => Type::PcieDown,
             usb4::ADP_CS_2_TYPE_PCIE_UP => Type::PcieUp,
-            usb4::ADP_CS_2_TYPE_USB3_DOWN => Type::Usb3Down,
-            usb4::ADP_CS_2_TYPE_USB3_UP => Type::Usb3Up,
-            usb4::ADP_CS_2_TYPE_USB3_GENT_DOWN => Type::Usb3GenTDown,
-            usb4::ADP_CS_2_TYPE_USB3_GENT_UP => Type::Usb3GenTUp,
+            usb4::ADP_CS_2_TYPE_USB3_GX_DOWN => Type::Usb3GxDown,
+            usb4::ADP_CS_2_TYPE_USB3_GX_UP => Type::Usb3GxUp,
+            usb4::ADP_CS_2_TYPE_USB3_GT_DOWN => Type::Usb3GtDown,
+            usb4::ADP_CS_2_TYPE_USB3_GT_UP => Type::Usb3GtUp,
             _ => Type::Unknown,
         }
     }
@@ -1255,7 +1256,7 @@ impl Adapter {
                 }
             }
 
-            Type::Usb3Down | Type::Usb3Up => {
+            Type::Usb3GxDown | Type::Usb3GxUp => {
                 if let Some(reg) = self.register_by_name("ADP_USB3_GX_CS_0") {
                     if reg.flag("PE") && reg.flag("V") {
                         State::Enabled
@@ -1267,23 +1268,15 @@ impl Adapter {
                 }
             }
 
-            Type::Usb3GenTDown | Type::Usb3GenTUp => {
-                if let Some(reg) = self.register_by_name("ADP_USB3_GT_CS_0") {
-                    let cap_offset = reg.offset();
-                    let nports = reg.field("Gen T Port Count") as u16;
-
-                    for port in 0..nports {
-                        let offset = cap_offset + 3 + port * 2;
-
-                        // If any of the ports have paths enabled we treat this adapter as enabled.
-                        if let Some(pcs1) = self.register_by_offset(offset)
-                            && pcs1.flag("PE")
-                            && pcs1.flag("V")
-                        {
-                            return State::Enabled;
-                        }
+            Type::Usb3GtDown | Type::Usb3GtUp => {
+                if let Some(nports) = self.usb3_gt_port_count() {
+                    // If any of the Gen T Ports have their path enabled we treat this adapter as
+                    // enabled.
+                    if (0..nports).any(|port| self.usb3_gt_port_is_enabled(port)) {
+                        State::Enabled
+                    } else {
+                        State::Disabled
                     }
-                    State::Disabled
                 } else {
                     State::Unknown
                 }
@@ -1348,6 +1341,57 @@ impl Adapter {
         self.kind == Type::Lane
     }
 
+    /// Is this USB3 Gen T (upstream or downstream) adapter.
+    pub fn is_usb3_gt(&self) -> bool {
+        matches!(self.kind, Type::Usb3GtDown | Type::Usb3GtUp)
+    }
+
+    /// Returns number of Gen T Ports this USB3 Gen T adapter interfaces.
+    ///
+    /// Returns `None` if this is not an USB3 Gen T adapter or the capability is not available.
+    pub fn usb3_gt_port_count(&self) -> Option<u16> {
+        if !self.is_usb3_gt() {
+            return None;
+        }
+        self.register_by_name("ADP_USB3_GT_CS_0")?
+            .field("Gen T Port Count")
+            .try_into()
+            .ok()
+    }
+
+    /// Returns `ADP_USB3_GT_PORT_CS_0` register of Gen T Port `index` of this adapter.
+    ///
+    /// Returns `None` if this is not an USB3 Gen T adapter or the register is not available.
+    pub fn usb3_gt_port_cs_0(&self, index: u16) -> Option<&Register> {
+        self.usb3_gt_port_register(index, 0)
+    }
+
+    /// Returns `ADP_USB3_GT_PORT_CS_1` register of Gen T Port `index` of this adapter.
+    ///
+    /// Returns `None` if this is not an USB3 Gen T adapter or the register is not available.
+    pub fn usb3_gt_port_cs_1(&self, index: u16) -> Option<&Register> {
+        self.usb3_gt_port_register(index, 1)
+    }
+
+    fn usb3_gt_port_register(&self, index: u16, cs: u16) -> Option<&Register> {
+        if !self.is_usb3_gt() {
+            return None;
+        }
+        // The Gen T Port capability structures follow the two adapter wide ones and each of them
+        // consists of a pair of registers.
+        let offset = self.register_by_name("ADP_USB3_GT_CS_0")?.offset() + 2 + index * 2;
+        self.register_by_offset(offset + cs)
+    }
+
+    /// Returns `true` if the path of Gen T Port `index` of this adapter is enabled.
+    ///
+    /// Each Gen T Port has a tunnel of its own so this needs to be checked for each of them
+    /// separately. See also [`usb3_gt_port_count()`](Self::usb3_gt_port_count).
+    pub fn usb3_gt_port_is_enabled(&self, index: u16) -> bool {
+        self.usb3_gt_port_cs_1(index)
+            .is_some_and(|cs1| cs1.flag("PE") && cs1.flag("V"))
+    }
+
     /// Is this lane 0 adapter.
     pub fn is_lane0(&self) -> bool {
         if self.is_lane() {
@@ -1407,10 +1451,10 @@ impl Adapter {
                 | Type::DisplayPortOut
                 | Type::PcieDown
                 | Type::PcieUp
-                | Type::Usb3Down
-                | Type::Usb3Up
-                | Type::Usb3GenTDown
-                | Type::Usb3GenTUp
+                | Type::Usb3GxDown
+                | Type::Usb3GxUp
+                | Type::Usb3GtDown
+                | Type::Usb3GtUp
         )
     }
 
@@ -1429,10 +1473,10 @@ impl Adapter {
             | Type::DisplayPortOut
             | Type::PcieDown
             | Type::PcieUp
-            | Type::Usb3Down
-            | Type::Usb3Up
-            | Type::Usb3GenTDown
-            | Type::Usb3GenTUp => Some(8),
+            | Type::Usb3GxDown
+            | Type::Usb3GxUp
+            | Type::Usb3GtDown
+            | Type::Usb3GtUp => Some(8),
 
             _ => None,
         }
