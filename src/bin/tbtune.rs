@@ -48,6 +48,29 @@ enum Commands {
         #[arg(short = 'D', long, value_parser = clap::value_parser!(u8).range(0..=127), group = "credits")]
         dma_credits: Option<u8>,
     },
+    /// Selects the CL states the driver enables for a router.
+    #[command(arg_required_else_help = true)]
+    #[command(group(ArgGroup::new("states").required(true).multiple(true)))]
+    Clx {
+        /// Domain number.
+        #[arg(short, long, default_value_t = 0)]
+        domain: u8,
+        /// Route string of the router. By default applies to all routers.
+        #[arg(value_parser = util::parse_route, short, long)]
+        route: Option<u64>,
+        /// Enable CL0s.
+        #[arg(long, group = "states")]
+        cl0s: bool,
+        /// Enable CL1. This also enables CL0s as required by the spec.
+        #[arg(long, group = "states")]
+        cl1: bool,
+        /// Enable CL2. Both ends of the link need to be USB4 v2 routers.
+        #[arg(long, group = "states")]
+        cl2: bool,
+        /// Do not enable any CL states.
+        #[arg(long, group = "states", conflicts_with_all = ["cl0s", "cl1", "cl2"])]
+        disable: bool,
+    },
     /// Force a given DP IN/OUT pair for DP tunneling.
     ForceDp {
         /// Domain number.
@@ -158,6 +181,15 @@ fn main() -> io::Result<()> {
             };
             tune::credits(vendor, device, &credits)?
         }
+        Commands::Clx {
+            domain,
+            route,
+            cl0s,
+            cl1,
+            cl2,
+            // Nothing else can be set with this.
+            disable: _,
+        } => tune::clx(domain, route, cl0s, cl1, cl2)?,
         Commands::KeepDp { domain } => {
             let mut pairs = tune::dp_tunnels(domain)?;
             if pairs.is_empty() {

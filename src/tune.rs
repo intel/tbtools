@@ -39,6 +39,11 @@ mod fixup {
     pub const DP_MAIN_CREDITS: u32 = 1 << 2;
     pub const PCIE_CREDITS: u32 = 1 << 3;
     pub const DMA_CREDITS: u32 = 1 << 4;
+
+    // These match the CL states in fixup.bpf.c.
+    pub const TB_CL0S: u8 = 1 << 0;
+    pub const TB_CL1: u8 = 1 << 1;
+    pub const TB_CL2: u8 = 1 << 2;
 }
 
 use fixup::{
@@ -203,6 +208,31 @@ pub fn credits(vendor: u16, device: u16, credits: &Credits) -> Result<Tuning> {
             rodata.credits_mask |= fixup::DMA_CREDITS;
             rodata.dma_credits = dma;
         }
+    })
+}
+
+/// Selects the CL states the driver enables.
+///
+/// Applies to all routers of the domain if there is no `route`. Enabling CL1 enables CL0s too as
+/// required by the spec. If all are `false` no CL states are enabled.
+pub fn clx(domain: u8, route: Option<u64>, cl0s: bool, cl1: bool, cl2: bool) -> Result<Tuning> {
+    let mut states = 0;
+
+    if cl0s || cl1 {
+        states |= fixup::TB_CL0S;
+    }
+    if cl1 {
+        states |= fixup::TB_CL1;
+    }
+    if cl2 {
+        states |= fixup::TB_CL2;
+    }
+
+    attach(&[], None, |_, rodata| {
+        rodata.apply_clx = true;
+        rodata.clx_domain = domain;
+        rodata.clx_route = route.unwrap_or(0);
+        rodata.clx_states = states;
     })
 }
 
