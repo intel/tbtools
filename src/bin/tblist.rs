@@ -3,10 +3,10 @@
 // Copyright (C) 2023, Intel Corporation
 // Author: Mika Westerberg <mika.westerberg@linux.intel.com>
 
-use nu_ansi_term::Color::{Cyan, Green, Yellow};
-use nu_ansi_term::Style;
 use clap::Parser;
 use csv::Writer;
+use nu_ansi_term::Color::{Cyan, Green, Yellow};
+use nu_ansi_term::Style;
 use std::io::{self, IsTerminal};
 use tbtools::{self, Device, Kind, SecurityLevel};
 

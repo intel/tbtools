@@ -3,13 +3,13 @@
 // Copyright (C) 2023, Intel Corporation
 // Author: Mika Westerberg <mika.westerberg@linux.intel.com>
 
+use clap::Parser;
+use csv::Writer;
+use nix::unistd::Uid;
 use nu_ansi_term::{
     Color::{Green, Red, White, Yellow},
     Style,
 };
-use clap::Parser;
-use csv::Writer;
-use nix::unistd::Uid;
 use std::io::{self, ErrorKind, IsTerminal, Write};
 use std::process;
 

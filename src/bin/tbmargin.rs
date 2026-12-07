@@ -6,9 +6,9 @@
 use std::io::{self, IsTerminal, Result};
 use std::process;
 
-use nu_ansi_term::Color::{Green, Red};
 use clap::{self, Parser};
 use nix::unistd::Uid;
+use nu_ansi_term::Color::{Green, Red};
 
 use tbtools::{
     Address, debugfs,

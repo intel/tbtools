@@ -3,12 +3,12 @@
 // Copyright (C) 2025, Intel Corporation
 // Author: Mika Westerberg <mika.westerberg@linux.intel.com>
 
+use clap::Parser;
+use nix::unistd::Uid;
 use nu_ansi_term::{
     Color::{Cyan, Yellow},
     Style,
 };
-use clap::Parser;
-use nix::unistd::Uid;
 use std::{
     io::{self, ErrorKind, IsTerminal},
     process,

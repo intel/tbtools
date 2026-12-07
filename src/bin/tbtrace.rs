@@ -3,10 +3,10 @@
 // Copyright (C) 2024, Intel Corporation
 // Author: Mika Westerberg <mika.westerberg@linux.intel.com>
 
-use nu_ansi_term::Color::{Cyan, Green, Purple, Red, White, Yellow};
 use clap::{self, Parser, Subcommand};
 use csv::Writer;
 use nix::{sys::time::TimeVal, unistd::Uid};
+use nu_ansi_term::Color::{Cyan, Green, Purple, Red, White, Yellow};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,

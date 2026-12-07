@@ -3,9 +3,9 @@
 // Copyright (C) 2023, Intel Corporation
 // Author: Mika Westerberg <mika.westerberg@linux.intel.com>
 
-use nu_ansi_term::Color::{Cyan, Green, Red, White, Yellow};
 use clap::Parser;
 use nix::unistd::Uid;
+use nu_ansi_term::Color::{Cyan, Green, Red, White, Yellow};
 use std::{
     io::{self, ErrorKind, IsTerminal},
     process,
