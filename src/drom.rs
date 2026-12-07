@@ -407,7 +407,7 @@ impl<'a> DromEntry<'a> {
                 DROM_KIND_USB3_PORT_MAPPING => {
                     let mut mappings = Vec::new();
 
-                    bytes[2..].chunks_exact(3).for_each(|m| {
+                    bytes[2..].as_chunks::<3>().0.iter().for_each(|m| {
                         let mapping = Usb3PortMap {
                             usb3_port_num: m[0] & 0xf,
                             pd_port_num: m[1] & 0x1f,
