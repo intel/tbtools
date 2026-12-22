@@ -4152,20 +4152,67 @@ fn device_name(device: &Device) -> String {
     name
 }
 
+/// Domain number and the hops to the device. Devices are sorted right after their parent by this.
+type DevicePath = (u32, [u8; 8]);
+
+fn device_path(device: &Device) -> DevicePath {
+    // The first hop is in the lowest byte.
+    (device.domain_index(), device.route().to_le_bytes())
+}
+
+/// Returns lines connecting the device to its parent. The `paths` need to be sorted.
+fn tree_lines(paths: &[DevicePath], index: usize) -> String {
+    let (domain, hops) = paths[index];
+    let depth = hops.iter().take_while(|hop| **hop != 0).count();
+
+    (0..depth)
+        .map(|level| {
+            // If there are more devices below the same parent.
+            let more = paths[index + 1..].iter().any(|(d, h)| {
+                *d == domain && h[..level] == hops[..level] && h[level] != hops[level]
+            });
+
+            match (level == depth - 1, more) {
+                (true, true) => "├─ ",
+                (true, false) => "└─ ",
+                (false, true) => "│  ",
+                (false, false) => "   ",
+            }
+        })
+        .collect()
+}
+
+// Label of an item cannot be changed if there are other references to it, for example from
+// selection() or from the returned callbacks, so make sure they are dropped before calling this.
+fn update_device_tree(devices: &mut SelectView<Device>) {
+    devices.sort_by_key(device_path);
+
+    let paths: Vec<_> = devices.iter().map(|(_, d)| device_path(d)).collect();
+
+    for index in 0..paths.len() {
+        if let Some((label, device)) = devices.get_item_mut(index) {
+            *label = format!("{}{}", tree_lines(&paths, index), device_name(device)).into();
+        }
+    }
+}
+
 fn add_device(siv: &mut Cursive, device: Device) {
     close_dialog(siv, DIALOG_NO_DEVICES);
 
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
-    let selected = devices.selection();
+    let selected = devices.selection().map(|d| device_path(&d));
 
     devices.add_item(device_name(&device), device);
     // Make sure it lands in the correct position.
-    devices.sort();
+    update_device_tree(devices);
 
     // If there is device selected, move the selection back to that device. If it is the first
     // device then update the details view now.
-    let cb = if let Some(device) = selected {
-        let index = devices.iter().position(|d| *d.1 == *device).unwrap();
+    let cb = if let Some(selected) = selected {
+        let index = devices
+            .iter()
+            .position(|(_, d)| device_path(d) == selected)
+            .unwrap();
         devices.set_selection(index)
     } else {
         devices.set_selection(0)
@@ -4180,9 +4227,9 @@ fn remove_device(siv: &mut Cursive, device: Device) {
     let index = devices.iter().position(|(_, d)| d == &device);
 
     if let Some(index) = index {
-        let cb = devices.remove_item(index);
         // This one updates the details view to the next/prev device if any
-        cb(siv);
+        devices.remove_item(index)(siv);
+        update_device_tree(devices);
 
         // If if the removed device was the same as selected one close any dialogs that may still
         // refer to it.
@@ -4208,6 +4255,7 @@ fn update_device_list(siv: &mut Cursive, device: Device) {
     if let Some(index) = index {
         devices.remove_item(index);
         devices.insert_item(index, device_name(&device), device);
+        update_device_tree(devices);
         if id == Some(index) {
             let cb = devices.set_selection(index);
             cb(siv);
@@ -4307,4 +4355,42 @@ pub fn run() {
     start_monitor(&mut siv);
 
     siv.run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_tree() {
+        let paths = [
+            (0, 0x0),
+            (0, 0x1),
+            (0, 0x301),
+            (0, 0x50301),
+            (0, 0x501),
+            (0, 0x3),
+            (0, 0x103),
+            (1, 0x0),
+            (1, 0x1),
+        ]
+        .map(|(domain, route): (u32, u64)| (domain, route.to_le_bytes()));
+        let lines: Vec<_> = (0..paths.len()).map(|i| tree_lines(&paths, i)).collect();
+
+        assert_eq!(
+            lines,
+            [
+                "",
+                "├─ ",
+                "│  ├─ ",
+                "│  │  └─ ",
+                "│  └─ ",
+                "└─ ",
+                "   └─ ",
+                "",
+                "└─ ",
+            ]
+        );
+        assert!(paths.is_sorted());
+    }
 }
