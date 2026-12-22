@@ -6,39 +6,36 @@
 //! Implements functions to read tunnel configuration through `debugfs`.
 //!
 //! # Examples
-//! Below is an example how to dump all tunnels going through devices in `devices`.
+//! Below is an example how to dump all tunnels of domain `0`.
 //! ```no_run
 //! # use std::io;
-//! # use tbtools::Address;
-//! use tbtools::tunnel::Tunnel;
+//! use tbtools::tunnel::{self, Tunnel};
 //!
 //! # fn main() -> io::Result<()> {
-//! # let mut devices: Vec<_> = tbtools::find_devices(None)?;
-//! // Note devices need to have read_adapters() called and for each involved adapter read_paths()
-//! // so that Tunnel::discover() can work.
-//! for device in &devices {
-//!     if !device.is_router() {
-//!         continue;
-//!      }
-//!      if let Some(adapters) = device.adapters() {
-//!          for adapter in adapters {
-//!              if !adapter.is_valid() {
-//!                  continue;
-//!              }
-//!              if let Some(tunnels) = Tunnel::discover(device, adapter, &devices) {
-//!                 // Do something with the tunnels
-//!              }
-//!         }
-//!     }
+//! let devices = tunnel::read_devices(Some(0))?;
+//!
+//! for tunnel in Tunnel::discover_all(&devices) {
+//!     println!(
+//!         "{} adapter {} -> {} adapter {}: {}",
+//!         tunnel.src_device().name(),
+//!         tunnel.src_adapter().adapter(),
+//!         tunnel.dst_device().name(),
+//!         tunnel.dst_adapter().adapter(),
+//!         tunnel.kind(),
+//!     );
 //! }
 //! # Ok(())
 //! # }
+//! ```
 
 use crate::{
     Device,
-    debugfs::{self, Adapter, PathEntry},
+    debugfs::{self, Adapter, BitFields, PathEntry},
 };
-use std::fmt::{self, Display};
+use std::{
+    fmt::{self, Display},
+    io::{Error, ErrorKind, Result},
+};
 
 const USB3_HOPID: u16 = 8;
 const DP_AUX_TX_HOPID: u16 = 8;
@@ -78,6 +75,65 @@ pub enum Direction {
     Downstream,
     /// Tunnel flows upstream towards the host router.
     Upstream,
+}
+
+/// Protocol specific details of a tunnel.
+///
+/// All bandwidths are in Mb/s.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Details {
+    /// USB 3.x GenX tunnel.
+    Usb3 {
+        /// Bandwidth allocated for upstream direction.
+        allocated_up: u32,
+        /// Bandwidth allocated for downstream direction.
+        allocated_down: u32,
+    },
+    /// DisplayPort tunnel.
+    DisplayPort {
+        /// Link rate of a single lane in Mb/s.
+        link_rate: u32,
+        /// Number of lanes.
+        lanes: u32,
+    },
+    /// DisplayPort tunnel with the bandwidth allocation mode enabled.
+    DisplayPortBandwidth {
+        /// Bandwidth group this tunnel belongs to.
+        group: u32,
+        /// Bandwidth estimated to be available for this tunnel.
+        estimated: u32,
+        /// Bandwidth allocated for this tunnel.
+        allocated: u32,
+        /// Bandwidth requested by the graphics driver.
+        requested: u32,
+    },
+}
+
+fn invalid_data(text: String) -> Error {
+    Error::new(ErrorKind::InvalidData, text)
+}
+
+/// Reads everything that is needed to discover tunnels.
+///
+/// Returns routers and XDomains of `domain`, or all domains if it is `None`. Adapters and their
+/// paths are read as well. This accesses the hardware a lot so it may take several seconds.
+pub fn read_devices(domain: Option<u32>) -> Result<Vec<Device>> {
+    let mut devices: Vec<_> = crate::find_devices(None)?
+        .into_iter()
+        .filter(|d| domain.is_none_or(|domain| d.domain_index() == domain))
+        .filter(|d| d.is_router() || d.is_xdomain())
+        .collect();
+
+    for device in devices.iter_mut().filter(|d| d.is_router()) {
+        device.read_adapters()?;
+        if let Some(adapters) = device.adapters_mut() {
+            for adapter in adapters.iter_mut().filter(|a| a.is_valid()) {
+                adapter.read_paths()?;
+            }
+        }
+    }
+
+    Ok(devices)
 }
 
 /// Single extracted `Path` segment.
@@ -182,6 +238,25 @@ pub struct Tunnel<'a> {
 }
 
 impl<'a> Tunnel<'a> {
+    /// Discovers all tunnels going through `devices`.
+    ///
+    /// The devices need to have their adapters and paths read, see [`read_devices()`].
+    pub fn discover_all(devices: &'a [Device]) -> Vec<Self> {
+        let mut tunnels = Vec::new();
+
+        for device in devices.iter().filter(|d| d.is_router()) {
+            for adapter in device.adapters().into_iter().flatten() {
+                if adapter.is_valid()
+                    && let Some(mut discovered) = Self::discover(device, adapter, devices)
+                {
+                    tunnels.append(&mut discovered);
+                }
+            }
+        }
+
+        tunnels
+    }
+
     /// Discovers all tunnels starting from source adapter `adapter`.
     ///
     /// The `adapter` must belong to `device` and `devices` must contain all the devices in the
@@ -454,5 +529,102 @@ impl<'a> Tunnel<'a> {
     /// All other tunnels except [`Dma`](Type::Dma) are always bi-directional.
     pub fn bidirectional(&self) -> bool {
         self.paths.len() > 1
+    }
+
+    /// Returns protocol specific details of this tunnel.
+    ///
+    /// Returns `Ok(None)` if there is nothing more to tell about this tunnel. USB3 tunnels only have
+    /// these if they start from the host router.
+    pub fn details(&self) -> Result<Option<Details>> {
+        match self.kind {
+            Type::Usb3 if self.src_device().is_host_router() => self.usb3_details().map(Some),
+            Type::DisplayPort => self.dp_details().map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    fn usb3_details(&self) -> Result<Details> {
+        let adapter = self.src_adapter();
+        let registers = adapter
+            .register_by_name("ADP_USB3_GX_CS_2")
+            .zip(adapter.register_by_name("ADP_USB3_GX_CS_3"));
+        let Some((cs2, cs3)) = registers else {
+            return Err(invalid_data(format!(
+                "invalid USB 3 Down adapter: {}",
+                adapter.adapter()
+            )));
+        };
+        let scale = cs3.field("Scale");
+
+        Ok(Details::Usb3 {
+            allocated_up: usb3_bw_to_mbps(cs2.field("Allocated Upstream Bandwidth"), scale),
+            allocated_down: usb3_bw_to_mbps(cs2.field("Allocated Downstream Bandwidth"), scale),
+        })
+    }
+
+    fn dp_details(&self) -> Result<Details> {
+        let adapter = self.src_adapter();
+        let Some(dp_status) = adapter.register_by_name("DP_STATUS") else {
+            return Err(invalid_data(format!(
+                "invalid DisplayPort adapter: {}",
+                adapter.adapter()
+            )));
+        };
+
+        if let Some(cs8) = adapter.register_by_name("ADP_DP_CS_8")
+            && cs8.flag("DPME")
+        {
+            let Some(cs2) = adapter.register_by_name("ADP_DP_CS_2") else {
+                return Err(invalid_data(String::from("failed to read ADP_DP_CS_2")));
+            };
+            let granularity = match cs2.field("GR") {
+                0 => 250,
+                1 => 500,
+                2 => 1000,
+                val => return Err(invalid_data(format!("unsupported granularity: {val}"))),
+            };
+
+            return Ok(Details::DisplayPortBandwidth {
+                group: cs2.field("Group_ID"),
+                estimated: cs2.field("Estimated BW") * granularity,
+                allocated: dp_status.field("Allocated BW") * granularity,
+                requested: cs8.field("Requested BW") * granularity,
+            });
+        }
+
+        let link_rate = match dp_status.field("Link Rate") {
+            0 => 1620,
+            1 => 2700,
+            2 => 5400,
+            3 => 8100,
+            4 => 10000,
+            5 => 20000,
+            6 => 13500,
+            val => return Err(invalid_data(format!("unsupported rate: {val}"))),
+        };
+
+        Ok(Details::DisplayPort {
+            link_rate,
+            lanes: dp_status.field("Lane Count"),
+        })
+    }
+}
+
+fn usb3_bw_to_mbps(bw: u32, scale: u32) -> u32 {
+    let uframes = (bw as u128 * 512) << scale;
+    (uframes * 8000 / 1000000).try_into().unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usb3_bandwidth() {
+        assert_eq!(usb3_bw_to_mbps(0, 0), 0);
+        assert_eq!(usb3_bw_to_mbps(220, 0), 901);
+        assert_eq!(usb3_bw_to_mbps(220, 1), 1802);
+        // Garbage must not overflow.
+        assert_eq!(usb3_bw_to_mbps(0xfff, 0x3f), u32::MAX);
     }
 }

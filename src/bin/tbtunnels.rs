@@ -15,9 +15,8 @@ use std::{
 };
 
 use tbtools::{
-    Device,
-    debugfs::{self, BitFields},
-    tunnel::{Direction, Hop, Path, Tunnel, Type},
+    debugfs,
+    tunnel::{self, Details, Direction, Hop, Path, Tunnel},
 };
 
 #[derive(Parser, Debug)]
@@ -30,22 +29,6 @@ struct Args {
     /// Verbose output (use multiple times to get more detailed output)
     #[arg(short, long, action = clap::ArgAction::Count)]
     verbose: u8,
-}
-
-fn discover_tunnels<'a>(device: &'a Device, devices: &'a [Device]) -> io::Result<Vec<Tunnel<'a>>> {
-    let mut tunnels = Vec::new();
-
-    if let Some(adapters) = device.adapters() {
-        for adapter in adapters {
-            if adapter.is_valid()
-                && let Some(mut tuns) = Tunnel::discover(device, adapter, devices)
-            {
-                tunnels.append(&mut tuns);
-            }
-        }
-    }
-
-    Ok(tunnels)
 }
 
 fn color_type_name(type_name: &str) -> String {
@@ -124,101 +107,50 @@ fn dump_path(path: &Path, args: &Args) {
     }
 }
 
-fn usb3_bw_to_mbps(bw: u32, scale: u32) -> u32 {
-    let uframes = (bw as u64 * 512u64) << scale;
-    let bw: u32 = (uframes * 8000 / 1000000).try_into().unwrap();
-    bw
-}
-
-fn dump_usb3_tunnel(tunnel: &Tunnel, args: &Args) -> io::Result<()> {
+fn dump_details(tunnel: &Tunnel, args: &Args) {
     if args.verbose == 0 {
-        return Ok(());
+        return;
     }
 
-    if !tunnel.src_device().is_host_router() {
-        return Ok(());
-    }
+    match tunnel.details() {
+        Ok(None) => (),
+        Ok(Some(Details::Usb3 {
+            allocated_up,
+            allocated_down,
+        })) => {
+            let allocated_up = color_number(allocated_up);
+            let allocated_down = color_number(allocated_down);
 
-    let usb3_down = tunnel.src_adapter();
-    if let Some(cs2) = usb3_down.register_by_name("ADP_USB3_GX_CS_2")
-        && let Some(cs3) = usb3_down.register_by_name("ADP_USB3_GX_CS_3")
-    {
-        let scale = cs3.field("Scale");
-        let allocated_up_bw = color_number(usb3_bw_to_mbps(
-            cs2.field("Allocated Upstream Bandwidth"),
-            scale,
-        ));
-        let allocated_down_bw = color_number(usb3_bw_to_mbps(
-            cs2.field("Allocated Downstream Bandwidth"),
-            scale,
-        ));
+            println!("  Allocated Upstream Bandwidth: {allocated_up} Mb/s");
+            println!("  Allocated Downstream Bandwidth: {allocated_down} Mb/s");
+        }
+        Ok(Some(Details::DisplayPort { link_rate, lanes })) => {
+            let link_rate = color_number(link_rate);
+            let lanes = color_number(lanes);
 
-        println!("  Allocated Upstream Bandwidth: {allocated_up_bw} Mb/s");
-        println!("  Allocated Downstream Bandwidth: {allocated_down_bw} Mb/s");
-    } else {
-        eprintln!(
-            "Warning: invalid USB 3 Down adapter: {}",
-            usb3_down.adapter()
-        );
-    }
+            println!("Rate: {link_rate} Mb/s * {lanes}");
+        }
+        Ok(Some(Details::DisplayPortBandwidth {
+            group,
+            estimated,
+            allocated,
+            requested,
+        })) => {
+            let group = color_number(group);
+            let estimated = color_number(estimated);
+            let allocated = color_number(allocated);
+            let requested = color_number(requested);
 
-    Ok(())
-}
-
-fn dump_dp_tunnel(tunnel: &Tunnel, args: &Args) -> io::Result<()> {
-    if args.verbose == 0 {
-        return Ok(());
-    }
-
-    let dp_in = tunnel.src_adapter();
-    if let Some(reg) = dp_in.register_by_name("ADP_DP_CS_8")
-        && reg.flag("DPME")
-    {
-        if let Some(cs2) = dp_in.register_by_name("ADP_DP_CS_2")
-            && let Some(dp_status) = dp_in.register_by_name("DP_STATUS")
-        {
-            let granularity = match cs2.field("GR") {
-                0 => 250,
-                1 => 500,
-                2 => 1000,
-                val => {
-                    eprintln!("Warning: unsupported granularity: {val}");
-                    0
-                }
-            };
-            let group = color_number(cs2.field("Group_ID"));
             println!("  Group ID: {group}");
-            let estimated_bw = color_number(cs2.field("Estimated BW") * granularity);
-            println!("  Estimated Bandwidth: {estimated_bw} Mb/s");
-            let allocated_bw = color_number(dp_status.field("Allocated BW") * granularity);
-            println!("  Allocated Bandwidth: {allocated_bw} Mb/s");
-            let requested_bw = color_number(reg.field("Requested BW") * granularity);
-            println!("  Requested Bandwidth: {requested_bw} Mb/s");
-        } else {
-            eprintln!("Warning: failed to read ADP_DP_CS_2");
-        };
-    } else if let Some(reg) = dp_in.register_by_name("DP_STATUS") {
-        let rate = match reg.field("Link Rate") {
-            0 => 1620,
-            1 => 2700,
-            2 => 5400,
-            3 => 8100,
-            val => {
-                eprintln!("Warning: unsupported rate: {val}");
-                0
-            }
-        };
-        let rate = color_number(rate);
-        let lanes = color_number(reg.field("Lane Count"));
-        println!("Rate: {rate} Mb/s * {lanes}");
-    } else {
-        eprintln!("Warning: invalid DisplayPort adapter: {}", dp_in.adapter());
+            println!("  Estimated Bandwidth: {estimated} Mb/s");
+            println!("  Allocated Bandwidth: {allocated} Mb/s");
+            println!("  Requested Bandwidth: {requested} Mb/s");
+        }
+        Err(err) => eprintln!("Warning: {err}"),
     }
-
-    Ok(())
 }
 
-fn dump_tunnel(tunnel: &Tunnel, args: &Args) -> io::Result<()> {
+fn dump_tunnel(tunnel: &Tunnel, args: &Args) {
     let bold: Option<Style> = if io::stdout().is_terminal() {
         Some(Style::new().bold())
     } else {
@@ -249,49 +181,16 @@ fn dump_tunnel(tunnel: &Tunnel, args: &Args) -> io::Result<()> {
         color_type_name(&tunnel.kind().to_string()),
     );
 
-    match tunnel.kind() {
-        Type::Usb3 => dump_usb3_tunnel(tunnel, args)?,
-        Type::DisplayPort => dump_dp_tunnel(tunnel, args)?,
-        _ => (),
-    }
+    dump_details(tunnel, args);
 
     for path in tunnel.paths() {
         dump_path(path, args);
     }
-
-    Ok(())
 }
 
 fn dump(args: &Args) -> io::Result<()> {
-    // Pull in all routers and XDomains in the domain.
-    let mut devices: Vec<_> = tbtools::find_devices(None)?
-        .into_iter()
-        .filter(|d| d.domain_index() == args.domain as u32)
-        .filter(|d| d.is_router() || d.is_xdomain())
-        .collect();
-
-    // Read the adapters as well so that we can figure out the starting and ending adapters.
-    for device in &mut devices {
-        if !device.is_router() {
-            continue;
-        }
-        device.read_adapters()?;
-        if let Some(adapters) = device.adapters_mut() {
-            for adapter in adapters {
-                if adapter.is_valid() {
-                    adapter.read_paths()?;
-                }
-            }
-        }
-    }
-
-    let mut tunnels = Vec::new();
-
-    for device in &devices {
-        if device.is_router() {
-            tunnels.append(&mut discover_tunnels(device, &devices)?);
-        }
-    }
+    let devices = tunnel::read_devices(Some(args.domain.into()))?;
+    let tunnels = Tunnel::discover_all(&devices);
 
     if tunnels.is_empty() {
         println!("No tunnels found");
@@ -299,7 +198,7 @@ fn dump(args: &Args) -> io::Result<()> {
     }
 
     for (i, tunnel) in tunnels.iter().enumerate() {
-        dump_tunnel(tunnel, args)?;
+        dump_tunnel(tunnel, args);
         if args.verbose > 0 && i < tunnels.len() - 1 {
             println!();
         }
