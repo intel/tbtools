@@ -91,9 +91,11 @@ use std::{
 };
 use uuid::Uuid;
 
+mod analysis;
 mod registers;
 mod text;
 
+pub use analysis::Analysis;
 pub use registers::Registers;
 pub use text::RecordedRegister;
 
@@ -155,6 +157,26 @@ pub enum Event {
     DpBw,
     /// DPTX_DISCOVERY.
     DptxDiscovery,
+}
+
+impl Event {
+    /// Is this an error instead of acknowledgment or information about a change?
+    pub fn is_error(&self) -> bool {
+        matches!(
+            self,
+            Self::ErrConn
+                | Self::ErrLink
+                | Self::ErrAddr
+                | Self::ErrAdp
+                | Self::ErrEnum
+                | Self::ErrNua
+                | Self::ErrLen
+                | Self::ErrHec
+                | Self::ErrFc
+                | Self::ErrPlug
+                | Self::ErrLock
+        )
+    }
 }
 
 impl Display for Event {
