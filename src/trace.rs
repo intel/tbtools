@@ -176,7 +176,7 @@ impl Display for Event {
             Self::PopCmplt => "POP_CMPLT",
             Self::PcieWake => "PCIE_WAKE",
             Self::DpConChange => "DP_CON_CHANGE",
-            Self::LinkRecovery => "DP_CON_CHANGE",
+            Self::LinkRecovery => "LINK_RECOVERY",
             Self::AsymLink => "ASYM_LINK",
             Self::DpBw => "DP_BW",
             Self::DptxDiscovery => "DPTX_DISCOVERY",
