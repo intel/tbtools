@@ -16,12 +16,17 @@ use cursive::{
     utils::span::SpannedString,
     view::{Nameable, Resizable},
     views::{
-        Dialog, DialogFocus, DummyView, EditView, HideableView, Layer, LinearLayout, ListView,
-        NamedView, OnEventView, Panel, ScrollView, SelectView, TextView, ThemedView,
+        Checkbox, Dialog, DialogFocus, DummyView, EditView, HideableView, Layer, LinearLayout,
+        ListView, NamedView, OnEventView, Panel, ScrollView, SelectView, TextView, ThemedView,
     },
 };
 use nix::sys::time::{TimeVal, TimeValLike};
-use std::{io, sync::Arc, thread};
+use std::{
+    collections::BTreeSet,
+    io,
+    sync::{Arc, OnceLock},
+    thread,
+};
 use tbtools::{
     Device, Kind, Pdf, Version,
     debugfs::{Adapter, BitField, BitFields, Name, PathEntry, Register, Type},
@@ -65,6 +70,11 @@ const VIEW_TMU: &str = "view.tmu";
 const VIEW_TRACE: &str = "view.trace";
 const VIEW_ENTRIES: &str = "view.entries";
 const VIEW_EVENTS: &str = "view.events";
+const VIEW_FILTER_LOG: &str = "view.filter.log";
+const VIEW_FILTER_CONTROL: &str = "view.filter.control";
+const VIEW_FILTER_OTHER: &str = "view.filter.other";
+const VIEW_FILTER_PROBLEMS: &str = "view.filter.problems";
+const VIEW_FILTER_ROUTE: &str = "view.filter.route";
 
 const MAIN_COMMANDS: [Command; 17] = [
     Command {
@@ -176,6 +186,59 @@ const MAIN_COMMANDS: [Command; 17] = [
 struct Trace {
     records: Vec<Record>,
     analysis: Analysis,
+    // Register names of each record in lower case, filled in when searching the first time.
+    names: OnceLock<Vec<String>>,
+}
+
+/// Domain number and route string.
+type Route = (u32, u64);
+
+/// What is shown in the trace view.
+#[derive(Clone, PartialEq)]
+struct TraceFilter {
+    log: bool,
+    control: bool,
+    other: bool,
+    problems: bool,
+    route: Option<Route>,
+}
+
+impl Default for TraceFilter {
+    fn default() -> Self {
+        Self {
+            log: true,
+            control: true,
+            other: true,
+            problems: false,
+            route: None,
+        }
+    }
+}
+
+impl TraceFilter {
+    fn matches(&self, trace: &Trace, index: usize) -> bool {
+        if self.problems && trace.analysis.problem(index).is_none() {
+            return false;
+        }
+
+        match &trace.records[index] {
+            Record::Control(entry) => {
+                self.control
+                    && self
+                        .route
+                        .is_none_or(|route| route == (entry.domain_index(), entry.route()))
+            }
+            Record::Other(_) => self.other,
+            Record::Log(_) => self.log,
+        }
+    }
+}
+
+#[derive(Default)]
+struct TraceState {
+    trace: Arc<Trace>,
+    filter: TraceFilter,
+    search: String,
 }
 
 /// List where the selection can be moved.
@@ -1792,8 +1855,15 @@ fn fetch_device_register(
     None
 }
 
+fn trace_state(siv: &mut Cursive) -> &mut TraceState {
+    if siv.user_data::<TraceState>().is_none() {
+        siv.set_user_data(TraceState::default());
+    }
+    siv.user_data().unwrap()
+}
+
 fn current_trace(siv: &mut Cursive) -> Arc<Trace> {
-    siv.user_data::<Arc<Trace>>().cloned().unwrap_or_default()
+    trace_state(siv).trace.clone()
 }
 
 fn selected_record(siv: &mut Cursive) -> Option<usize> {
@@ -1801,6 +1871,11 @@ fn selected_record(siv: &mut Cursive) -> Option<usize> {
         entries.selection()
     })?
     .map(|index| *index)
+}
+
+fn shown_records(siv: &mut Cursive) -> Vec<usize> {
+    let entries: &SelectView<usize> = &siv.find_name(VIEW_ENTRIES).unwrap();
+    entries.iter().map(|(_, index)| *index).collect()
 }
 
 /// Selects the record and scrolls to it. Returns `false` if it is not in the list.
@@ -2136,9 +2211,17 @@ fn view_record(siv: &mut Cursive, index: &usize) {
 fn jump_pair(siv: &mut Cursive) {
     if let Some(index) = selected_record(siv)
         && let Some(pair) = current_trace(siv).analysis.pair(index)
+        && !select_record(siv, pair)
     {
-        select_record(siv, pair);
+        show_info(siv, "The other half is hidden by the filter");
     }
+}
+
+fn show_info(siv: &mut Cursive, text: &str) {
+    siv.add_layer(ThemedView::new(
+        theme::dialog(),
+        Layer::new(Dialog::info(text)),
+    ));
 }
 
 // Devices can put anything to their names so do not let that mess up the terminal.
@@ -2148,11 +2231,11 @@ fn printable(s: &str) -> String {
         .collect()
 }
 
-fn trace_record(record: &Record) -> SpannedString<Style> {
-    let mut line = SpannedString::new();
+fn trace_record(record: &Record, problem: bool) -> SpannedString<Style> {
+    let mut line = trace_mark(problem);
 
     let (function, text, style) = match record {
-        Record::Control(entry) => return trace_entry(entry),
+        Record::Control(entry) => return trace_entry(entry, problem),
         Record::Other(entry) => (entry.function(), entry.message(), Style::default()),
         Record::Log(message) => (
             "log",
@@ -2165,7 +2248,7 @@ fn trace_record(record: &Record) -> SpannedString<Style> {
     };
 
     line.append(format!(
-        " {:6}.{:06} ",
+        "{:6}.{:06} ",
         record.timestamp().tv_sec(),
         record.timestamp().tv_usec()
     ));
@@ -2175,14 +2258,20 @@ fn trace_record(record: &Record) -> SpannedString<Style> {
     line
 }
 
-fn trace_entry(entry: &Entry) -> SpannedString<Style> {
-    let mut line = SpannedString::new();
+fn trace_mark(problem: bool) -> SpannedString<Style> {
+    let mut mark = SpannedString::new();
 
-    if entry.dropped() {
-        line.append_styled("!", theme::trace_dropped());
+    if problem {
+        mark.append_styled("!", theme::trace_dropped());
     } else {
-        line.append(" ");
+        mark.append(" ");
     }
+
+    mark
+}
+
+fn trace_entry(entry: &Entry, problem: bool) -> SpannedString<Style> {
+    let mut line = trace_mark(problem);
 
     let timestamp = format!(
         "{:6}.{:06} ",
@@ -2235,17 +2324,46 @@ fn read_entries(siv: &mut Cursive) {
 }
 
 fn set_records(siv: &mut Cursive, records: Vec<Record>) {
-    let entries: &mut SelectView<usize> = &mut siv.find_name(VIEW_ENTRIES).unwrap();
-
-    entries.clear();
-    for (index, record) in records.iter().enumerate() {
-        entries.add_item(trace_record(record), index);
-    }
-
-    siv.set_user_data(Arc::new(Trace {
+    trace_state(siv).trace = Arc::new(Trace {
         analysis: Analysis::new(&records),
         records,
-    }));
+        names: OnceLock::new(),
+    });
+    update_entries(siv, 0);
+}
+
+/// Fills in the list and selects the given record, or the next one if it is not shown.
+fn update_entries(siv: &mut Cursive, selected: usize) {
+    let trace = current_trace(siv);
+    let filter = trace_state(siv).filter.clone();
+    let shown: Vec<_> = (0..trace.records.len())
+        .filter(|index| filter.matches(&trace, *index))
+        .collect();
+
+    siv.call_on_name(VIEW_ENTRIES, |entries: &mut SelectView<usize>| {
+        entries.clear();
+        for index in &shown {
+            let problem = trace.analysis.problem(*index).is_some();
+            entries.add_item(trace_record(&trace.records[*index], problem), *index);
+        }
+    });
+
+    siv.call_on_name(DIALOG_TRACE, |dialog: &mut Dialog| {
+        if filter == TraceFilter::default() {
+            dialog.set_title("Trace");
+        } else {
+            dialog.set_title(format!(
+                "Trace ({} of {} shown)",
+                shown.len(),
+                trace.records.len()
+            ));
+        }
+    });
+
+    let row = shown.partition_point(|index| *index < selected);
+    if let Some(index) = shown.get(row).or(shown.last()) {
+        select_record(siv, *index);
+    }
 }
 
 fn clear_trace(siv: &mut Cursive) {
@@ -2266,13 +2384,11 @@ fn jump_trace(siv: &mut Cursive) {
                         if let Some(timestamp) =
                             s.call_on_name("timestamp", |ev: &mut EditView| ev.get_content())
                         {
-                            let index = current_trace(s).records.iter().position(|record| {
-                                format!(
-                                    "{}.{:06}",
-                                    record.timestamp().tv_sec(),
-                                    record.timestamp().tv_usec()
-                                )
-                                .starts_with(&*timestamp)
+                            let trace = current_trace(s);
+                            let index = shown_records(s).into_iter().find(|index| {
+                                let when = trace.records[*index].timestamp();
+                                format!("{}.{:06}", when.tv_sec(), when.tv_usec())
+                                    .starts_with(&*timestamp)
                             });
 
                             s.pop_layer();
@@ -2292,12 +2408,241 @@ fn jump_trace(siv: &mut Cursive) {
     ));
 }
 
+fn filter_trace(siv: &mut Cursive) {
+    let trace = current_trace(siv);
+    let filter = trace_state(siv).filter.clone();
+
+    let checkbox =
+        |checked: bool, name: &str| Checkbox::new().with_checked(checked).with_name(name);
+
+    let mut routes = SelectView::<Option<Route>>::new().popup();
+    routes.add_item("All", None);
+    let mut known: BTreeSet<Route> = trace
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            Record::Control(entry) => Some((entry.domain_index(), entry.route())),
+            _ => None,
+        })
+        .collect();
+    // The filter stays when the trace is read again.
+    known.extend(filter.route);
+    for (domain, route) in &known {
+        routes.add_item(
+            format!("Domain {domain} Route {route:x}"),
+            Some((*domain, *route)),
+        );
+    }
+    let selected = filter
+        .route
+        .and_then(|route| known.iter().position(|r| *r == route))
+        .map_or(0, |i| i + 1);
+    let routes = routes.selected(selected).with_name(VIEW_FILTER_ROUTE);
+
+    let list = ListView::new()
+        .child("Kernel log", checkbox(filter.log, VIEW_FILTER_LOG))
+        .child(
+            "Control packets",
+            checkbox(filter.control, VIEW_FILTER_CONTROL),
+        )
+        .child("Other events", checkbox(filter.other, VIEW_FILTER_OTHER))
+        .delimiter()
+        .child("Control packets of", routes)
+        .child(
+            "Only problems",
+            checkbox(filter.problems, VIEW_FILTER_PROBLEMS),
+        );
+
+    siv.add_layer(ThemedView::new(
+        theme::dialog(),
+        Layer::new(
+            OnEventView::new(
+                Dialog::new()
+                    .title("Filter")
+                    .content(list)
+                    .button("Apply", |s| {
+                        let mut checked =
+                            |name| s.call_on_name(name, |c: &mut Checkbox| c.is_checked());
+                        let filter = TraceFilter {
+                            log: checked(VIEW_FILTER_LOG).unwrap(),
+                            control: checked(VIEW_FILTER_CONTROL).unwrap(),
+                            other: checked(VIEW_FILTER_OTHER).unwrap(),
+                            problems: checked(VIEW_FILTER_PROBLEMS).unwrap(),
+                            route: s
+                                .call_on_name(
+                                    VIEW_FILTER_ROUTE,
+                                    |routes: &mut SelectView<Option<Route>>| routes.selection(),
+                                )
+                                .unwrap()
+                                .and_then(|route| *route),
+                        };
+                        s.pop_layer();
+                        apply_filter(s, filter);
+                    })
+                    .button("Reset", |s| {
+                        s.pop_layer();
+                        apply_filter(s, TraceFilter::default());
+                    })
+                    .button("Cancel", |s| {
+                        s.pop_layer();
+                    }),
+            )
+            .on_event(Key::Esc, |s| {
+                s.pop_layer();
+            }),
+        ),
+    ));
+}
+
+fn apply_filter(siv: &mut Cursive, filter: TraceFilter) {
+    let selected = selected_record(siv).unwrap_or(0);
+
+    trace_state(siv).filter = filter;
+    update_entries(siv, selected);
+}
+
+fn register_names(siv: &mut Cursive, trace: &Trace) -> Vec<String> {
+    let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
+    let mut registers = Registers::default();
+
+    trace
+        .records
+        .iter()
+        .map(|record| {
+            let Record::Control(entry) = record else {
+                return String::new();
+            };
+            registers.update(entry);
+
+            let Some(packet) = entry.packet() else {
+                return String::new();
+            };
+            let (Some(address), Some(data)) = (packet.data_address(), packet.data()) else {
+                return String::new();
+            };
+
+            let mut device = devices
+                .iter_mut()
+                .find(|(_, d)| {
+                    d.domain_index() == entry.domain_index() && d.route() == entry.route()
+                })
+                .map(|(_, d)| d);
+            // Counters do not have names and they are not cached.
+            if let Some(ref mut device) = device
+                && entry.cs() != Some(ConfigSpace::Counters)
+            {
+                let _ = fetch_device_registers(entry, device);
+            }
+
+            let mut names = String::new();
+            for (address, value) in (address..).zip(data) {
+                if let Some(register) = device
+                    .as_ref()
+                    .and_then(|device| fetch_device_register(entry, device, address, *value))
+                    .or_else(|| registers.register(entry, address, *value))
+                    && let Some(name) = register.name()
+                {
+                    names.push_str(&name.to_lowercase());
+                    names.push(' ');
+                }
+            }
+            names
+        })
+        .collect()
+}
+
+/// Selects next or previous row that matches the search, or has a problem if there is no search.
+fn find_record(siv: &mut Cursive, forward: bool) {
+    let trace = current_trace(siv);
+    let search = trace_state(siv).search.to_lowercase();
+    if !search.is_empty() && trace.names.get().is_none() {
+        let _ = trace.names.set(register_names(siv, &trace));
+    }
+
+    let found = siv.call_on_name(VIEW_ENTRIES, |entries: &mut SelectView<usize>| {
+        let count = entries.len();
+        let selected = entries.selected_id()?;
+
+        (1..=count)
+            .map(|i| {
+                if forward {
+                    (selected + i) % count
+                } else {
+                    (selected + count - i) % count
+                }
+            })
+            .filter_map(|row| entries.get_item(row))
+            .find(|(text, index)| {
+                if search.is_empty() {
+                    trace.analysis.problem(**index).is_some()
+                } else {
+                    text.to_lowercase().contains(&search)
+                        || trace
+                            .names
+                            .get()
+                            .is_some_and(|names| names[**index].contains(&search))
+                }
+            })
+            .map(|(_, index)| *index)
+    });
+
+    if let Some(index) = found.flatten() {
+        select_record(siv, index);
+    } else if search.is_empty() {
+        show_info(siv, "No problems found");
+    } else {
+        show_info(siv, &format!("Not found: {search}"));
+    }
+}
+
+fn search_trace(siv: &mut Cursive) {
+    fn search(siv: &mut Cursive, text: &str) {
+        siv.pop_layer();
+        trace_state(siv).search = text.to_string();
+        if !text.is_empty() {
+            find_record(siv, true);
+        }
+    }
+
+    let previous = trace_state(siv).search.clone();
+
+    siv.add_layer(ThemedView::new(
+        theme::dialog(),
+        Layer::new(
+            OnEventView::new(
+                Dialog::new()
+                    .title("Search")
+                    .content(
+                        EditView::new()
+                            .content(previous)
+                            .on_submit(search)
+                            .with_name("search")
+                            .fixed_width(30),
+                    )
+                    .button("Search", |s| {
+                        if let Some(text) =
+                            s.call_on_name("search", |ev: &mut EditView| ev.get_content())
+                        {
+                            search(s, &text);
+                        }
+                    })
+                    .button("Cancel", |s| {
+                        s.pop_layer();
+                    }),
+            )
+            .on_event(Key::Esc, |s| {
+                s.pop_layer();
+            }),
+        ),
+    ));
+}
+
 fn build_trace(siv: &mut Cursive) {
     if !trace_supported(siv) {
         return;
     }
 
-    const COMMANDS: [Command; 7] = [
+    const COMMANDS: [Command; 10] = [
         Command {
             key: "q/ESC",
             desc: "Close",
@@ -2333,6 +2678,24 @@ fn build_trace(siv: &mut Cursive) {
             desc: "Jump",
             help: "Jump to given timestamp",
             menu: true,
+        },
+        Command {
+            key: "F7",
+            desc: "Filter",
+            help: "Select what is shown",
+            menu: true,
+        },
+        Command {
+            key: "/",
+            desc: "Search",
+            help: "Search the rows and the register names",
+            menu: false,
+        },
+        Command {
+            key: "n/N",
+            desc: "Next",
+            help: "Next or previous match, or problem (!) if nothing is searched",
+            menu: false,
         },
         Command {
             key: "p",
@@ -2381,6 +2744,10 @@ fn build_trace(siv: &mut Cursive) {
                 close_dialog(s, DIALOG_TRACE);
             })
             .on_event(Key::F6, jump_trace)
+            .on_event(Key::F7, filter_trace)
+            .on_event('/', search_trace)
+            .on_event('n', |s| find_record(s, true))
+            .on_event('N', |s| find_record(s, false))
             .on_event('p', jump_pair)
             .on_event(Key::Esc, |s| {
                 close_dialog(s, DIALOG_TRACE);
