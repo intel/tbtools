@@ -16,7 +16,7 @@ use std::{
 
 use tbtools::{
     debugfs,
-    tunnel::{self, Details, Direction, Hop, Path, Tunnel},
+    tunnel::{self, Details, Hop, Path, Tunnel},
 };
 
 #[derive(Parser, Debug)]
@@ -164,10 +164,11 @@ fn dump_tunnel(tunnel: &Tunnel, args: &Args) {
     let dst_route = format!("{:x}", tunnel.dst_device().route());
     let dst_adapter = format!("{}", tunnel.dst_adapter().adapter());
 
-    let arrow = match tunnel.direction() {
-        Direction::Downstream if !tunnel.bidirectional() => "⇒",
-        Direction::Upstream if !tunnel.bidirectional() => "⇐",
-        _ => "⇔ ",
+    // The source is always on the left.
+    let arrow = if tunnel.bidirectional() {
+        "⇔ "
+    } else {
+        "⇒ "
     };
 
     println!(

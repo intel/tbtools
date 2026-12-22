@@ -517,7 +517,10 @@ impl<'a> Tunnel<'a> {
 
     /// Returns direction of this tunnel.
     pub fn direction(&self) -> Direction {
-        if self.src_device().depth() < self.dst_device().depth() {
+        // Host-to-host tunnel can start and end in the same router.
+        if self.src_adapter().kind() == debugfs::Type::HostInterface
+            || self.src_device().depth() < self.dst_device().depth()
+        {
             Direction::Downstream
         } else {
             Direction::Upstream
