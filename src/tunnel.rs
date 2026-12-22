@@ -371,8 +371,17 @@ impl<'a> Tunnel<'a> {
         let mut hops = Vec::new();
 
         while let Some(path_entry) = adapter.path(in_hop) {
+            // Stale entries can lead back to where we have been already.
+            if hops.iter().any(|h: &Hop| {
+                h.device() == device
+                    && h.entry().in_adapter() == path_entry.in_adapter()
+                    && h.entry().in_hop() == path_entry.in_hop()
+            }) {
+                return None;
+            }
+
+            let out_adapter = device.adapter(path_entry.out_adapter())?;
             let hop = Hop::new(path_entry, device);
-            let out_adapter = hop.out_adapter();
             let out_hop = hop.entry().out_hop();
 
             hops.push(hop);
