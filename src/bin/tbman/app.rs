@@ -1962,7 +1962,7 @@ fn jump_trace(siv: &mut Cursive) {
 
                             for (i, (_, entry)) in entries.iter().enumerate() {
                                 let s = format!(
-                                    "{}.{}",
+                                    "{}.{:06}",
                                     entry.timestamp().tv_sec(),
                                     entry.timestamp().tv_usec()
                                 );
@@ -1979,6 +1979,8 @@ fn jump_trace(siv: &mut Cursive) {
 
                             s.pop_layer();
                         }
+                        // The list only scrolls to the selection when it gets an event or focus.
+                        let _ = s.focus_name(VIEW_ENTRIES);
                     })
                     .button("Cancel", |s| {
                         s.pop_layer();
