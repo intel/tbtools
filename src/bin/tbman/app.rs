@@ -20,15 +20,15 @@ use cursive::{
         NamedView, OnEventView, Panel, ScrollView, SelectView, TextView, ThemedView,
     },
 };
-use nix::sys::time::TimeVal;
-use std::{io, thread};
+use nix::sys::time::{TimeVal, TimeValLike};
+use std::{io, sync::Arc, thread};
 use tbtools::{
     Device, Kind, Pdf, Version,
     debugfs::{Adapter, BitField, BitFields, Name, PathEntry, Register, Type},
     drom::{DromEntry, RankType, SingleDataPathPreference, TmuMode, TmuRate},
     kmsg::{self, Message},
     monitor::{self, ChangeEvent},
-    trace::{self, Entry, OtherEntry, Record, Registers},
+    trace::{self, Analysis, Entry, OtherEntry, Record, Registers},
     util, {self, ConfigSpace},
 };
 
@@ -170,6 +170,13 @@ const MAIN_COMMANDS: [Command; 17] = [
         menu: false,
     },
 ];
+
+/// Contents of the trace view. The list only has indexes to the records.
+#[derive(Default)]
+struct Trace {
+    records: Vec<Record>,
+    analysis: Analysis,
+}
 
 /// List where the selection can be moved.
 trait SelectList: View {
@@ -1785,13 +1792,37 @@ fn fetch_device_register(
     None
 }
 
-/// Collects what is known about the routers at the selected entry.
-fn trace_registers(siv: &mut Cursive) -> Registers {
-    let entries: &SelectView<Record> = &siv.find_name(VIEW_ENTRIES).unwrap();
-    let count = entries.selected_id().map_or(0, |id| id + 1);
+fn current_trace(siv: &mut Cursive) -> Arc<Trace> {
+    siv.user_data::<Arc<Trace>>().cloned().unwrap_or_default()
+}
+
+fn selected_record(siv: &mut Cursive) -> Option<usize> {
+    siv.call_on_name(VIEW_ENTRIES, |entries: &mut SelectView<usize>| {
+        entries.selection()
+    })?
+    .map(|index| *index)
+}
+
+/// Selects the record and scrolls to it. Returns `false` if it is not in the list.
+fn select_record(siv: &mut Cursive, index: usize) -> bool {
+    let cb = {
+        let entries: &mut SelectView<usize> = &mut siv.find_name(VIEW_ENTRIES).unwrap();
+        let Some(row) = entries.iter().position(|(_, i)| *i == index) else {
+            return false;
+        };
+        entries.set_selection(row)
+    };
+    cb(siv);
+    // The list only scrolls to the selection when it gets an event or focus.
+    let _ = siv.focus_name(VIEW_ENTRIES);
+    true
+}
+
+/// Collects what is known about the routers at the given record.
+fn trace_registers(trace: &Trace, index: usize) -> Registers {
     let mut registers = Registers::default();
 
-    for (_, record) in entries.iter().take(count) {
+    for record in trace.records.iter().take(index + 1) {
         if let Record::Control(entry) = record {
             registers.update(entry);
         }
@@ -1800,7 +1831,7 @@ fn trace_registers(siv: &mut Cursive) -> Registers {
     registers
 }
 
-fn view_packet(siv: &mut Cursive, entry: &Entry) {
+fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
 
     let mut device = devices
@@ -1814,7 +1845,7 @@ fn view_packet(siv: &mut Cursive, entry: &Entry) {
     }
 
     // The router can be gone already so check what the trace says about it as well.
-    let registers = trace_registers(siv);
+    let registers = trace_registers(trace, index);
 
     let mut header = LinearLayout::horizontal();
 
@@ -1960,6 +1991,7 @@ fn view_packet(siv: &mut Cursive, entry: &Entry) {
                 Dialog::around(
                     LinearLayout::vertical()
                         .child(header)
+                        .child(build_analysis(trace, index))
                         .child(DummyView)
                         .child(
                             Panel::new(ScrollView::new(data).max_height(15))
@@ -1981,6 +2013,37 @@ fn view_packet(siv: &mut Cursive, entry: &Entry) {
             }),
         ),
     ));
+}
+
+/// Tells about the problem and the other half of the record, if any.
+fn build_analysis(trace: &Trace, index: usize) -> impl View {
+    let mut layout = LinearLayout::vertical();
+
+    if let Some(problem) = trace.analysis.problem(index) {
+        let mut line = SpannedString::new();
+        line.append_styled(format!("{:>14} ", "Problem:"), theme::dialog_label());
+        line.append_styled(problem, theme::trace_dropped());
+        layout.add_child(TextView::new(line));
+    }
+
+    if let Some(pair) = trace.analysis.pair(index) {
+        let (label, when) = if pair > index {
+            ("Response:", "later")
+        } else {
+            ("Request:", "earlier")
+        };
+        let elapsed = *trace.records[index.max(pair)].timestamp()
+            - *trace.records[index.min(pair)].timestamp();
+        let us = elapsed.num_microseconds();
+        let elapsed = if us < 1000 {
+            format!("{us} µs {when}")
+        } else {
+            format!("{}.{:03} ms {when}", us / 1000, us % 1000)
+        };
+        layout.add_child(build_dialog_detail(label, 14, &elapsed));
+    }
+
+    layout
 }
 
 fn view_text(siv: &mut Cursive, title: &str, timestamp: &TimeVal, header: impl View, text: &str) {
@@ -2023,7 +2086,7 @@ fn view_text(siv: &mut Cursive, title: &str, timestamp: &TimeVal, header: impl V
     ));
 }
 
-fn view_message(siv: &mut Cursive, message: &Message) {
+fn view_message(siv: &mut Cursive, trace: &Trace, index: usize, message: &Message) {
     const LEVELS: [&str; 8] = [
         "Emergency",
         "Alert",
@@ -2043,7 +2106,9 @@ fn view_message(siv: &mut Cursive, message: &Message) {
         siv,
         "Kernel log",
         message.timestamp(),
-        build_dialog_detail("Level:", 14, level),
+        LinearLayout::vertical()
+            .child(build_dialog_detail("Level:", 14, level))
+            .child(build_analysis(trace, index)),
         message.text(),
     );
 }
@@ -2058,11 +2123,21 @@ fn view_other(siv: &mut Cursive, entry: &OtherEntry) {
     view_text(siv, "Event", entry.timestamp(), header, entry.message());
 }
 
-fn view_record(siv: &mut Cursive, record: &Record) {
-    match record {
-        Record::Control(entry) => view_packet(siv, entry),
+fn view_record(siv: &mut Cursive, index: &usize) {
+    let trace = current_trace(siv);
+
+    match &trace.records[*index] {
+        Record::Control(entry) => view_packet(siv, &trace, *index, entry),
         Record::Other(entry) => view_other(siv, entry),
-        Record::Log(message) => view_message(siv, message),
+        Record::Log(message) => view_message(siv, &trace, *index, message),
+    }
+}
+
+fn jump_pair(siv: &mut Cursive) {
+    if let Some(index) = selected_record(siv)
+        && let Some(pair) = current_trace(siv).analysis.pair(index)
+    {
+        select_record(siv, pair);
     }
 }
 
@@ -2137,12 +2212,10 @@ fn trace_entry(entry: &Entry) -> SpannedString<Style> {
 }
 
 fn read_entries(siv: &mut Cursive) {
-    let entries: &mut SelectView<Record> = &mut siv.find_name(VIEW_ENTRIES).unwrap();
-
-    entries.clear();
+    let mut records = Vec::new();
 
     if let Ok(mut trace_buf) = trace::live_buffer() {
-        let mut records: Vec<_> = trace_buf.records().collect();
+        records.extend(trace_buf.records());
 
         // The kernel log typically starts from boot so only take the part that the trace covers.
         if let Some(start) = records.first().map(|r| *r.timestamp()) {
@@ -2156,18 +2229,28 @@ fn read_entries(siv: &mut Cursive) {
             // This is stable so entries with the same timestamp stay in order.
             records.sort_by_key(|r| *r.timestamp());
         }
-
-        for record in records {
-            entries.add_item(trace_record(&record), record);
-        }
     }
+
+    set_records(siv, records);
+}
+
+fn set_records(siv: &mut Cursive, records: Vec<Record>) {
+    let entries: &mut SelectView<usize> = &mut siv.find_name(VIEW_ENTRIES).unwrap();
+
+    entries.clear();
+    for (index, record) in records.iter().enumerate() {
+        entries.add_item(trace_record(record), index);
+    }
+
+    siv.set_user_data(Arc::new(Trace {
+        analysis: Analysis::new(&records),
+        records,
+    }));
 }
 
 fn clear_trace(siv: &mut Cursive) {
     if trace::clear().is_ok() {
-        let entries: &mut SelectView<Record> = &mut siv.find_name(VIEW_ENTRIES).unwrap();
-
-        entries.clear();
+        set_records(siv, Vec::new());
     }
 }
 
@@ -2183,31 +2266,20 @@ fn jump_trace(siv: &mut Cursive) {
                         if let Some(timestamp) =
                             s.call_on_name("timestamp", |ev: &mut EditView| ev.get_content())
                         {
-                            let entries: &mut SelectView<Record> =
-                                &mut s.find_name(VIEW_ENTRIES).unwrap();
-                            let mut index = None;
-
-                            for (i, (_, record)) in entries.iter().enumerate() {
-                                let s = format!(
+                            let index = current_trace(s).records.iter().position(|record| {
+                                format!(
                                     "{}.{:06}",
                                     record.timestamp().tv_sec(),
                                     record.timestamp().tv_usec()
-                                );
-                                if s.starts_with(&*timestamp) {
-                                    index = Some(i);
-                                    break;
-                                }
-                            }
-
-                            if let Some(index) = index {
-                                let cb = entries.set_selection(index);
-                                cb(s);
-                            }
+                                )
+                                .starts_with(&*timestamp)
+                            });
 
                             s.pop_layer();
+                            if let Some(index) = index {
+                                select_record(s, index);
+                            }
                         }
-                        // The list only scrolls to the selection when it gets an event or focus.
-                        let _ = s.focus_name(VIEW_ENTRIES);
                     })
                     .button("Cancel", |s| {
                         s.pop_layer();
@@ -2225,7 +2297,7 @@ fn build_trace(siv: &mut Cursive) {
         return;
     }
 
-    const COMMANDS: [Command; 6] = [
+    const COMMANDS: [Command; 7] = [
         Command {
             key: "q/ESC",
             desc: "Close",
@@ -2262,6 +2334,12 @@ fn build_trace(siv: &mut Cursive) {
             help: "Jump to given timestamp",
             menu: true,
         },
+        Command {
+            key: "p",
+            desc: "Pair",
+            help: "Jump between request and response",
+            menu: false,
+        },
     ];
 
     let mut header = SpannedString::new();
@@ -2272,7 +2350,7 @@ fn build_trace(siv: &mut Cursive) {
     let headers = TextView::new(header);
 
     let entries = vi_keys(
-        SelectView::<Record>::new()
+        SelectView::<usize>::new()
             .on_submit(view_record)
             .with_name(VIEW_ENTRIES),
     );
@@ -2303,6 +2381,7 @@ fn build_trace(siv: &mut Cursive) {
                 close_dialog(s, DIALOG_TRACE);
             })
             .on_event(Key::F6, jump_trace)
+            .on_event('p', jump_pair)
             .on_event(Key::Esc, |s| {
                 close_dialog(s, DIALOG_TRACE);
             }),
