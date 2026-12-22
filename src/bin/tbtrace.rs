@@ -42,6 +42,12 @@ enum Commands {
         /// Filter by domain number
         #[arg(short, long)]
         domain: Option<u8>,
+        /// Trace DMA rings too. Busy rings fill the trace buffer quickly
+        #[arg(short, long)]
+        ring: bool,
+        /// Trace only DMA rings with this HopID
+        #[arg(long, requires = "ring")]
+        hop: Option<u16>,
         /// Enable also debug messages of the driver in the kernel log
         #[arg(long)]
         dyndbg: bool,
@@ -506,15 +512,32 @@ fn main() -> io::Result<()> {
             }
         }
 
-        Commands::Enable { domain, dyndbg } => {
+        Commands::Enable {
+            domain,
+            ring,
+            hop,
+            dyndbg,
+        } => {
             check_access();
+            if ring && !trace::ring_supported() {
+                eprintln!("Error: the driver does not support tracing DMA rings");
+                process::exit(1);
+            }
             if dyndbg {
                 enable_dyndbg(true);
             }
+            // Do not leave filters from the previous run behind.
+            trace::clear_filters()?;
             if let Some(domain) = domain {
                 trace::add_filter(&Address::Domain { domain })?;
             }
+            if let Some(hop) = hop {
+                trace::add_ring_filter(domain, hop)?;
+            }
             trace::enable()?;
+            if trace::ring_supported() {
+                trace::enable_ring(ring)?;
+            }
             println!("Thunderbolt/USB4 tracing: {}", color_tracing(true));
         }
 

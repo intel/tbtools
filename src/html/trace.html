@@ -176,8 +176,9 @@ tr.changed td:nth-child(3) { color: var(--accent); font-weight: 600; }
 <div id="filters">
     <input id="search" type="search" placeholder="Search, or /regex/" aria-label="Search">
     <span id="sources" role="group" aria-label="Sources"></span>
-    <select id="domain" aria-label="Domain" title="Applies to control packets only"></select>
+    <select id="domain" aria-label="Domain" title="Applies to control packets and rings"></select>
     <select id="route" aria-label="Route" title="Applies to control packets only"></select>
+    <select id="ring" aria-label="Ring" title="Applies to rings only"></select>
     <select id="event" aria-label="Event" title="Applies to everything but the kernel log"></select>
     <button id="problems" class="toggle" aria-pressed="false" title="Show only problems (n and N jump between them)"></button>
     <button id="sideband" class="toggle" aria-pressed="false" title="Show only sideband register accesses instead of all the control packets"></button>
@@ -201,7 +202,7 @@ tr.changed td:nth-child(3) { color: var(--accent); font-weight: 600; }
     <div id="side">
     <details id="topology" open hidden><summary></summary></details>
     <div id="details"><p class="muted">Select a row to see the details.</p>
-        <p class="muted">Arrow keys or j/k move, Ctrl-F/Ctrl-B move a page and Ctrl-D/Ctrl-U half a page, g/G go to first or last row, / searches, n/N jump to next or previous problem, m/M to next or previous marker (plug, unplug and sleep), p jumps to the matching request or response.</p>
+        <p class="muted">Arrow keys or j/k move, Ctrl-F/Ctrl-B move a page and Ctrl-D/Ctrl-U half a page, g/G go to first or last row, / searches, n/N jump to next or previous problem, m/M to next or previous marker (plug, unplug and sleep), p jumps to the matching request, response, post or completion.</p>
         <p class="muted">To copy rows as text, for example to an email, drag over them, or use Shift and Ctrl with click, or press v and move. Then y copies the marked rows (or just the selected one), Y copies them with the packet contents and Esc clears the marks.</p></div>
     </div>
 </main>
@@ -220,12 +221,16 @@ const N = rows.length;
 //   control: 1, time, task, pid, cpu, function, PDF, dropped, domain, route, adapter, CS,
 //            address, size, event, unplug, packet type, data start, [value, register, ...],
 //            PDF number
-//   other:   2, time, task, pid, cpu, function, text
+//   ring:    2, time, task, pid, cpu, function, direction, hop, domain, ...event specific
+//   other:   3, time, task, pid, cpu, function, text
 // Sideband accesses and router operations are:
 //            text, problem, poll, [[bits, value, name, value name], ...], [row, ...]
-const LOG = 0, CTL = 1, OTHER = 2;
-const SOURCES = ["Kernel log", "Control", "Other"];
+const LOG = 0, CTL = 1, RING = 2, OTHER = 3;
+const SOURCES = ["Kernel log", "Control", "Rings", "Other"];
 const LEVELS = ["emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"];
+const RING_FLAGS = ["NO_SUSPEND", "FRAME", "E2E", "NO_INTERRUPT"];
+const TX_FLAGS = ["ISOCH", "COMPLETED", "POSTED", "INTERRUPT"];
+const RX_FLAGS = ["CRC_ERROR", "COMPLETED", "BUFFER_OVERRUN", "INTERRUPT"];
 const ROW_H = 26;
 // Browsers limit the element height so with more rows than this the scrollbar is scaled.
 const MAX_SPACER = 8e6;
@@ -239,6 +244,9 @@ const duration = us => {
     return (us / 1e6).toFixed(6) + " s";
 };
 const fn = r => strs[r[5]];
+const ringName = r => (r[6] ? "TX " : "RX ") + r[7];
+const flagNames = (flags, names) => names.filter((_, i) => flags & (1 << i)).join(" | ") || "none";
+const frameFlags = r => flagNames(r[14], !r[6] && (r[14] & 2) ? RX_FLAGS : TX_FLAGS);
 
 function eventName(r) {
     switch (r[0]) {
@@ -254,6 +262,7 @@ function target(r) {
         const adapter = r[10] !== null && !(r[11] !== null && strs[r[11]] === "Router");
         return strs[r[9]] + (adapter ? ":" + parseInt(strs[r[10]]) : "");
     }
+    if (r[0] === RING) return ringName(r);
     return "";
 }
 
@@ -305,15 +314,31 @@ function summary(r, csW = csWidth, typeW = typeWidth) {
         if (accessEnd.has(r)) s.push("▸ " + accessEnd.get(r)[0]);
         return s.join("  ").trimEnd();
     }
+    case RING:
+        switch (fn(r)) {
+        case "tb_ring_start":
+            return `size ${r[9]}  ${flagNames(r[10], RING_FLAGS)}  E2E HopID ${r[11]}  SOF ${hex(r[12])}  EOF ${hex(r[13])}`;
+        case "tb_ring_stop":
+            return `head ${r[9]}  tail ${r[10]}  hardware ${r[11]}`;
+        case "tb_ring_notify":
+        case "tb_ring_interrupt":
+            return `head ${r[9]}  tail ${r[10]}`;
+        default: {
+            const known = r[6] || (r[14] & 2);
+            // These two are always set so do not waste space on them.
+            const flags = frameFlags(r).split(" | ").filter(f => f !== "POSTED" && f !== "COMPLETED").join(" | ");
+            return `#${r[9]}  ${r[10]}` + (known ? `  ${r[11]} bytes` : "") + (flags ? `  ${flags}` : "") + (known ? `  SOF ${r[12]}  EOF ${r[13]}` : "");
+        }
+        }
     default: return r[6];
     }
 }
 
-// Pair requests with responses and find the problems.
+// Pair requests with responses and posted frames with their completions, and find the problems.
 const pair = new Int32Array(N).fill(-1);
 const problem = new Map();
 {
-    const requests = new Map(), byRoute = new Map();
+    const requests = new Map(), byRoute = new Map(), posted = new Map();
     const LOG_RE = /\b(warning|bug|error|errors|fail|failed|failure|timeout|timed out|call trace|oops|panic|hung|lockup)\b/i;
     const end = N ? rows[N - 1][1] : 0;
     const lost = i => problem.set(i, "No response to this request.");
@@ -348,6 +373,35 @@ const problem = new Map();
                 const key = byRoute.get(routeKey);
                 link(requests.get(key), i);
                 requests.delete(key);
+            }
+        } else if (r[0] === RING) {
+            const ring = r[8] + "|" + r[6] + "|" + r[7];
+            switch (fn(r)) {
+            case "tb_ring_start":
+                posted.delete(ring);
+                break;
+            case "tb_ring_post":
+                if (!posted.has(ring)) posted.set(ring, new Map());
+                posted.get(ring).set(r[9], i);
+                break;
+            case "tb_ring_complete": {
+                const p = posted.get(ring)?.get(r[9]);
+                if (p !== undefined) {
+                    link(p, i);
+                    posted.get(ring).delete(r[9]);
+                }
+                if (!r[6] && (r[14] & 5)) problem.set(i, `Received frame has errors: ${flagNames(r[14] & 5, RX_FLAGS)}.`);
+                break;
+            }
+            case "tb_ring_stop": {
+                const [head, tail, hw] = r.slice(9);
+                const why = [];
+                if (hw !== tail) why.push(`The hardware is at descriptor ${hw} but the driver has only processed up to ${tail}.`);
+                if (r[6] && hw !== head) why.push(`The hardware did not send everything that was posted (at ${hw}, posted up to ${head}).`);
+                if (why.length) problem.set(i, why.join(" "));
+                posted.delete(ring);
+                break;
+            }
             }
         }
     }
@@ -599,7 +653,7 @@ const tunnels = [];
 // Filtering.
 const full = N ? [rows[0][1], rows[N - 1][1]] : [0, 0];
 let range = full.slice();
-const enabled = [true, true, true];
+const enabled = [true, true, true, true];
 let onlyProblems = false;
 let onlySideband = false;
 let onlyOperations = false;
@@ -650,7 +704,7 @@ const isShownAccess = a => a && !a[2] && (isOperation(a) ? onlyOperations : only
 
 function applyFilters() {
     const match = matcher();
-    const domain = $("domain").value, route = $("route").value, event = $("event").value;
+    const domain = $("domain").value, route = $("route").value, ring = $("ring").value, event = $("event").value;
     const out = new Int32Array(N);
     let n = 0;
     for (let i = 0; i < N; i++) {
@@ -658,8 +712,9 @@ function applyFilters() {
         if (!enabled[src] || r[1] < range[0] || r[1] > range[1]) continue;
         if (onlyProblems && !problem.has(i)) continue;
         if ((onlySideband || onlyOperations) && src === CTL && !isShownAccess(accessEnd.get(r))) continue;
-        if (domain && src === CTL && String(r[8]) !== domain) continue;
+        if (domain && (src === CTL || src === RING) && String(r[8]) !== domain) continue;
         if (route && src === CTL && strs[r[9]] !== route) continue;
+        if (ring && src === RING && ringName(r) !== ring) continue;
         if (event && src !== LOG && eventName(r) !== event) continue;
         if (match && !match(i)) continue;
         out[n++] = i;
@@ -748,7 +803,7 @@ function render() {
         c[0].textContent = formatTime(r[1]);
         c[1].textContent = first + k ? "+" + duration(r[1] - rows[view[first + k - 1]][1]) : "";
         c[2].textContent = (problem.has(i) ? "⚠ " : "") + eventName(r);
-        c[3].textContent = r[0] === CTL ? r[8] : "";
+        c[3].textContent = r[0] === CTL || r[0] === RING ? r[8] : "";
         c[4].textContent = target(r);
         c[5].textContent = (isShownAccess(accessEnd.get(r)) ? accessEnd.get(r)[0] : summary(r)).replace(/\n/g, " ⏎ ").slice(0, 400);
     });
@@ -842,6 +897,33 @@ function showDetails(i) {
         add("Event", r[14] === null ? null : strs[r[14]]);
         add("Packet type", r[16] === null ? null : strs[r[16]]);
         add("Dropped", r[7] ? "yes" : "no");
+    } else if (r[0] === RING) {
+        add("Domain", r[8]);
+        add("Ring", ringName(r));
+        switch (fn(r)) {
+        case "tb_ring_start":
+            add("Size", r[9] + " descriptors");
+            add("Flags", `${flagNames(r[10], RING_FLAGS)} (${hex(r[10])})`);
+            add("E2E TX HopID", r[11]);
+            add("SOF mask", hex(r[12]));
+            add("EOF mask", hex(r[13]));
+            break;
+        case "tb_ring_post":
+        case "tb_ring_complete":
+            add("Descriptor", r[9]);
+            add("DMA address", r[10]);
+            if (r[6] || (r[14] & 2)) {
+                add("Size", r[11] + " bytes");
+                add("SOF PDF", r[12]);
+                add("EOF PDF", r[13]);
+            }
+            add("Flags", `${frameFlags(r)} (${hex(r[14])})`);
+            break;
+        default:
+            add("Head", r[9] + " (next to post)");
+            add("Tail", r[10] + " (next to complete)");
+            if (fn(r) === "tb_ring_stop") add("Hardware index", r[11] + " (next to process)");
+        }
     }
     box.append(dl);
 
@@ -851,6 +933,8 @@ function showDetails(i) {
         b.style.marginTop = "10px";
         b.addEventListener("click", () => jump(other));
         box.append(b);
+    } else if (r[0] === RING && fn(r) === "tb_ring_post") {
+        box.append(el("p", "No completion for this frame in the capture before the ring was stopped.", "muted"));
     }
 
     if (r[0] === OTHER) box.append(el("h3", "Contents"), el("pre", r[6]));
@@ -1083,7 +1167,7 @@ function copyText(list, details) {
     const timeW = Math.max(12, times.reduce((max, t) => Math.max(max, t.length), 0));
     // The domain is only interesting if there are many.
     const many = $("domain").options.length > 2;
-    const where = r => (many && r[0] === CTL ? r[8] + "-" : "") + target(r);
+    const where = r => (many && (r[0] === CTL || r[0] === RING) ? r[8] + "-" : "") + target(r);
     const packet = get => width(r => r[0] === CTL && r[11] !== null ? get(r) : "");
     const eventW = width(eventName), whereW = width(where), csW = packet(r => strs[r[11]]), typeW = packet(adapterType);
     const lines = [];
@@ -1161,10 +1245,10 @@ function nextMarker(dir) {
     if (next) jump(next.i);
 }
 
-// Timeline. One lane per source, each scaled separately, so that busy ones do not hide the rest.
+// Timeline. One lane per source, each scaled separately, so that busy rings do not hide the rest.
 const canvas = $("canvas"), LANE = 22, LABEL = 104, AXIS = 22;
 const MARKS = markers.length ? LANE : 0;
-const lanes = [LOG, CTL, OTHER].filter(s => rows.some(r => r[0] === s));
+const lanes = [LOG, CTL, RING, OTHER].filter(s => rows.some(r => r[0] === s));
 let bins = null, hover = -1, drag = null;
 
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -1340,7 +1424,7 @@ function press(button, on) { button.setAttribute("aria-pressed", on); }
 
 function resetFilters() {
     $("search").value = "";
-    for (const id of ["domain", "route", "event"]) $(id).value = "";
+    for (const id of ["domain", "route", "ring", "event"]) $(id).value = "";
     enabled.fill(true);
     onlyProblems = onlySideband = onlyOperations = false;
     range = full.slice();
@@ -1358,16 +1442,18 @@ function fill(id, all, values) {
 }
 
 {
-    const counts = [0, 0, 0], domains = new Set(), routes = new Set(), events = new Map();
+    const counts = [0, 0, 0, 0], domains = new Set(), routes = new Set(), rings = new Set(), events = new Map();
     for (const r of rows) {
         counts[r[0]]++;
-        if (r[0] === CTL) domains.add(r[8]);
+        if (r[0] === CTL || r[0] === RING) domains.add(r[8]);
         if (r[0] === CTL) routes.add(strs[r[9]]);
+        if (r[0] === RING) rings.add(ringName(r));
         if (r[0] !== LOG) events.set(eventName(r), (events.get(eventName(r)) ?? 0) + 1);
     }
     const natural = new Intl.Collator("en", { numeric: true }).compare;
     fill("domain", "All domains", [...domains].sort((a, b) => a - b).map(d => [String(d), "Domain " + d]));
     fill("route", "All routes", [...routes].sort((a, b) => a.length - b.length || natural(a, b)).map(r => [r, "Route " + r]));
+    fill("ring", "All rings", [...rings].sort(natural).map(r => [r, "Ring " + r]));
     fill("event", "All events", [...events].sort((a, b) => natural(a[0], b[0])).map(([e, n]) => [e, `${e} (${num(n)})`]));
 
     for (const s of lanes) {

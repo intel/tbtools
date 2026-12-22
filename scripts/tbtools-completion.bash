@@ -640,7 +640,7 @@ _tbtrace()
                 ;;
             enable)
                 if [[ $cur == -* ]]; then
-                    COMPREPLY=($(compgen -W '--help --domain --dyndbg' -- "$cur"))
+                    COMPREPLY=($(compgen -W '--help --domain --ring --hop --dyndbg' -- "$cur"))
                 else
                     case $prev in
                         --domain | -d)

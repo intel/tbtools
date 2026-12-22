@@ -3,7 +3,7 @@
 // Copyright (C) 2024, Intel Corporation
 // Author: Mika Westerberg <mika.westerberg@linux.intel.com>
 
-//! Trace the transport layer configuration packet traffic.
+//! Trace the transport layer configuration packet traffic and the DMA rings.
 //!
 //! This module allows enabling and disabling [tracepoints] in the kernel driver. The kernel must be
 //! compiled with `CONFIG_TRACING=y` set. The driver exposes all the transport layer configuration
@@ -67,6 +67,37 @@
 //! # Ok(())
 //! # }
 //! ```
+//! The DMA rings can be traced as well if the driver supports it. Busy rings fill the trace buffer
+//! quickly so these are not enabled by default.
+//!
+//! ```no_run
+//! # use std::io;
+//! use tbtools::trace::{self, Record, RingEvent};
+//!
+//! # fn main() -> io::Result<()> {
+//! if trace::ring_supported() {
+//!     // Only interested in the rings with HopID 8.
+//!     trace::add_ring_filter(None, 8)?;
+//!     trace::enable_ring(true)?;
+//! }
+//! trace::enable()?;
+//!
+//! // Run some traffic.
+//!
+//! trace::disable()?;
+//! trace::clear_filters()?;
+//!
+//! for record in trace::live_buffer()?.records() {
+//!     if let Record::Ring(entry) = record
+//!         && let RingEvent::Complete(frame) = entry.event()
+//!     {
+//!         println!("{} ring {}: {} bytes", entry.direction(), entry.hop(), frame.size);
+//!     }
+//! }
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! [`TextWriter`] writes the records back as text, for example after leaving out some of them.
 //!
 //! [tracepoints]: https://docs.kernel.org/trace/events.html
@@ -131,6 +162,14 @@ const TRACEFS_EVENTS_ENABLE: &str = "enable";
 const TRACEFS_EVENTS_FILTER: &str = "filter";
 
 const CONTROL_EVENTS: &[&str] = &["tb_tx", "tb_rx", "tb_event"];
+const RING_EVENTS: &[&str] = &[
+    "tb_ring_start",
+    "tb_ring_stop",
+    "tb_ring_post",
+    "tb_ring_notify",
+    "tb_ring_complete",
+    "tb_ring_interrupt",
+];
 
 /// Notification Events.
 ///
@@ -996,6 +1035,244 @@ impl Entry {
     }
 }
 
+/// Direction of the DMA ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RingDirection {
+    /// Transmit ring.
+    Tx,
+    /// Receive ring.
+    Rx,
+}
+
+impl Display for RingDirection {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Tx => write!(f, "TX"),
+            Self::Rx => write!(f, "RX"),
+        }
+    }
+}
+
+/// Frame in a DMA ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RingFrame {
+    /// Descriptor index in the ring.
+    pub desc: u16,
+    /// DMA address of the frame.
+    pub addr: u64,
+    /// Size of the frame in bytes. This is `0` for receive frames that are not completed yet.
+    pub size: u32,
+    /// Start of Frame PDF.
+    pub sof: u8,
+    /// End of Frame PDF.
+    pub eof: u8,
+    /// Raw descriptor flags. See [`RingEntry::flag_names()`].
+    pub flags: u32,
+}
+
+/// What happened in the DMA ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RingEvent {
+    /// Ring was started.
+    Start {
+        /// Number of descriptors.
+        size: u32,
+        /// Raw ring flags. See [`RingEntry::flag_names()`].
+        flags: u32,
+        /// Transmit HopID used for end-to-end flow control credits.
+        e2e_tx_hop: u16,
+        /// Mask of PDFs starting a frame.
+        sof_mask: u16,
+        /// Mask of PDFs ending a frame.
+        eof_mask: u16,
+    },
+    /// Ring was stopped.
+    Stop {
+        /// Next descriptor to be posted.
+        head: u16,
+        /// Next descriptor the driver expects to complete.
+        tail: u16,
+        /// Next descriptor the hardware is going to process.
+        hw_index: u16,
+    },
+    /// Frame was posted to the ring.
+    Post(RingFrame),
+    /// Hardware was notified about the posted frames.
+    Notify {
+        /// Next descriptor to be posted. This is what is written to the hardware.
+        head: u16,
+        /// Next descriptor the driver expects to complete.
+        tail: u16,
+    },
+    /// Driver processed frame completed by the hardware.
+    Complete(RingFrame),
+    /// Ring interrupt triggered.
+    Interrupt {
+        /// Next descriptor to be posted.
+        head: u16,
+        /// Next descriptor the driver expects to complete.
+        tail: u16,
+    },
+}
+
+/// Single parsed DMA ring trace line.
+#[derive(Clone, Debug)]
+pub struct RingEntry {
+    task: String,
+    pid: u32,
+    cpu: u16,
+    timestamp: TimeVal,
+    function: String,
+    direction: RingDirection,
+    hop: u16,
+    domain_index: u32,
+    event: RingEvent,
+}
+
+impl RingEntry {
+    const FLAG_COMPLETED: u32 = 1 << 1;
+    const RING_FLAGS: &[&'static str; 4] = &["NO_SUSPEND", "FRAME", "E2E", "NO_INTERRUPT"];
+    const TX_FLAGS: &[&'static str; 4] = &["ISOCH", "COMPLETED", "POSTED", "INTERRUPT"];
+    // Same bits have different meaning in completed receive descriptors.
+    const RX_FLAGS: &[&'static str; 4] = &["CRC_ERROR", "COMPLETED", "BUFFER_OVERRUN", "INTERRUPT"];
+
+    /// Name of the task that was running.
+    pub fn task(&self) -> &str {
+        &self.task
+    }
+
+    /// PID of the process.
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// Which CPU number this was running.
+    pub fn cpu(&self) -> u16 {
+        self.cpu
+    }
+
+    /// Timestamp of the trace entry.
+    pub fn timestamp(&self) -> &TimeVal {
+        &self.timestamp
+    }
+
+    /// Returns name of the trace event.
+    pub fn function(&self) -> &str {
+        &self.function
+    }
+
+    /// Is this transmit or receive ring.
+    pub fn direction(&self) -> RingDirection {
+        self.direction
+    }
+
+    /// HopID of the ring.
+    pub fn hop(&self) -> u16 {
+        self.hop
+    }
+
+    /// Returns domain number of the ring.
+    pub fn domain_index(&self) -> u32 {
+        self.domain_index
+    }
+
+    /// Returns what happened in the ring.
+    pub fn event(&self) -> &RingEvent {
+        &self.event
+    }
+
+    /// Returns names of the ring or descriptor flags that are set.
+    pub fn flag_names(&self) -> Vec<&'static str> {
+        let (flags, names) = match self.event {
+            RingEvent::Start { flags, .. } => (flags, Self::RING_FLAGS),
+            RingEvent::Post(frame) | RingEvent::Complete(frame)
+                if self.direction == RingDirection::Rx
+                    && frame.flags & Self::FLAG_COMPLETED != 0 =>
+            {
+                (frame.flags, Self::RX_FLAGS)
+            }
+            RingEvent::Post(frame) | RingEvent::Complete(frame) => (frame.flags, Self::TX_FLAGS),
+            _ => return Vec::new(),
+        };
+
+        names
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| flags & (1 << i) != 0)
+            .map(|(_, name)| *name)
+            .collect()
+    }
+
+    /// Returns names of the flags that tell the frame was not received correctly.
+    pub fn error_names(&self) -> Vec<&'static str> {
+        self.flag_names()
+            .into_iter()
+            .filter(|name| matches!(*name, "CRC_ERROR" | "BUFFER_OVERRUN"))
+            .collect()
+    }
+
+    fn from_header(header: &Header) -> Option<Self> {
+        let kv = parse_kv(header.payload)?;
+
+        let dec = |key: &str| kv.get(key)?.parse::<u32>().ok();
+        let index = |key: &str| kv.get(key)?.parse::<u16>().ok();
+        let hex = |key: &str| util::parse_hex::<u64>(kv.get(key)?);
+
+        let direction = match kv.get("ring")?.as_str() {
+            "tx" => RingDirection::Tx,
+            "rx" => RingDirection::Rx,
+            _ => return None,
+        };
+        let frame = || {
+            Some(RingFrame {
+                desc: index("desc")?,
+                addr: hex("addr")?,
+                size: dec("size")?,
+                sof: dec("sof")? as u8,
+                eof: dec("eof")? as u8,
+                flags: hex("flags")? as u32,
+            })
+        };
+        let event = match header.function {
+            "tb_ring_start" => RingEvent::Start {
+                size: dec("size")?,
+                flags: hex("flags")? as u32,
+                e2e_tx_hop: index("e2e_tx_hop")?,
+                sof_mask: hex("sof_mask")? as u16,
+                eof_mask: hex("eof_mask")? as u16,
+            },
+            "tb_ring_stop" => RingEvent::Stop {
+                head: index("head")?,
+                tail: index("tail")?,
+                hw_index: index("hw_index")?,
+            },
+            "tb_ring_post" => RingEvent::Post(frame()?),
+            "tb_ring_notify" => RingEvent::Notify {
+                head: index("head")?,
+                tail: index("tail")?,
+            },
+            "tb_ring_complete" => RingEvent::Complete(frame()?),
+            "tb_ring_interrupt" => RingEvent::Interrupt {
+                head: index("head")?,
+                tail: index("tail")?,
+            },
+            _ => return None,
+        };
+
+        Some(Self {
+            task: header.task.to_string(),
+            pid: header.pid,
+            cpu: header.cpu,
+            timestamp: header.timestamp,
+            function: header.function.to_string(),
+            direction,
+            hop: index("hop")?,
+            domain_index: dec("domain")?,
+            event,
+        })
+    }
+}
+
 /// Trace line that is not from the Thunderbolt/USB4 driver.
 #[derive(Clone, Debug)]
 pub struct OtherEntry {
@@ -1055,6 +1332,8 @@ impl OtherEntry {
 pub enum Record {
     /// Control packet.
     Control(Entry),
+    /// DMA ring event.
+    Ring(RingEntry),
     /// Trace event from some other part of the kernel.
     Other(OtherEntry),
     /// Kernel log message. The input can have these if it is text output of `tbtrace`.
@@ -1066,6 +1345,7 @@ impl Record {
     pub fn timestamp(&self) -> &TimeVal {
         match self {
             Self::Control(entry) => entry.timestamp(),
+            Self::Ring(entry) => entry.timestamp(),
             Self::Other(entry) => entry.timestamp(),
             Self::Log(message) => message.timestamp(),
         }
@@ -1078,6 +1358,11 @@ impl Record {
             && let Some(entry) = Entry::from_header(&header)
         {
             return Some(Self::Control(entry));
+        }
+        if RING_EVENTS.contains(&header.function)
+            && let Some(entry) = RingEntry::from_header(&header)
+        {
+            return Some(Self::Ring(entry));
         }
 
         Some(Self::Other(OtherEntry::from_header(&header)))
@@ -1144,11 +1429,32 @@ pub fn add_filter(address: &Address) -> Result<()> {
     Err(Error::from(ErrorKind::InvalidInput))
 }
 
+/// Limits the ring events that enter the trace buffer to given ring.
+pub fn add_ring_filter(domain: Option<u8>, hop: u16) -> Result<()> {
+    let filter = if let Some(domain) = domain {
+        format!("index == {domain} && hop == {hop}")
+    } else {
+        format!("hop == {hop}")
+    };
+
+    for event in RING_EVENTS {
+        write_event_attribute(&format!("{event}/{TRACEFS_EVENTS_FILTER}"), &filter)?;
+    }
+
+    Ok(())
+}
+
+/// Removes all tracing filters.
+pub fn clear_filters() -> Result<()> {
+    write_event_attribute(TRACEFS_EVENTS_FILTER, "0")
+}
+
 /// Returns [`true`] if tracing is enabled.
 pub fn enabled() -> bool {
     if let Ok(path_buf) = trace_events_thunderbolt_path(TRACEFS_EVENTS_ENABLE)
         && let Ok(enable) = fs::read_to_string(path_buf)
-        && enable.trim() == "1"
+        // This is X if only some of the events are enabled.
+        && enable.trim() != "0"
     {
         return true;
     }
@@ -1176,28 +1482,49 @@ fn set_trace_clock(clock: &str) -> Result<()> {
     set_trace_attribute(TRACEFS_TRACE_CLOCK, clock)
 }
 
-fn do_enable(enable: bool) -> Result<()> {
-    let path_buf = trace_events_thunderbolt_path(TRACEFS_EVENTS_ENABLE)?;
-    let file = OpenOptions::new().write(true).open(path_buf)?;
-    let mut writer = BufWriter::new(file);
+fn write_event_attribute(attr: &str, value: &str) -> Result<()> {
+    let path_buf = trace_events_thunderbolt_path(attr)?;
+    let mut file = OpenOptions::new().write(true).open(path_buf)?;
 
-    writeln!(&mut writer, "{}", if enable { "1" } else { "0" })?;
-
-    writer.flush()
+    // The kernel handles each write separately so this must be done in one go.
+    file.write_all(format!("{value}\n").as_bytes())
 }
 
-/// Enables tracing.
+fn enable_events(events: &[&str], enable: bool) -> Result<()> {
+    for event in events {
+        write_event_attribute(
+            &format!("{event}/{TRACEFS_EVENTS_ENABLE}"),
+            if enable { "1" } else { "0" },
+        )?;
+    }
+
+    Ok(())
+}
+
+/// Enables tracing of the control packets.
 pub fn enable() -> Result<()> {
     set_current_tracer("nop")?;
     // Use global clock to make sure timestamps between CPUs are synchronized. This makes it easier
     // to correlate the kernel message buffer with the trace buffer.
     set_trace_clock("global")?;
-    do_enable(true)
+    enable_events(CONTROL_EVENTS, true)
 }
 
-/// Disables tracing.
+/// Returns [`true`] if the driver supports tracing of the DMA rings.
+pub fn ring_supported() -> bool {
+    trace_events_thunderbolt_path(RING_EVENTS[0]).is_ok_and(|path_buf| path_buf.exists())
+}
+
+/// Enables or disables tracing of the DMA rings.
+///
+/// This is separate from [`enable()`] because busy rings easily fill the whole trace buffer.
+pub fn enable_ring(enable: bool) -> Result<()> {
+    enable_events(RING_EVENTS, enable)
+}
+
+/// Disables all tracing, including the DMA rings.
 pub fn disable() -> Result<()> {
-    do_enable(false)
+    write_event_attribute(TRACEFS_EVENTS_ENABLE, "0")
 }
 
 fn parse_written(line: &str) -> Option<(u64, u64)> {
@@ -1445,16 +1772,82 @@ mod test {
             .filter(|l| !l.starts_with("#") && !l.is_empty())
     }
 
+    pub(super) const RING_TRACE: &str = "
+     ksoftirqd/3-34      [003] b.s2.   101.000100: tb_ring_start: ring=rx, hop=8, domain=1, size=256, flags=0xe, e2e_tx_hop=8, sof_mask=0x2, eof_mask=0x4
+          <idle>-0       [000] d.h2.   101.000200: tb_ring_post: ring=tx, hop=8, domain=1, desc=5, addr=0x100000000, size=4096, sof=1, eof=2, flags=0xc
+          <idle>-0       [000] d.h2.   101.000201: tb_ring_notify: ring=tx, hop=8, domain=1, head=6, tail=5
+          <idle>-0       [000] d.h2.   101.000202: tb_ring_interrupt: ring=rx, hop=8, domain=1, head=4, tail=0
+ Isolated Web Co-4242    [011] ..s1.   101.000300: tb_ring_complete: ring=rx, hop=8, domain=1, desc=2, addr=0x10000a000, size=4096, sof=1, eof=2, flags=0x7
+          <idle>-0       [000] d.h2.   101.000400: tb_ring_stop: ring=tx, hop=8, domain=1, head=5, tail=3, hw_index=4
+          <idle>-0       [000] d.h2.   101.000500: tbnet_tx_skb: skb=0000: a len=10
+";
+
     #[test]
-    fn parse_other_record() {
-        let record = Record::parse(
-            "          <idle>-0       [000] d.h2.   101.000500: tbnet_tx_skb: skb=0000: a len=10",
+    fn parse_ring_records() {
+        let records: Vec<_> = RING_TRACE.lines().filter_map(Record::parse).collect();
+        assert_eq!(records.len(), 7);
+        let rings: Vec<_> = records
+            .iter()
+            .filter_map(|r| match r {
+                Record::Ring(entry) => Some(entry),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rings.len(), 6);
+
+        assert_eq!(rings[0].direction(), RingDirection::Rx);
+        assert_eq!(rings[0].hop(), 8);
+        assert_eq!(rings[0].domain_index(), 1);
+        assert_eq!(rings[0].flag_names(), ["FRAME", "E2E", "NO_INTERRUPT"]);
+        assert_eq!(
+            *rings[0].event(),
+            RingEvent::Start {
+                size: 256,
+                flags: 0xe,
+                e2e_tx_hop: 8,
+                sof_mask: 2,
+                eof_mask: 4
+            }
         );
-        let Some(Record::Other(other)) = record else {
+        assert_eq!(rings[1].flag_names(), ["POSTED", "INTERRUPT"]);
+        assert_eq!(
+            *rings[1].event(),
+            RingEvent::Post(RingFrame {
+                desc: 5,
+                addr: 0x100000000,
+                size: 4096,
+                sof: 1,
+                eof: 2,
+                flags: 0xc
+            })
+        );
+        assert_eq!(*rings[2].event(), RingEvent::Notify { head: 6, tail: 5 });
+        assert_eq!(*rings[3].event(), RingEvent::Interrupt { head: 4, tail: 0 });
+        assert_eq!(rings[4].task(), "Isolated Web Co");
+        assert_eq!(rings[4].pid(), 4242);
+        assert_eq!(
+            rings[4].flag_names(),
+            ["CRC_ERROR", "COMPLETED", "BUFFER_OVERRUN"]
+        );
+        assert_eq!(
+            *rings[5].event(),
+            RingEvent::Stop {
+                head: 5,
+                tail: 3,
+                hw_index: 4
+            }
+        );
+
+        let Record::Other(other) = &records[6] else {
             panic!("expected other trace event");
         };
         assert_eq!(other.function(), "tbnet_tx_skb");
         assert_eq!(other.message(), "skb=0000: a len=10");
+    }
+
+    #[test]
+    fn ring_events_are_not_control_packets() {
+        assert!(RING_TRACE.lines().all(|l| Entry::parse(l).is_none()));
     }
 
     #[test]

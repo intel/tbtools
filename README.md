@@ -570,6 +570,21 @@ Pass `-v` to see what the router returned. These are included in the `-vvv`
 output too. If the firmware runs the operations on behalf of the driver, they
 are not shown.
 
+### DMA rings
+
+If the driver supports it, the DMA rings can be traced as well. This shows
+when frames are posted and completed, when the hardware is notified and
+when the ring interrupt triggers. Busy rings fill the trace buffer quickly
+so it is good idea to limit this to a single ring, and to increase
+`/sys/kernel/tracing/buffer_size_kb`:
+```
+  # tbtrace enable --ring --hop 1
+```
+Passing `trace_event=:mod:thunderbolt` in the kernel command line enables
+these too. To get only the control packets use
+`trace_event=tb_tx:mod:thunderbolt,tb_rx:mod:thunderbolt,tb_event:mod:thunderbolt`
+instead.
+
 ### HTML output
 
 Everything in the trace buffer can be turned into a single interactive HTML

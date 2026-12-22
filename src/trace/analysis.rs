@@ -5,7 +5,7 @@
 
 //! Relations between the trace records.
 
-use super::{Entry, Record, Registers, access_problem};
+use super::{Entry, Record, Registers, RingDirection, RingEntry, RingEvent, access_problem};
 use crate::{ConfigSpace, Device, Pdf};
 use nix::sys::time::{TimeVal, TimeValLike};
 use regex::Regex;
@@ -18,11 +18,13 @@ use std::{
 const RESPONSE_TIMEOUT_US: i64 = 1_000_000;
 
 type Route = (u32, u64);
+type Ring = (u32, bool, u16);
 type Request = (Route, bool, u32);
 
 /// Finds records that belong together and the ones that look like a problem.
 ///
-/// Read and write requests are paired with their responses. Records are referred to by their index.
+/// Read and write requests are paired with their responses, and frames posted to a DMA ring with
+/// their completions. Records are referred to by their index.
 ///
 /// # Examples
 /// ```no_run
@@ -50,10 +52,12 @@ impl Analysis {
     pub fn new(records: &[Record]) -> Self {
         let mut analysis = Self::default();
         let mut requests = Requests::default();
+        let mut posted = HashMap::new();
 
         for (index, record) in records.iter().enumerate() {
             match record {
                 Record::Control(entry) => analysis.control(index, entry, &mut requests),
+                Record::Ring(entry) => analysis.ring(index, entry, &mut posted),
                 Record::Log(message) => {
                     if is_problem(message.level(), message.text()) {
                         analysis.problem_at(index, "Looks like an error or a warning");
@@ -181,6 +185,60 @@ impl Analysis {
             }
 
             _ => (),
+        }
+    }
+
+    fn ring(
+        &mut self,
+        index: usize,
+        entry: &RingEntry,
+        posted: &mut HashMap<Ring, HashMap<u16, usize>>,
+    ) {
+        let is_tx = entry.direction() == RingDirection::Tx;
+        let ring = (entry.domain_index(), is_tx, entry.hop());
+
+        match entry.event() {
+            RingEvent::Start { .. } => {
+                posted.remove(&ring);
+            }
+
+            RingEvent::Post(frame) => {
+                posted.entry(ring).or_default().insert(frame.desc, index);
+            }
+
+            RingEvent::Complete(frame) => {
+                if let Some(other) = posted.get_mut(&ring).and_then(|p| p.remove(&frame.desc)) {
+                    self.link(other, index);
+                }
+                let errors = entry.error_names();
+                if !errors.is_empty() {
+                    self.problem_at(
+                        index,
+                        format!("Received frame has errors: {}", errors.join(" | ")),
+                    );
+                }
+            }
+
+            RingEvent::Stop {
+                head,
+                tail,
+                hw_index,
+            } => {
+                if hw_index != tail {
+                    self.problem_at(
+                        index,
+                        format!("Hardware is at {hw_index} but the driver only got to {tail}"),
+                    );
+                } else if is_tx && hw_index != head {
+                    self.problem_at(
+                        index,
+                        format!("Hardware is at {hw_index} but frames are posted up to {head}"),
+                    );
+                }
+                posted.remove(&ring);
+            }
+
+            RingEvent::Notify { .. } | RingEvent::Interrupt { .. } => (),
         }
     }
 }
@@ -326,6 +384,28 @@ mod test {
         let problems: Vec<_> = Analysis::new(&records).problems().map(|(i, _)| i).collect();
 
         assert_eq!(problems, [1]);
+    }
+
+    #[test]
+    fn rings() {
+        let records = records(&[
+            "tb_ring_post: ring=tx, hop=1, domain=0, desc=0, addr=0x1000, size=102, sof=1, eof=2, flags=0xc",
+            "tb_ring_post: ring=rx, hop=1, domain=0, desc=0, addr=0x2000, size=0, sof=0, eof=0, flags=0xc",
+            "tb_ring_complete: ring=rx, hop=1, domain=0, desc=0, addr=0x2000, size=98, sof=0, eof=2, flags=0xb",
+            "tb_ring_complete: ring=tx, hop=1, domain=0, desc=0, addr=0x1000, size=102, sof=1, eof=2, flags=0xe",
+            "tb_ring_stop: ring=tx, hop=1, domain=0, head=1, tail=1, hw_index=1",
+            "tb_ring_stop: ring=rx, hop=1, domain=0, head=0, tail=1, hw_index=2",
+        ]);
+        let analysis = Analysis::new(&records);
+
+        assert_eq!(analysis.pair(0), Some(3));
+        assert_eq!(analysis.pair(1), Some(2));
+        let problems: Vec<_> = analysis.problems().map(|(i, _)| i).collect();
+        assert_eq!(problems, [2, 5]);
+        assert_eq!(
+            analysis.problem(2),
+            Some("Received frame has errors: CRC_ERROR")
+        );
     }
 
     #[test]

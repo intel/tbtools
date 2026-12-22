@@ -43,8 +43,8 @@ use tbtools::{
     sideband::{self, Opcode, Sideband, SidebandRegister},
     state::{self as saved, CaptureOptions},
     trace::{
-        self, Analysis, Entry, HtmlInfo, HtmlPage, OtherEntry, Record, Registers, RouterOperation,
-        RouterOperationDecoder, SidebandAccess, SidebandDecoder,
+        self, Analysis, Entry, HtmlInfo, HtmlPage, OtherEntry, Record, Registers, RingEntry,
+        RingEvent, RouterOperation, RouterOperationDecoder, SidebandAccess, SidebandDecoder,
     },
     tree::{self, Tree},
     tunnel::{self, Details, Tunnel},
@@ -91,6 +91,7 @@ const VIEW_ENTRIES: &str = "view.entries";
 const VIEW_EVENTS: &str = "view.events";
 const VIEW_FILTER_LOG: &str = "view.filter.log";
 const VIEW_FILTER_CONTROL: &str = "view.filter.control";
+const VIEW_FILTER_RING: &str = "view.filter.ring";
 const VIEW_FILTER_OTHER: &str = "view.filter.other";
 const VIEW_FILTER_PROBLEMS: &str = "view.filter.problems";
 const VIEW_FILTER_SIDEBAND: &str = "view.filter.sideband";
@@ -373,6 +374,7 @@ type Route = (u32, u64);
 struct TraceFilter {
     log: bool,
     control: bool,
+    ring: bool,
     other: bool,
     problems: bool,
     sideband: bool,
@@ -386,6 +388,7 @@ impl Default for TraceFilter {
         Self {
             log: true,
             control: true,
+            ring: true,
             other: true,
             problems: false,
             sideband: false,
@@ -429,6 +432,7 @@ impl TraceFilter {
                         .route
                         .is_none_or(|route| route == (entry.domain_index(), entry.route()))
             }
+            Record::Ring(entry) => self.ring && self.is_domain(entry.domain_index()),
             Record::Other(_) => self.other,
             Record::Log(_) => self.log,
         }
@@ -3100,7 +3104,7 @@ const RECORD_COMMANDS: [Command; 5] = [
     Command {
         key: "p",
         desc: "Pair",
-        help: "Jump between request and response",
+        help: "Jump between request and response, or posted and completed frame",
         menu: true,
     },
 ];
@@ -3169,7 +3173,7 @@ const TRACE_COMMANDS: [Command; 11] = [
     Command {
         key: "p",
         desc: "Pair",
-        help: "Jump between request and response",
+        help: "Jump between request and response, or posted and completed frame",
         menu: true,
     },
 ];
@@ -3468,10 +3472,12 @@ fn build_analysis(trace: &Trace, index: usize) -> impl View {
     }
 
     if let Some(pair) = trace.analysis.pair(index) {
-        let (label, when) = if pair > index {
-            ("Response:", "later")
-        } else {
-            ("Request:", "earlier")
+        let is_ring = matches!(trace.records[index], Record::Ring(_));
+        let (label, when) = match (is_ring, pair > index) {
+            (false, true) => ("Response:", "later"),
+            (false, false) => ("Request:", "earlier"),
+            (true, true) => ("Completed:", "later"),
+            (true, false) => ("Posted:", "earlier"),
         };
         let elapsed = *trace.records[index.max(pair)].timestamp()
             - *trace.records[index.min(pair)].timestamp();
@@ -3548,11 +3554,98 @@ fn view_other(siv: &mut Cursive, entry: &OtherEntry) {
     view_text(siv, "Event", entry.timestamp(), header, entry.message());
 }
 
+fn view_ring(siv: &mut Cursive, trace: &Trace, index: usize, entry: &RingEntry) {
+    let mut left = LinearLayout::vertical();
+    left.add_child(build_dialog_detail("CPU:", 14, &entry.cpu().to_string()));
+    left.add_child(build_dialog_detail("Task:", 14, entry.task()));
+    left.add_child(build_dialog_detail("PID:", 14, &entry.pid().to_string()));
+    left.add_child(build_dialog_detail("Function:", 14, entry.function()));
+    left.add_child(build_dialog_detail(
+        "Domain:",
+        14,
+        &entry.domain_index().to_string(),
+    ));
+    left.add_child(build_dialog_detail(
+        "Ring:",
+        14,
+        &format!("{} {}", entry.direction(), entry.hop()),
+    ));
+
+    let mut right = LinearLayout::vertical();
+    let mut detail = |label: &str, value: String| {
+        right.add_child(build_dialog_detail(label, 14, &value));
+    };
+
+    match entry.event() {
+        RingEvent::Start {
+            size,
+            e2e_tx_hop,
+            sof_mask,
+            eof_mask,
+            ..
+        } => {
+            detail("Size:", format!("{size} descriptors"));
+            detail("E2E HopID:", e2e_tx_hop.to_string());
+            detail("SOF mask:", format!("{sof_mask:#x}"));
+            detail("EOF mask:", format!("{eof_mask:#x}"));
+        }
+        RingEvent::Stop {
+            head,
+            tail,
+            hw_index,
+        } => {
+            detail("Head:", head.to_string());
+            detail("Tail:", tail.to_string());
+            detail("Hardware:", hw_index.to_string());
+        }
+        RingEvent::Notify { head, tail } | RingEvent::Interrupt { head, tail } => {
+            detail("Head:", head.to_string());
+            detail("Tail:", tail.to_string());
+        }
+        RingEvent::Post(frame) | RingEvent::Complete(frame) => {
+            detail("Descriptor:", frame.desc.to_string());
+            detail("Address:", format!("{:#x}", frame.addr));
+            if frame.size > 0 {
+                detail("Size:", format!("{} bytes", frame.size));
+                detail("SOF:", frame.sof.to_string());
+                detail("EOF:", frame.eof.to_string());
+            }
+        }
+    }
+
+    let flags = entry.flag_names();
+    if !flags.is_empty() {
+        detail("Flags:", flags.join(" | "));
+    }
+
+    let title = format!(
+        "Ring @{}.{:06} ",
+        entry.timestamp().tv_sec(),
+        entry.timestamp().tv_usec()
+    );
+
+    add_record_dialog(
+        siv,
+        Dialog::around(
+            LinearLayout::vertical()
+                .child(
+                    LinearLayout::horizontal()
+                        .child(left)
+                        .child(DummyView)
+                        .child(right),
+                )
+                .child(build_analysis(trace, index)),
+        )
+        .title(title),
+    );
+}
+
 fn view_record(siv: &mut Cursive, index: &usize) {
     let trace = current_trace(siv);
 
     match &trace.records[*index] {
         Record::Control(entry) => view_packet(siv, &trace, *index, entry),
+        Record::Ring(entry) => view_ring(siv, &trace, *index, entry),
         Record::Other(entry) => view_other(siv, entry),
         Record::Log(message) => view_message(siv, &trace, *index, message),
     }
@@ -3600,6 +3693,7 @@ fn trace_record(record: &Record, problem: bool) -> SpannedString<Style> {
 
     let (function, text, style) = match record {
         Record::Control(entry) => return trace_entry(entry, problem),
+        Record::Ring(entry) => return trace_ring(entry, problem),
         Record::Other(entry) => (entry.function(), entry.message(), Style::default()),
         Record::Log(message) => (
             "log",
@@ -3623,6 +3717,45 @@ fn trace_timestamp(timestamp: &TimeVal) -> SpannedString<Style> {
         format!("{:6}.{:06} ", timestamp.tv_sec(), timestamp.tv_usec()),
         theme::trace_timestamp(),
     )
+}
+
+fn trace_ring(entry: &RingEntry, problem: bool) -> SpannedString<Style> {
+    let mut line = trace_mark(problem);
+
+    // Use the same columns as the control packets, the ring takes place of the route.
+    line.append(trace_timestamp(entry.timestamp()));
+    line.append(format!(
+        "{:34} {:<6} {:<10} ",
+        entry.function(),
+        entry.domain_index(),
+        format!("{} {}", entry.direction(), entry.hop()),
+    ));
+
+    match entry.event() {
+        RingEvent::Start { size, .. } => line.append(format!("size {size}")),
+        RingEvent::Stop {
+            head,
+            tail,
+            hw_index,
+        } => line.append(format!("head {head} tail {tail} hw {hw_index}")),
+        RingEvent::Notify { head, tail } | RingEvent::Interrupt { head, tail } => {
+            line.append(format!("head {head} tail {tail}"))
+        }
+        RingEvent::Post(frame) | RingEvent::Complete(frame) => {
+            line.append(format!("#{}", frame.desc));
+            if frame.size > 0 {
+                line.append(format!(" {} bytes", frame.size));
+            }
+        }
+    }
+
+    // Only the errors are interesting here, the rest are in the details.
+    for flag in entry.error_names() {
+        line.append(" ");
+        line.append_styled(flag, theme::trace_dropped());
+    }
+
+    line
 }
 
 fn trace_mark(problem: bool) -> SpannedString<Style> {
@@ -3900,6 +4033,10 @@ fn filter_trace(siv: &mut Cursive) {
     let known_domains: BTreeSet<_> = known
         .iter()
         .map(|(domain, _)| *domain)
+        .chain(trace.records.iter().filter_map(|record| match record {
+            Record::Ring(entry) => Some(entry.domain_index()),
+            _ => None,
+        }))
         .chain(filter.domain)
         .collect();
     for domain in &known_domains {
@@ -3933,6 +4070,7 @@ fn filter_trace(siv: &mut Cursive) {
             "Control packets",
             checkbox(filter.control, VIEW_FILTER_CONTROL),
         )
+        .child("DMA rings", checkbox(filter.ring, VIEW_FILTER_RING))
         .child("Other events", checkbox(filter.other, VIEW_FILTER_OTHER))
         .delimiter()
         .child("Domain", domains)
@@ -3963,6 +4101,7 @@ fn filter_trace(siv: &mut Cursive) {
                         let filter = TraceFilter {
                             log: checked(VIEW_FILTER_LOG).unwrap(),
                             control: checked(VIEW_FILTER_CONTROL).unwrap(),
+                            ring: checked(VIEW_FILTER_RING).unwrap(),
                             other: checked(VIEW_FILTER_OTHER).unwrap(),
                             problems: checked(VIEW_FILTER_PROBLEMS).unwrap(),
                             sideband: checked(VIEW_FILTER_SIDEBAND).unwrap(),

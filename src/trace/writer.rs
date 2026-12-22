@@ -6,9 +6,9 @@
 //! Text output of `tbtrace dump`.
 
 use super::{
-    ControlPacket, Entry, Record, Registers, RouterOperation, RouterOperationDecoder,
-    RouterOperationDescription, SidebandAccess, SidebandDecoder, SidebandDescription, adapter_type,
-    find_device, register_info,
+    ControlPacket, Entry, Record, Registers, RingEntry, RingEvent, RouterOperation,
+    RouterOperationDecoder, RouterOperationDescription, SidebandAccess, SidebandDecoder,
+    SidebandDescription, adapter_type, find_device, register_info,
 };
 use crate::{
     Device, Pdf,
@@ -125,6 +125,7 @@ impl<W: Write> TextWriter<W> {
     pub fn add(&mut self, record: &Record, devices: &mut [Device]) -> Result<()> {
         match record {
             Record::Control(entry) => self.add_entry(entry, devices),
+            Record::Ring(entry) => self.write_ring(entry),
             Record::Log(message) => self.add_message(message),
             Record::Other(_) => Ok(()),
         }
@@ -331,6 +332,61 @@ impl<W: Write> TextWriter<W> {
         writeln!(self.out)
     }
 
+    fn write_ring(&mut self, entry: &RingEntry) -> Result<()> {
+        let function = self.paint(White.bold(), entry.function());
+
+        self.write_timestamp(entry.timestamp())?;
+        write!(
+            self.out,
+            "{function} Domain {} {} Ring {} ",
+            entry.domain_index(),
+            entry.direction(),
+            entry.hop()
+        )?;
+
+        match entry.event() {
+            RingEvent::Start {
+                size,
+                e2e_tx_hop,
+                sof_mask,
+                eof_mask,
+                ..
+            } => write!(
+                self.out,
+                "Size {size} E2E HopID {e2e_tx_hop} SOF Mask {sof_mask:#x} EOF Mask {eof_mask:#x}"
+            )?,
+            RingEvent::Stop {
+                head,
+                tail,
+                hw_index,
+            } => write!(self.out, "Head {head} Tail {tail} Hardware {hw_index}")?,
+            RingEvent::Notify { head, tail } | RingEvent::Interrupt { head, tail } => {
+                write!(self.out, "Head {head} Tail {tail}")?
+            }
+            RingEvent::Post(frame) | RingEvent::Complete(frame) => {
+                write!(
+                    self.out,
+                    "Descriptor {} Address {:#x}",
+                    frame.desc, frame.addr
+                )?;
+                if frame.size > 0 {
+                    write!(
+                        self.out,
+                        " Size {} SOF {} EOF {}",
+                        frame.size, frame.sof, frame.eof
+                    )?;
+                }
+            }
+        }
+
+        let flags = entry.flag_names();
+        if !flags.is_empty() {
+            let flags = self.paint(Cyan.bold(), &flags.join("|"));
+            write!(self.out, " {flags}")?;
+        }
+        writeln!(self.out)
+    }
+
     fn write_register<T: Name + BitFields<u32>>(&mut self, register: &T) -> Result<()> {
         let name = register.name().filter(|_| self.verbose > 0);
         writeln!(self.out, "{}", name.unwrap_or_default())?;
@@ -476,7 +532,10 @@ impl<W: Write> TextWriter<W> {
 
 #[cfg(test)]
 mod test {
-    use super::super::{Buffer, test::TRACE};
+    use super::super::{
+        Buffer,
+        test::{RING_TRACE, TRACE},
+    };
     use super::*;
 
     fn write(input: &str, verbose: u8) -> String {
@@ -512,6 +571,23 @@ mod test {
             // Nothing is lost if this is done again.
             assert_eq!(write(&text, verbose), text);
         }
+    }
+
+    #[test]
+    fn ring_events_can_be_parsed() {
+        let rings = |input: &str| -> Vec<_> {
+            Buffer::from_reader(input.as_bytes())
+                .records()
+                .filter_map(|record| match record {
+                    Record::Ring(entry) => Some((entry.hop(), *entry.event())),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let text = write(RING_TRACE, 2);
+        assert_eq!(rings(&text), rings(RING_TRACE));
+        assert_eq!(write(&text, 2), text);
     }
 
     #[test]
