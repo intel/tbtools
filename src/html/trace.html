@@ -126,6 +126,14 @@ main { flex: 1; min-height: 0; display: flex; border-top: 1px solid var(--line);
 #topology button:not(.up) { color: var(--ink2); }
 #topology .route { font-family: ui-monospace, monospace; font-weight: 600; margin-right: 10px; }
 #topology .where { color: var(--ink2); margin-left: 8px; }
+#topology .path > button .dot { outline: 2px solid var(--accent); outline-offset: 2px; }
+#topology h3 { font-size: 15px; font-weight: 600; color: var(--ink2); margin: 10px 0 2px; }
+#tunnels .kind { display: inline-block; min-width: 100px; }
+#tunnels .ends, #tunnels .hop { font-family: ui-monospace, monospace; }
+#notunnels { margin: 4px 0; color: var(--ink2); }
+#tunnels .hops { margin-left: 24px; color: var(--ink2); }
+#topology #tunnels li li { margin: 0; padding: 0; border: none; }
+#topology #tunnels li li::before { content: none; }
 #details { flex: 1; min-height: 0; overflow: auto; padding: 10px 16px 24px; }
 #details h2 { font-size: 17px; color: var(--accent); margin: 4px 0 8px; }
 #details h3 { font-size: 15px; color: var(--accent); margin: 18px 0 6px; }
@@ -343,12 +351,13 @@ rows.forEach((r, i) => {
 // Only the routers that show up in the capture are known.
 const nodes = new Map();
 const LOG_DEVICE_RE = /^thunderbolt (\d+)-([0-9a-f]+): (.*)/;
+const parentOf = route => route.slice(route.length % 2 ? 1 : 2).replace(/^0+/, "") || "0";
+const parentAdapter = route => parseInt(route.slice(0, route.length % 2 ? 1 : 2), 16);
+const childOf = (route, adapter) => {
+    const parent = route === "0" ? "" : route.padStart(route.length + route.length % 2, "0");
+    return adapter.toString(16) + parent;
+};
 {
-    const parentOf = route => route.slice(route.length % 2 ? 1 : 2).replace(/^0+/, "") || "0";
-    const childOf = (route, adapter) => {
-        const parent = route === "0" ? "" : route.padStart(route.length + route.length % 2, "0");
-        return adapter.toString(16) + parent;
-    };
     const node = (domain, route) => {
         const key = domain + "-" + route;
         let n = nodes.get(key);
@@ -358,7 +367,7 @@ const LOG_DEVICE_RE = /^thunderbolt (\d+)-([0-9a-f]+): (.*)/;
             if (route !== "0") {
                 n.parent = node(domain, parentOf(route));
                 n.parent.children.push(n);
-                n.where = n.parent.route + ":" + parseInt(route.slice(0, route.length % 2 ? 1 : 2), 16);
+                n.where = n.parent.route + ":" + parentAdapter(route);
             }
         }
         return n;
@@ -408,6 +417,156 @@ const LOG_DEVICE_RE = /^thunderbolt (\d+)-([0-9a-f]+): (.*)/;
     });
     // For example a retimer or something that failed before it was added.
     for (const [key, n] of nodes) if (!n.states.length && !n.children.length) nodes.delete(key);
+}
+
+// Tunnels. The driver writes path registers of all the hops when it sets up a tunnel so follow these.
+// Only the ones that are complete are shown.
+const tunnels = [];
+{
+    const id = (...parts) => parts.join("|");
+    const changes = new Map(), alive = new Map(), hops = new Map(), upstream = new Map();
+    const types = new Map(), firstTypes = new Map(), open = new Map();
+    const adapterOf = r => r[10] !== null && r[11] !== null && strs[r[11]] !== "Router" ? strs[r[10]].split(" / ") : [];
+
+    for (const n of nodes.values()) {
+        for (const s of n.states) changes.set(s.i, [...(changes.get(s.i) ?? []), [n, s]]);
+    }
+    for (const r of rows) {
+        if (r[0] !== CTL) continue;
+        const [adapter, type] = adapterOf(r), key = id(r[8], strs[r[9]], adapter);
+        if (type && !firstTypes.has(key)) firstTypes.set(key, type);
+    }
+
+    const typeOf = e => {
+        const key = id(e.domain, e.route, e.adapter);
+        return types.get(key) ?? firstTypes.get(key) ?? "";
+    };
+    const same = (a, b) => a.route === b.route && a.adapter === b.adapter;
+
+    // What is behind the adapter: another router, host or nothing.
+    const behind = ({ domain, route, adapter }) => {
+        if (route !== "0" && adapter === upstream.get(id(domain, route))) {
+            return { domain, route: parentOf(route), adapter: parentAdapter(route) };
+        }
+        const child = childOf(route, adapter), kind = alive.get(id(domain, child));
+        return kind && { domain, route: child, adapter: upstream.get(id(domain, child)), host: kind === "Host" };
+    };
+
+    const walk = first => {
+        const list = [];
+        for (let at = first; ;) {
+            const hop = hops.get(id(at.domain, at.route, at.adapter, at.hop));
+            if (!hop || list.includes(hop)) return null;
+            list.push(hop);
+            const next = behind(hop.out);
+            if (!next || next.host) {
+                if (!next && typeOf(hop.out) === "Lane") return null;
+                return { hops: list, src: first, dst: { ...hop.out, host: !!next } };
+            }
+            at = { ...next, hop: hop.out.hop };
+        }
+    };
+
+    const discover = domain => {
+        const paths = [];
+        for (const { in: first } of hops.values()) {
+            if (first.domain !== domain) continue;
+            const from = behind(first);
+            if (from && !from.host) continue;
+            const path = walk({ ...first, host: !!from });
+            if (path) paths.push(path);
+        }
+
+        const found = [];
+        const add = (kind, { src, dst }, named) => found.push({ kind, domain, src, dst, paths: named });
+        for (const p of paths) {
+            const { src, dst } = p;
+            const back = paths.filter(q => same(q.src, dst) && same(q.dst, src));
+
+            if (src.host || dst.host) {
+                const rx = back.find(q => q.dst.hop === src.hop);
+                // The incoming direction is listed separately only if there is no outgoing one.
+                if (!src.host) add("DMA", p, rx ? [["TX", p], ["RX", rx]] : [["TX", p]]);
+                else if (!back.some(q => q.src.hop === dst.hop)) add("DMA", p, [["TX", p]]);
+                continue;
+            }
+
+            const kind = [src, dst].map(e => typeOf(e).match(/^(PCIe|USB 3(?: Gen T)?|DisplayPort)/)?.[1]).find(Boolean);
+            if (!kind || src.route === dst.route) continue;
+            if (kind === "DisplayPort") {
+                const tx = paths.find(q => same(q.src, src) && same(q.dst, dst) && q.src.hop === 8);
+                if (src.hop === 9 && tx && back.length) add(kind, p, [["Video", p], ["AUX TX", tx], ["AUX RX", back[0]]]);
+            } else if (src.route === "0" || src.route.length < dst.route.length) {
+                const up = back.find(q => q.src.hop === dst.hop);
+                if (up) add(kind, p, [["Down", p], ["Up", up]]);
+            }
+        }
+        return found;
+    };
+
+    const update = (domain, i) => {
+        const now = new Map(discover(domain).map(t =>
+            [id(t.kind, domain, t.src.route, t.src.adapter, t.src.hop, t.dst.route, t.dst.adapter, t.paths.length), t]));
+        for (const [key, t] of open) {
+            if (t.domain === domain && !now.has(key)) {
+                t.to = i;
+                open.delete(key);
+            }
+        }
+        for (const [key, t] of now) {
+            if (open.has(key)) continue;
+            Object.assign(t, { from: i, to: N });
+            open.set(key, t);
+            tunnels.push(t);
+        }
+    };
+
+    rows.forEach((r, i) => {
+        const changed = new Set();
+
+        for (const [n, state] of changes.get(i) ?? []) {
+            const router = id(n.domain, n.route);
+            alive.set(router, state.up ? state.kind : null);
+            changed.add(n.domain);
+            // Everything is lost when it is unplugged.
+            if (!state.up) {
+                upstream.delete(router);
+                for (const map of [hops, types]) {
+                    for (const key of [...map.keys()]) if (key.startsWith(router + "|")) map.delete(key);
+                }
+            }
+        }
+
+        if (r[0] === CTL && !r[7] && r[11] !== null) {
+            const pdf = strs[r[6]], domain = r[8], route = strs[r[9]], words = r[18];
+            const [adapter, type] = adapterOf(r);
+            if (type) types.set(id(domain, route, adapter), type);
+
+            const response = fn(r) === "tb_rx" && /^(Read|Write) Response/.test(pdf);
+            if (response && strs[r[11]] === "Router") upstream.set(id(domain, route), (words[4] >>> 19) & 0x3f);
+
+            const written = pdf === "Write Request" && pair[i] >= 0 && strs[rows[pair[i]][6]] === "Write Response";
+            if (strs[r[11]] === "Path" && r[17] !== null && (written || (response && pdf.startsWith("Read")))) {
+                for (let w = r[17]; w * 2 < words.length; w++) {
+                    const offset = r[12] + w - r[17], value = words[w * 2], hop = offset >> 1;
+                    // The first one is for the control packets.
+                    if (offset % 2 || !hop) continue;
+                    const from = { domain, route, adapter: +adapter, hop }, key = id(domain, route, adapter, hop);
+                    const out = { domain, route, adapter: (value >>> 11) & 0x3f, hop: value & 0x7f };
+                    const old = hops.get(key);
+                    if (value >>> 31) {
+                        if (old && same(old.out, out) && old.out.hop === out.hop) continue;
+                        hops.set(key, { i, in: from, out });
+                    } else if (!hops.delete(key)) {
+                        continue;
+                    }
+                    changed.add(domain);
+                }
+            }
+        }
+
+        for (const domain of changed) update(domain, i);
+    });
 }
 
 // Filtering.
@@ -681,6 +840,66 @@ function buildTopology() {
     };
     $("topology").hidden = !nodes.size;
     list([...nodes.values()].filter(n => !n.parent), $("topology"));
+    buildTunnels();
+}
+
+let shownTunnel = null;
+
+function buildTunnels() {
+    const domains = new Set([...nodes.values()].map(n => n.domain)).size;
+    const end = e => (domains > 1 ? e.domain + "-" : "") + e.route + ":" + e.adapter;
+    const box = el("div"), ul = el("ul");
+    box.id = "tunnels";
+    for (const t of tunnels) {
+        const { kind, src, dst, paths } = t;
+        t.item = el("li");
+        t.button = el("button");
+        t.button.append(el("span", kind, "kind"), el("span", `${end(src)} ${paths.length > 1 ? "⇔" : "⇒"} ${end(dst)}`, "ends"));
+        t.note = el("span", "", "where");
+        t.button.append(t.note);
+        t.button.title = "Show the hops and where this was set up";
+        t.button.addEventListener("click", () => {
+            shownTunnel = shownTunnel === t ? null : t;
+            if (shownTunnel) jump(t.from);
+            else updateTopology();
+        });
+        t.hops = el("ul", undefined, "hops");
+        for (const [name, path] of paths) {
+            path.hops.forEach((hop, n) => {
+                const li = el("li"), b = el("button", undefined, "hop");
+                b.textContent = `${(n ? "" : name).padEnd(6)} ${end(hop.in)} HopID ${hop.in.hop} ⇨ ${hop.out.adapter} HopID ${hop.out.hop}`;
+                b.style.whiteSpace = "pre";
+                b.title = "Go to the record of this hop";
+                b.addEventListener("click", () => jump(hop.i));
+                li.append(b);
+                t.hops.append(li);
+            });
+        }
+        t.item.append(t.button, t.hops);
+        ul.append(t.item);
+    }
+    const none = el("p", "None known at this point. Tunnels set up before the capture, or by the firmware, are not shown.");
+    none.id = "notunnels";
+    box.append(el("h3", "Tunnels"), ul, none);
+    $("topology").append(box);
+}
+
+function updateTunnels(at) {
+    const onPath = new Set();
+    let any = false;
+    for (const t of tunnels) {
+        // Keep the opened one also when going through its hops before it is complete.
+        const start = t === shownTunnel ? Math.min(...t.paths.flatMap(([, path]) => path.hops.map(hop => hop.i))) : t.from;
+        const there = start <= at && at < t.to, shown = there && t === shownTunnel;
+        any ||= there;
+        t.item.hidden = !there;
+        t.hops.hidden = !shown;
+        t.note.textContent = there && at < t.from ? "being set up" : "";
+        press(t.button, shown);
+        if (shown) for (const [, path] of t.paths) for (const hop of path.hops) onPath.add(hop.in.domain + "-" + hop.in.route);
+    }
+    $("notunnels").hidden = any;
+    for (const n of nodes.values()) n.button.parentElement.classList.toggle("path", onPath.has(n.key));
 }
 
 const isFiltered = n => $("route").value === n.route && ($("domain").value || String(n.domain)) === String(n.domain);
@@ -703,6 +922,7 @@ function updateTopology() {
         n.button.title = n.button.disabled ? "No control packets for this route" : "Show only control packets of this route";
         press(n.button, isFiltered(n));
     }
+    updateTunnels(at);
 }
 
 // Marking rows and copying them as text.

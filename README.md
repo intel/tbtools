@@ -333,6 +333,11 @@ The page also shows the topology at the selected row. It only has the routers
 and hosts that were seen in the input. The device names come from the kernel
 log. Click a router to show only its control packets.
 
+Below the topology are the tunnels at the selected row. Click one to see its
+hops, and to go to where it was set up. This needs that the driver sets up the
+tunnel during the capture, so tunnels that were there already or the ones set up
+by the firmware connection manager are not shown.
+
 To copy rows as text, for example to an email, mark them by dragging the mouse
 over them (or press <kbd>v</kbd> and move) and then press <kbd>y</kbd>. With
 <kbd>Y</kbd> the packet contents is included too.
