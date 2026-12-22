@@ -43,9 +43,10 @@ Following tools are currently available:
 `tbtrace`
 : Helper utility for tracing the control channel traffic. This requires
   that the kernel driver has tracepoint support. If you need to enable
-  tracing already from boot, you can pass `trace_event=thunderbolt:*` in
-  the kernel command line. All this also requires that you have
-  `CONFIG_TRACING=y` in your kernel config.
+  tracing already from boot, you can pass `trace_event=:mod:thunderbolt` in
+  the kernel command line (v6.14 or later), or `trace_event=thunderbolt:*`
+  if the driver is built into the kernel. All this also requires that you
+  have `CONFIG_TRACING=y` in your kernel config.
 
 `tbtunnels`
 : Utility that dumps all tunnels in the domain.
