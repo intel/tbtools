@@ -9,7 +9,7 @@ use nix::{sys::time::TimeVal, unistd::Uid};
 use nu_ansi_term::Color::{Cyan, Green, Purple, Red, White, Yellow};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, VecDeque},
     io::{self, BufWriter, IsTerminal, Write},
     path::Path,
     process,
@@ -691,6 +691,31 @@ fn read_dmesg(dmesg: Option<&str>, live: bool) -> io::Result<Option<(String, Vec
     Ok(None)
 }
 
+fn is_received_too(
+    event: &trace::Entry,
+    ahead: &mut VecDeque<trace::Record>,
+    records: &mut impl Iterator<Item = trace::Record>,
+) -> bool {
+    // Both are recorded by the same worker but other CPUs can record something in between.
+    const MAX_AHEAD: usize = 64;
+
+    for i in 0..MAX_AHEAD {
+        if i == ahead.len() {
+            let Some(record) = records.next() else {
+                return false;
+            };
+            ahead.push_back(record);
+        }
+        if let trace::Record::Control(entry) = &ahead[i]
+            && entry.pid() == event.pid()
+        {
+            return entry.function() == "tb_rx" && entry.data() == event.data();
+        }
+    }
+
+    false
+}
+
 fn dump(
     input: Option<String>,
     dmesg: Option<String>,
@@ -765,7 +790,10 @@ fn dump(
     let mut registers = trace::Registers::default();
     let mut line = 0;
 
-    for record in trace_buf.records() {
+    let mut records = trace_buf.records();
+    let mut ahead = VecDeque::new();
+
+    while let Some(record) = ahead.pop_front().or_else(|| records.next()) {
         if page.is_none() {
             while let Some(message) =
                 messages.next_if(|message| message.timestamp() <= record.timestamp())
@@ -808,10 +836,11 @@ fn dump(
             }
         }
 
-        // The kernel records both the event and the immediate receive packet which is the same so
+        // If the event handler did not consume the packet the kernel records it as received too so
         // we skip the event to avoid outputting duplicate data.
         if matches!(entry.pdf(), Pdf::XdomainRequest | Pdf::XdomainResponse)
             && entry.function() == "tb_event"
+            && is_received_too(&entry, &mut ahead, &mut records)
         {
             continue;
         }
@@ -853,6 +882,8 @@ fn dump(
             }
         }
     }
+
+    drop(records);
 
     if let Some(mut page) = page {
         for message in messages {
