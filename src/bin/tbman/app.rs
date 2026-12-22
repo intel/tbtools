@@ -1839,7 +1839,11 @@ fn view_packet(siv: &mut Cursive, entry: &Entry) {
     header.add_child(DummyView);
 
     let mut right = LinearLayout::vertical();
-    right.add_child(build_dialog_detail("PDF:", 14, &entry.pdf().to_string()));
+    let mut pdf = entry.pdf().to_string();
+    if let Some(num) = entry.pdf().to_num() {
+        pdf = format!("{num} / {pdf}");
+    }
+    right.add_child(build_dialog_detail("PDF:", 14, &pdf));
     if let Some(cs) = entry.cs() {
         right.add_child(build_dialog_detail("Config space:", 14, &cs.to_string()));
     }
