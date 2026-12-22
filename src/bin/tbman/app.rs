@@ -11,7 +11,7 @@ use cursive::{
     Cursive, View,
     align::HAlign,
     direction::Orientation,
-    event::{Event, EventResult, Key},
+    event::{Callback, Event, EventResult, Key},
     theme::Style,
     utils::span::SpannedString,
     view::{Nameable, Resizable},
@@ -66,7 +66,7 @@ const VIEW_TRACE: &str = "view.trace";
 const VIEW_ENTRIES: &str = "view.entries";
 const VIEW_EVENTS: &str = "view.events";
 
-const MAIN_COMMANDS: [Command; 14] = [
+const MAIN_COMMANDS: [Command; 17] = [
     Command {
         key: "q/ESC",
         desc: "Quit",
@@ -83,6 +83,24 @@ const MAIN_COMMANDS: [Command; 14] = [
         key: "↓/j",
         desc: "Down",
         help: "Move down one device",
+        menu: false,
+    },
+    Command {
+        key: "^F/^B",
+        desc: "Page",
+        help: "Move one page down or up, works in all lists",
+        menu: false,
+    },
+    Command {
+        key: "^D/^U",
+        desc: "Half page",
+        help: "Move half a page down or up, works in all lists",
+        menu: false,
+    },
+    Command {
+        key: "g/G",
+        desc: "First/last",
+        help: "Move to the first or last item, works in all lists",
         menu: false,
     },
     Command {
@@ -152,6 +170,71 @@ const MAIN_COMMANDS: [Command; 14] = [
         menu: false,
     },
 ];
+
+/// List where the selection can be moved.
+trait SelectList: View {
+    fn up(&mut self, n: usize) -> Callback;
+    fn down(&mut self, n: usize) -> Callback;
+    fn first(&mut self) -> Callback;
+    fn last(&mut self) -> Callback;
+}
+
+impl<T: Send + Sync + 'static> SelectList for SelectView<T> {
+    fn up(&mut self, n: usize) -> Callback {
+        self.select_up(n)
+    }
+
+    fn down(&mut self, n: usize) -> Callback {
+        self.select_down(n)
+    }
+
+    fn first(&mut self) -> Callback {
+        self.set_selection(0)
+    }
+
+    fn last(&mut self) -> Callback {
+        self.set_selection(self.len().saturating_sub(1))
+    }
+}
+
+impl<T: Send + Sync + 'static> SelectList for NamedView<SelectView<T>> {
+    fn up(&mut self, n: usize) -> Callback {
+        self.get_mut().up(n)
+    }
+
+    fn down(&mut self, n: usize) -> Callback {
+        self.get_mut().down(n)
+    }
+
+    fn first(&mut self) -> Callback {
+        self.get_mut().first()
+    }
+
+    fn last(&mut self) -> Callback {
+        self.get_mut().last()
+    }
+}
+
+/// Makes the list to understand the vi movement keys.
+fn vi_keys<V: SelectList>(list: V) -> OnEventView<V> {
+    // Most of the lists show 20 rows, or less if the terminal is small.
+    const PAGE: usize = 15;
+    const HALF_PAGE: usize = 8;
+
+    fn moved(cb: Callback) -> Option<EventResult> {
+        Some(EventResult::Consumed(Some(cb)))
+    }
+
+    OnEventView::new(list)
+        .on_pre_event_inner('k', |l, _| moved(l.up(1)))
+        .on_pre_event_inner('j', |l, _| moved(l.down(1)))
+        .on_pre_event_inner(Event::CtrlChar('b'), |l, _| moved(l.up(PAGE)))
+        .on_pre_event_inner(Event::CtrlChar('f'), |l, _| moved(l.down(PAGE)))
+        .on_pre_event_inner(Event::CtrlChar('u'), |l, _| moved(l.up(HALF_PAGE)))
+        .on_pre_event_inner(Event::CtrlChar('d'), |l, _| moved(l.down(HALF_PAGE)))
+        .on_pre_event_inner('g', |l, _| moved(l.first()))
+        .on_pre_event_inner('G', |l, _| moved(l.last()))
+}
 
 fn set_footer(siv: &mut Cursive, commands: &[Command]) {
     let mut footer = SpannedString::new();
@@ -612,19 +695,11 @@ fn build_paths(siv: &mut Cursive) {
     );
     let headers = TextView::new(header);
 
-    let paths = OnEventView::new(
+    let paths = vi_keys(
         SelectView::<PathEntry>::new()
             .on_submit(view_path)
             .with_name(VIEW_PATHS),
-    )
-    .on_pre_event_inner('k', |e, _| {
-        let cb = e.get_mut().select_up(1);
-        Some(EventResult::Consumed(Some(cb)))
-    })
-    .on_pre_event_inner('j', |o, _| {
-        let cb = o.get_mut().select_down(1);
-        Some(EventResult::Consumed(Some(cb)))
-    });
+    );
 
     siv.add_layer(ThemedView::new(
         theme::dialog(),
@@ -1276,21 +1351,13 @@ fn build_registers(siv: &mut Cursive) {
 
     let headers = TextView::new("").with_name("headers");
 
-    let registers = OnEventView::new(
+    let registers = vi_keys(
         SelectView::<Register>::new()
             .on_submit(move |s, r| {
                 view_register(s, r, writable);
             })
             .with_name(VIEW_REGISTERS),
-    )
-    .on_pre_event_inner('k', |o, _| {
-        let cb = o.get_mut().select_up(1);
-        Some(EventResult::Consumed(Some(cb)))
-    })
-    .on_pre_event_inner('j', |o, _| {
-        let cb = o.get_mut().select_down(1);
-        Some(EventResult::Consumed(Some(cb)))
-    });
+    );
 
     set_footer(siv, &commands);
 
@@ -2200,19 +2267,11 @@ fn build_trace(siv: &mut Cursive) {
     );
     let headers = TextView::new(header);
 
-    let entries = OnEventView::new(
+    let entries = vi_keys(
         SelectView::<Record>::new()
             .on_submit(view_record)
             .with_name(VIEW_ENTRIES),
-    )
-    .on_pre_event_inner('k', |e, _| {
-        let cb = e.get_mut().select_up(1);
-        Some(EventResult::Consumed(Some(cb)))
-    })
-    .on_pre_event_inner('j', |o, _| {
-        let cb = o.get_mut().select_down(1);
-        Some(EventResult::Consumed(Some(cb)))
-    });
+    );
 
     siv.add_layer(ThemedView::new(
         theme::dialog(),
@@ -2239,7 +2298,6 @@ fn build_trace(siv: &mut Cursive) {
             .on_event('q', |s| {
                 close_dialog(s, DIALOG_TRACE);
             })
-            .on_event('j', jump_trace)
             .on_event(Key::F6, jump_trace)
             .on_event(Key::Esc, |s| {
                 close_dialog(s, DIALOG_TRACE);
@@ -2829,20 +2887,7 @@ fn build_drom(siv: &mut Cursive) {
                         .child(header)
                         .child(DummyView)
                         .child(headers)
-                        .child(
-                            ScrollView::new(
-                                OnEventView::new(drom_entries)
-                                    .on_pre_event_inner('k', |e, _| {
-                                        let cb = e.select_up(1);
-                                        Some(EventResult::Consumed(Some(cb)))
-                                    })
-                                    .on_pre_event_inner('j', |e, _| {
-                                        let cb = e.select_down(1);
-                                        Some(EventResult::Consumed(Some(cb)))
-                                    }),
-                            )
-                            .max_height(20),
-                        ),
+                        .child(ScrollView::new(vi_keys(drom_entries)).max_height(20)),
                 )
                 .button("Close", |s| {
                     close_dialog(s, DIALOG_DROM);
@@ -2951,19 +2996,11 @@ fn build_events(siv: &mut Cursive) {
     let mut header = SpannedString::new();
     header.append_styled("Timestamp     Event  Device", theme::dialog_label());
 
-    let entries = OnEventView::new(
+    let entries = vi_keys(
         SelectView::<EventEntry>::new()
             .on_submit(view_event)
             .with_name(VIEW_EVENTS),
-    )
-    .on_pre_event_inner('k', |e, _| {
-        let cb = e.get_mut().select_up(1);
-        Some(EventResult::Consumed(Some(cb)))
-    })
-    .on_pre_event_inner('j', |o, _| {
-        let cb = o.get_mut().select_down(1);
-        Some(EventResult::Consumed(Some(cb)))
-    });
+    );
 
     siv.add_layer(ThemedView::new(
         theme::dialog(),
@@ -3171,15 +3208,7 @@ fn build_devices() -> impl View {
     let mut devices: SelectView<Device> = SelectView::new();
 
     devices.set_on_select(build_details);
-    let event = OnEventView::new(NamedView::new(DEVICES, devices))
-        .on_pre_event_inner('k', |o, _| {
-            let cb = o.get_mut().select_up(1);
-            Some(EventResult::Consumed(Some(cb)))
-        })
-        .on_pre_event_inner('j', |o, _| {
-            let cb = o.get_mut().select_down(1);
-            Some(EventResult::Consumed(Some(cb)))
-        })
+    let event = vi_keys(NamedView::new(DEVICES, devices))
         .on_event(Key::F2, authorize_device)
         .on_event(Key::F3, enable_trace)
         .on_event(Key::F4, build_trace)
