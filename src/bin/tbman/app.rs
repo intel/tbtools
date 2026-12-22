@@ -23,7 +23,7 @@ use cursive::{
 use nix::sys::time::{TimeVal, TimeValLike};
 use std::{
     collections::BTreeSet,
-    io,
+    fs, io,
     sync::{Arc, OnceLock},
     thread,
 };
@@ -180,7 +180,7 @@ const MAIN_COMMANDS: [Command; 18] = [
     Command {
         key: "F11",
         desc: "Events",
-        help: "Show router and tunneling events",
+        help: "Show device and tunneling events",
         menu: false,
     },
     Command {
@@ -480,6 +480,23 @@ fn devices_empty(siv: &mut Cursive) -> bool {
     devices.is_empty()
 }
 
+/// Returns `true` if router is selected. If not, tells the user that it is needed.
+fn check_router(siv: &mut Cursive) -> bool {
+    let selected = {
+        let devices: &SelectView<Device> = &siv.find_name(DEVICES).unwrap();
+        devices.selection()
+    };
+
+    match selected {
+        Some(device) if device.is_router() => true,
+        Some(_) => {
+            show_info(siv, "Only routers have this, please select one first");
+            false
+        }
+        None => false,
+    }
+}
+
 fn update_adapter_view(siv: &mut Cursive) {
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
 
@@ -528,7 +545,7 @@ fn build_adapters(siv: &mut Cursive) {
         },
     ];
 
-    if devices_empty(siv) {
+    if !check_router(siv) {
         return;
     }
 
@@ -810,7 +827,7 @@ fn build_paths(siv: &mut Cursive) {
         },
     ];
 
-    if devices_empty(siv) {
+    if !check_router(siv) {
         return;
     }
 
@@ -1725,6 +1742,10 @@ fn view_register(siv: &mut Cursive, reg: &Register, writable: bool) {
 }
 
 fn build_registers(siv: &mut Cursive) {
+    if !check_router(siv) {
+        return;
+    }
+
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
     let index = devices.selected_id();
     if index.is_none() {
@@ -2100,7 +2121,7 @@ fn build_tmu(siv: &mut Cursive) {
         },
     ];
 
-    if devices_empty(siv) {
+    if !check_router(siv) {
         return;
     }
 
@@ -2333,7 +2354,9 @@ fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
 
     let mut device = devices
         .iter_mut()
-        .find(|(_, d)| d.domain_index() == entry.domain_index() && d.route() == entry.route())
+        .find(|(_, d)| {
+            d.is_router() && d.domain_index() == entry.domain_index() && d.route() == entry.route()
+        })
         .map(|(_, d)| d);
 
     if let Some(ref mut device) = device {
@@ -2642,7 +2665,16 @@ fn jump_pair(siv: &mut Cursive) {
 fn show_info(siv: &mut Cursive, text: &str) {
     siv.add_layer(ThemedView::new(
         theme::dialog(),
-        Layer::new(Dialog::info(text)),
+        Layer::new(
+            // Without these the whole program exits.
+            OnEventView::new(Dialog::info(text))
+                .on_event('q', |s| {
+                    s.pop_layer();
+                })
+                .on_event(Key::Esc, |s| {
+                    s.pop_layer();
+                }),
+        ),
     ));
 }
 
@@ -2946,7 +2978,9 @@ fn register_names(siv: &mut Cursive, trace: &Trace) -> Vec<String> {
             let mut device = devices
                 .iter_mut()
                 .find(|(_, d)| {
-                    d.domain_index() == entry.domain_index() && d.route() == entry.route()
+                    d.is_router()
+                        && d.domain_index() == entry.domain_index()
+                        && d.route() == entry.route()
                 })
                 .map(|(_, d)| d);
             // Counters do not have names and they are not cached.
@@ -3668,7 +3702,7 @@ fn build_drom(siv: &mut Cursive) {
         },
     ];
 
-    if devices_empty(siv) {
+    if !check_router(siv) {
         return;
     }
 
@@ -3960,7 +3994,7 @@ fn update_event_view(siv: &mut Cursive, event: &monitor::Event) {
 fn build_detail(label: &str, value: String) -> impl View {
     let mut line = SpannedString::new();
 
-    line.append_styled(format!("{label:>14} "), theme::label());
+    line.append_styled(format!("{label:>21} "), theme::label());
     line.append(value);
 
     TextView::new(line)
@@ -3977,29 +4011,100 @@ fn link_speed(device: &Device) -> Option<String> {
     ))
 }
 
+fn add_domain_details(l: &mut LinearLayout, domain: &Device) {
+    if let Some(security_level) = domain.security_level() {
+        l.add_child(build_detail("Security Level:", security_level.to_string()));
+    }
+    if let Some(deauthorization) = domain.deauthorization() {
+        l.add_child(build_detail(
+            "Deauthorization:",
+            yesno(deauthorization.into()).into(),
+        ));
+    }
+    if let Some(iommu) = domain.iommu_dma_protection() {
+        l.add_child(build_detail(
+            "IOMMU DMA protection:",
+            yesno(iommu.into()).into(),
+        ));
+    }
+}
+
+fn add_service_details(l: &mut LinearLayout, service: &Device) {
+    if let Some(key) = service.service_key() {
+        l.add_child(build_detail("Key:", printable(&key)));
+    }
+    if let Some(id) = service.protocol_id() {
+        l.add_child(build_detail("Protocol ID:", id.to_string()));
+    }
+    if let Some(version) = service.protocol_version() {
+        l.add_child(build_detail("Protocol version:", version.to_string()));
+    }
+    if let Some(revision) = service.protocol_revision() {
+        l.add_child(build_detail("Protocol revision:", revision.to_string()));
+    }
+    if let Some(settings) = service.protocol_settings() {
+        l.add_child(build_detail(
+            "Protocol settings:",
+            format!("{settings:08x}"),
+        ));
+    }
+
+    let driver = fs::read_link(service.sysfs_path().join("driver"))
+        .ok()
+        .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| String::from("None"));
+    l.add_child(build_detail("Driver:", driver));
+}
+
 // Only uses what is in sysfs because reading the registers is slow and wakes up the routers.
 fn build_details(siv: &mut Cursive, device: &Device) {
     // Update the textview with the currently selected item.
     siv.call_on_name(DETAILS, |l: &mut LinearLayout| {
         l.clear();
 
+        // Same names as in tblist.
+        let kind = match device.kind() {
+            Kind::Domain => "Domain",
+            Kind::Router => "Router",
+            Kind::Xdomain => "XDomain",
+            Kind::Retimer => "Retimer",
+            Kind::Service => "Service",
+            _ => "Unknown",
+        };
+        l.add_child(build_detail("Type:", kind.into()));
+
         l.add_child(build_detail(
             "Domain:",
             format!("{}", device.domain_index()),
         ));
-        l.add_child(build_detail("Route:", format!("{:x}", device.route())));
+        if device.is_domain() {
+            add_domain_details(l, device);
+        } else {
+            l.add_child(build_detail("Route:", format!("{:x}", device.route())));
+        }
 
-        let with_name = |id: u16, name: Option<String>| {
-            printable(&format!("{id:04x} {}", name.unwrap_or_default()))
-        };
-        l.add_child(build_detail(
-            "Vendor:",
-            with_name(device.vendor(), device.vendor_name()),
-        ));
-        l.add_child(build_detail(
-            "Product:",
-            with_name(device.device(), device.device_name()),
-        ));
+        if device.kind() == Kind::Retimer {
+            l.add_child(build_detail("Adapter:", device.adapter_num().to_string()));
+            l.add_child(build_detail("Index:", device.index().to_string()));
+        }
+        if device.is_service() {
+            l.add_child(build_detail("Index:", device.index().to_string()));
+            add_service_details(l, device);
+        }
+
+        if !device.is_domain() && !device.is_service() {
+            let with_name = |id: u16, name: Option<String>| {
+                printable(format!("{id:04x} {}", name.unwrap_or_default()).trim_end())
+            };
+            l.add_child(build_detail(
+                "Vendor:",
+                with_name(device.vendor(), device.vendor_name()),
+            ));
+            l.add_child(build_detail(
+                "Product:",
+                with_name(device.device(), device.device_name()),
+            ));
+        }
 
         if let Some(unique_id) = device.unique_id() {
             l.add_child(build_detail("UUID:", unique_id));
@@ -4024,24 +4129,24 @@ fn build_details(siv: &mut Cursive, device: &Device) {
             ));
         }
 
+        if let Some(speed) = link_speed(device) {
+            l.add_child(build_detail("Speed (Rx/Tx):", speed));
+        }
+
         // Device router
-        if device.is_device_router() {
-            if let Some(speed) = link_speed(device) {
-                l.add_child(build_detail("Speed (Rx/Tx):", speed));
+        if device.is_device_router()
+            && let Some(authorized) = device.authorized()
+        {
+            let mut line = SpannedString::new();
+
+            line.append_styled(format!("{:>21} ", "Authorized:"), theme::label());
+            if authorized {
+                line.append_styled("Yes", theme::authorized());
+            } else {
+                line.append("No");
             }
 
-            if let Some(authorized) = device.authorized() {
-                let mut line = SpannedString::new();
-
-                line.append_styled(format!("{:>14} ", "Authorized:"), theme::label());
-                if authorized {
-                    line.append_styled("Yes", theme::authorized());
-                } else {
-                    line.append("No");
-                }
-
-                l.add_child(TextView::new(line));
-            }
+            l.add_child(TextView::new(line));
         }
 
         l.add_child(build_detail("Kernel name:", device.kernel_name()));
@@ -4051,15 +4156,17 @@ fn build_details(siv: &mut Cursive, device: &Device) {
             device.sysfs_path().as_path().to_str().unwrap().to_string(),
         ));
 
-        l.add_child(build_detail(
-            "debugfs path:",
-            device
-                .debugfs_path()
-                .as_path()
-                .to_str()
-                .unwrap()
-                .to_string(),
-        ));
+        if device.is_router() {
+            l.add_child(build_detail(
+                "debugfs path:",
+                device
+                    .debugfs_path()
+                    .as_path()
+                    .to_str()
+                    .unwrap()
+                    .to_string(),
+            ));
+        }
     });
 }
 
@@ -4073,7 +4180,7 @@ fn refresh_devices(siv: &mut Cursive) {
     tbtools::find_devices(None)
         .unwrap()
         .into_iter()
-        .filter(|d| d.kind() == Kind::Router)
+        .filter(is_shown)
         .for_each(|d| {
             sink.send(Box::new(move |s: &mut Cursive| {
                 add_device(s, d);
@@ -4148,28 +4255,69 @@ fn add_keys(siv: &mut Cursive) {
     });
 }
 
+fn is_shown(device: &Device) -> bool {
+    matches!(
+        device.kind(),
+        Kind::Domain | Kind::Router | Kind::Xdomain | Kind::Retimer | Kind::Service
+    )
+}
+
 fn device_name(device: &Device) -> String {
     let mut name = device.name();
 
     if let Some(device_name) = device.device_name() {
         name.push_str(&format!(" {device_name}"));
+    } else if let Some(service_key) = device.service_key() {
+        name.push_str(&format!(" {}", printable(&service_key)));
+    } else if device.kind() == Kind::Retimer {
+        name.push_str(" Retimer");
     }
 
     name
 }
 
 /// Domain number and the hops to the device. Devices are sorted right after their parent by this.
-type DevicePath = (u32, [u8; 8]);
+///
+/// The first hop is from the domain to the host router so it is the same for everything else than
+/// the domain itself. For the rest each hop is the adapter number and index of the retimer there, or
+/// `NOT_RETIMER`. Services do not have adapter number so it is `0` for them.
+type DevicePath = (u32, [(u8, u8); 9]);
+
+// Makes the retimers to come before the device behind them.
+const NOT_RETIMER: u8 = u8::MAX;
+const HOST_ROUTER: (u8, u8) = (0, NOT_RETIMER);
+const NO_HOP: (u8, u8) = (0, 0);
 
 fn device_path(device: &Device) -> DevicePath {
-    // The first hop is in the lowest byte.
-    (device.domain_index(), device.route().to_le_bytes())
+    let mut hops = [NO_HOP; 9];
+
+    if device.is_domain() {
+        return (device.domain_index(), hops);
+    }
+
+    let depth = device.depth() as usize + 1;
+
+    hops[0] = HOST_ROUTER;
+    // The adapter closest to the host router is in the lowest byte.
+    for (hop, adapter) in hops[1..depth].iter_mut().zip(device.route().to_le_bytes()) {
+        *hop = (adapter, NOT_RETIMER);
+    }
+    if let Some(hop) = hops.get_mut(depth) {
+        match device.kind() {
+            Kind::Retimer => *hop = (device.adapter_num(), device.index()),
+            // The index starts from 0 so make it different from NO_HOP.
+            Kind::Service => *hop = (0, device.index().saturating_add(1)),
+            _ => (),
+        }
+    }
+
+    (device.domain_index(), hops)
 }
 
 /// Returns lines connecting the device to its parent. The `paths` need to be sorted.
 fn tree_lines(paths: &[DevicePath], index: usize) -> String {
     let (domain, hops) = paths[index];
-    let depth = hops.iter().take_while(|hop| **hop != 0).count();
+    let depth = hops.iter().take_while(|hop| **hop != NO_HOP).count();
 
     (0..depth)
         .map(|level| {
@@ -4206,14 +4354,19 @@ fn add_device(siv: &mut Cursive, device: Device) {
     close_dialog(siv, DIALOG_NO_DEVICES);
 
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
-    let selected = devices.selection().map(|d| device_path(&d));
+    // Most of the views are only for routers so don't leave the domain selected when its host router
+    // is added.
+    let selected = devices
+        .selection()
+        .filter(|_| devices.iter().any(|(_, d)| d.is_router()))
+        .map(|d| device_path(&d));
 
     devices.add_item(device_name(&device), device);
     // Make sure it lands in the correct position.
     update_device_tree(devices);
 
     // If there is device selected, move the selection back to that device. If it is the first
-    // device then update the details view now.
+    // router then select it and update the details view now.
     let cb = if let Some(selected) = selected {
         let index = devices
             .iter()
@@ -4221,7 +4374,8 @@ fn add_device(siv: &mut Cursive, device: Device) {
             .unwrap();
         devices.set_selection(index)
     } else {
-        devices.set_selection(0)
+        let index = devices.iter().position(|(_, d)| d.is_router());
+        devices.set_selection(index.unwrap_or(0))
     };
 
     cb(siv);
@@ -4230,7 +4384,8 @@ fn add_device(siv: &mut Cursive, device: Device) {
 fn remove_device(siv: &mut Cursive, device: Device) {
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
     let id = devices.selected_id();
-    let index = devices.iter().position(|(_, d)| d == &device);
+    let path = device_path(&device);
+    let index = devices.iter().position(|(_, d)| device_path(d) == path);
 
     if let Some(index) = index {
         // This one updates the details view to the next/prev device if any
@@ -4256,7 +4411,8 @@ fn remove_device(siv: &mut Cursive, device: Device) {
 fn update_device_list(siv: &mut Cursive, device: Device) {
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
     let id = devices.selected_id();
-    let index = devices.iter().position(|(_, d)| d == &device);
+    let path = device_path(&device);
+    let index = devices.iter().position(|(_, d)| device_path(d) == path);
 
     if let Some(index) = index {
         devices.remove_item(index);
@@ -4274,14 +4430,14 @@ fn handle_event(siv: &mut Cursive, event: monitor::Event) {
     update_tunnel_view(siv);
 
     match event {
-        monitor::Event::Add(device) if device.is_router() => {
+        monitor::Event::Add(device) if is_shown(&device) => {
             add_device(siv, device);
         }
-        monitor::Event::Remove(device) if device.is_router() => {
+        monitor::Event::Remove(device) if is_shown(&device) => {
             remove_device(siv, device);
         }
         monitor::Event::Change(device, _) => {
-            if device.is_router() {
+            if is_shown(&device) {
                 update_device_list(siv, device);
             }
             // Make sure to update the open adapter or path views to reflect the changed device.
@@ -4302,6 +4458,12 @@ fn start_monitor(siv: &mut Cursive) {
             .unwrap()
             .kind(Kind::Domain)
             .unwrap()
+            .kind(Kind::Xdomain)
+            .unwrap()
+            .kind(Kind::Retimer)
+            .unwrap()
+            .kind(Kind::Service)
+            .unwrap()
             .build()
             .unwrap();
 
@@ -4310,7 +4472,7 @@ fn start_monitor(siv: &mut Cursive) {
         tbtools::find_devices(None)
             .unwrap()
             .into_iter()
-            .filter(|d| d.kind() == Kind::Router)
+            .filter(is_shown)
             .for_each(|d| {
                 n += 1;
                 sink.send(Box::new(move |s: &mut Cursive| {
@@ -4369,32 +4531,49 @@ mod tests {
 
     #[test]
     fn device_tree() {
+        const R: u8 = NOT_RETIMER;
+        const H: (u8, u8) = HOST_ROUTER;
+
         let paths = [
-            (0, 0x0),
-            (0, 0x1),
-            (0, 0x301),
-            (0, 0x50301),
-            (0, 0x501),
-            (0, 0x3),
-            (0, 0x103),
-            (1, 0x0),
-            (1, 0x1),
+            (0, &[][..]),
+            (0, &[H]),
+            (0, &[H, (1, 1)]),
+            (0, &[H, (1, 2)]),
+            (0, &[H, (1, R)]),
+            (0, &[H, (1, R), (3, R)]),
+            (0, &[H, (1, R), (3, R), (5, R)]),
+            (0, &[H, (1, R), (5, R)]),
+            (0, &[H, (3, R)]),
+            (0, &[H, (3, R), (0, 1)]),
+            (0, &[H, (3, R), (0, 2)]),
+            (1, &[]),
+            (1, &[H]),
+            (1, &[H, (1, R)]),
         ]
-        .map(|(domain, route): (u32, u64)| (domain, route.to_le_bytes()));
+        .map(|(domain, path): (u32, &[(u8, u8)])| {
+            let mut hops = [NO_HOP; 9];
+            hops[..path.len()].copy_from_slice(path);
+            (domain, hops)
+        });
         let lines: Vec<_> = (0..paths.len()).map(|i| tree_lines(&paths, i)).collect();
 
         assert_eq!(
             lines,
             [
                 "",
-                "├─ ",
-                "│  ├─ ",
-                "│  │  └─ ",
-                "│  └─ ",
                 "└─ ",
+                "   ├─ ",
+                "   ├─ ",
+                "   ├─ ",
+                "   │  ├─ ",
+                "   │  │  └─ ",
+                "   │  └─ ",
                 "   └─ ",
+                "      ├─ ",
+                "      └─ ",
                 "",
                 "└─ ",
+                "   └─ ",
             ]
         );
         assert!(paths.is_sorted());
