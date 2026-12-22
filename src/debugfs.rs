@@ -688,6 +688,11 @@ pub(crate) fn path_buf() -> Result<PathBuf> {
     Ok(path_buf)
 }
 
+// The kernel leaves out the values it could not read, for example if the router was just unplugged.
+fn not_accessible() -> Error {
+    Error::other("registers are not accessible")
+}
+
 fn router_path_buf(router: &Device) -> Result<PathBuf> {
     let mut path_buf = path_buf()?;
     path_buf.push(router.kernel_name());
@@ -919,8 +924,11 @@ impl Adapter {
         }
     }
 
-    fn parse_kind(regs: &[Register]) -> Type {
-        Self::kind_from_cs_2(regs[usb4::ADP_CS_2].value)
+    fn parse_kind(regs: &[Register]) -> Result<Type> {
+        regs.iter()
+            .find(|r| r.offset as usize == usb4::ADP_CS_2)
+            .map(|r| Self::kind_from_cs_2(r.value))
+            .ok_or_else(not_accessible)
     }
 
     pub(crate) fn kind_from_cs_2(cs_2: u32) -> Type {
@@ -1246,7 +1254,7 @@ impl Adapter {
         };
 
         // Figure out the type of the adapter from the registers now.
-        self.kind = Self::parse_kind(&regs);
+        self.kind = Self::parse_kind(&regs)?;
 
         // Pull in metadata.
         for reg in &mut regs {
@@ -1577,7 +1585,7 @@ impl Device {
             }
         }
 
-        let reg = &regs[0];
+        let reg = regs.first().ok_or_else(not_accessible)?;
 
         if reg.has_field("Vendor ID") {
             let vendor_id = reg.field("Vendor ID") as u16;
@@ -1699,8 +1707,8 @@ impl Device {
         // Need to call this in order to figure out max adapter and upstream adapter.
         self.read_registers_cached()?;
 
-        let max_adapter = self.max_adapter().unwrap();
-        let upstream_adapter = self.upstream_adapter().unwrap();
+        let max_adapter = self.max_adapter().ok_or_else(not_accessible)?;
+        let upstream_adapter = self.upstream_adapter().ok_or_else(not_accessible)?;
         let mut adapters = Vec::new();
 
         for i in 1..=max_adapter {
