@@ -26,8 +26,9 @@ use tbtools::{
     Device, Kind, Pdf, Version,
     debugfs::{Adapter, BitField, BitFields, Name, PathEntry, Register, Type},
     drom::{DromEntry, RankType, SingleDataPathPreference, TmuMode, TmuRate},
+    kmsg::{self, Message},
     monitor::{self, ChangeEvent},
-    trace::{self, Entry},
+    trace::{self, Entry, OtherEntry, Record},
     util, {self, ConfigSpace},
 };
 
@@ -1888,6 +1889,123 @@ fn view_packet(siv: &mut Cursive, entry: &Entry) {
     ));
 }
 
+fn view_text(siv: &mut Cursive, title: &str, timestamp: &TimeVal, header: impl View, text: &str) {
+    let title = format!(
+        "{title} @{}.{:06} ",
+        timestamp.tv_sec(),
+        timestamp.tv_usec()
+    );
+    let text: Vec<_> = text.lines().map(printable).collect();
+
+    siv.add_layer(ThemedView::new(
+        theme::dialog(),
+        Layer::new(
+            OnEventView::new(
+                Dialog::around(
+                    LinearLayout::vertical()
+                        .child(header)
+                        .child(DummyView)
+                        .child(
+                            Panel::new(
+                                ScrollView::new(TextView::new(text.join("\n"))).max_height(15),
+                            )
+                            .title("Message")
+                            .title_position(HAlign::Left),
+                        ),
+                )
+                .button("Close", |s| {
+                    s.pop_layer();
+                })
+                .title(title)
+                .title_position(HAlign::Left),
+            )
+            .on_event('q', |s| {
+                s.pop_layer();
+            })
+            .on_event(Key::Esc, |s| {
+                s.pop_layer();
+            }),
+        ),
+    ));
+}
+
+fn view_message(siv: &mut Cursive, message: &Message) {
+    const LEVELS: [&str; 8] = [
+        "Emergency",
+        "Alert",
+        "Critical",
+        "Error",
+        "Warning",
+        "Notice",
+        "Info",
+        "Debug",
+    ];
+    let level = message
+        .level()
+        .and_then(|level| LEVELS.get(level as usize))
+        .unwrap_or(&"Unknown");
+
+    view_text(
+        siv,
+        "Kernel log",
+        message.timestamp(),
+        build_dialog_detail("Level:", 14, level),
+        message.text(),
+    );
+}
+
+fn view_other(siv: &mut Cursive, entry: &OtherEntry) {
+    let mut header = LinearLayout::vertical();
+    header.add_child(build_dialog_detail("CPU:", 14, &entry.cpu().to_string()));
+    header.add_child(build_dialog_detail("Task:", 14, entry.task()));
+    header.add_child(build_dialog_detail("PID:", 14, &entry.pid().to_string()));
+    header.add_child(build_dialog_detail("Function:", 14, entry.function()));
+
+    view_text(siv, "Event", entry.timestamp(), header, entry.message());
+}
+
+fn view_record(siv: &mut Cursive, record: &Record) {
+    match record {
+        Record::Control(entry) => view_packet(siv, entry),
+        Record::Other(entry) => view_other(siv, entry),
+        Record::Log(message) => view_message(siv, message),
+    }
+}
+
+// Devices can put anything to their names so do not let that mess up the terminal.
+fn printable(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+fn trace_record(record: &Record) -> SpannedString<Style> {
+    let mut line = SpannedString::new();
+
+    let (function, text, style) = match record {
+        Record::Control(entry) => return trace_entry(entry),
+        Record::Other(entry) => (entry.function(), entry.message(), Style::default()),
+        Record::Log(message) => (
+            "log",
+            message.text(),
+            match message.level() {
+                Some(..=3) => theme::trace_log_error(),
+                _ => theme::trace_log(),
+            },
+        ),
+    };
+
+    line.append(format!(
+        " {:6}.{:06} ",
+        record.timestamp().tv_sec(),
+        record.timestamp().tv_usec()
+    ));
+    line.append(format!("{function:8} "));
+    line.append_styled(printable(text), style);
+
+    line
+}
+
 fn trace_entry(entry: &Entry) -> SpannedString<Style> {
     let mut line = SpannedString::new();
 
@@ -1925,20 +2043,35 @@ fn trace_entry(entry: &Entry) -> SpannedString<Style> {
 }
 
 fn read_entries(siv: &mut Cursive) {
-    let entries: &mut SelectView<Entry> = &mut siv.find_name(VIEW_ENTRIES).unwrap();
+    let entries: &mut SelectView<Record> = &mut siv.find_name(VIEW_ENTRIES).unwrap();
 
     entries.clear();
 
-    if let Ok(trace_buf) = trace::live_buffer() {
-        for entry in trace_buf {
-            entries.add_item(trace_entry(&entry), entry);
+    if let Ok(mut trace_buf) = trace::live_buffer() {
+        let mut records: Vec<_> = trace_buf.records().collect();
+
+        // The kernel log typically starts from boot so only take the part that the trace covers.
+        if let Some(start) = records.first().map(|r| *r.timestamp()) {
+            let messages = kmsg::live().unwrap_or_default();
+            records.extend(
+                messages
+                    .into_iter()
+                    .filter(|m| *m.timestamp() >= start)
+                    .map(Record::Log),
+            );
+            // This is stable so entries with the same timestamp stay in order.
+            records.sort_by_key(|r| *r.timestamp());
+        }
+
+        for record in records {
+            entries.add_item(trace_record(&record), record);
         }
     }
 }
 
 fn clear_trace(siv: &mut Cursive) {
     if trace::clear().is_ok() {
-        let entries: &mut SelectView<Entry> = &mut siv.find_name(VIEW_ENTRIES).unwrap();
+        let entries: &mut SelectView<Record> = &mut siv.find_name(VIEW_ENTRIES).unwrap();
 
         entries.clear();
     }
@@ -1956,15 +2089,15 @@ fn jump_trace(siv: &mut Cursive) {
                         if let Some(timestamp) =
                             s.call_on_name("timestamp", |ev: &mut EditView| ev.get_content())
                         {
-                            let entries: &mut SelectView<Entry> =
+                            let entries: &mut SelectView<Record> =
                                 &mut s.find_name(VIEW_ENTRIES).unwrap();
                             let mut index = None;
 
-                            for (i, (_, entry)) in entries.iter().enumerate() {
+                            for (i, (_, record)) in entries.iter().enumerate() {
                                 let s = format!(
                                     "{}.{:06}",
-                                    entry.timestamp().tv_sec(),
-                                    entry.timestamp().tv_usec()
+                                    record.timestamp().tv_sec(),
+                                    record.timestamp().tv_usec()
                                 );
                                 if s.starts_with(&*timestamp) {
                                     index = Some(i);
@@ -2045,8 +2178,8 @@ fn build_trace(siv: &mut Cursive) {
     let headers = TextView::new(header);
 
     let entries = OnEventView::new(
-        SelectView::<Entry>::new()
-            .on_submit(view_packet)
+        SelectView::<Record>::new()
+            .on_submit(view_record)
             .with_name(VIEW_ENTRIES),
     )
     .on_pre_event_inner('k', |e, _| {

@@ -139,6 +139,14 @@ pub fn trace_dropped() -> Style {
     Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White)).combine(Effect::Bold)
 }
 
+pub fn trace_log() -> Style {
+    Style::from(ColorStyle::new(BaseColor::Blue, BaseColor::White))
+}
+
+pub fn trace_log_error() -> Style {
+    Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White))
+}
+
 pub fn field_offset() -> Style {
     Style::from(ColorStyle::new(BaseColor::Magenta, BaseColor::White)).combine(Effect::Bold)
 }

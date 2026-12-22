@@ -337,7 +337,7 @@ over them (or press <kbd>v</kbd> and move) and then press <kbd>y</kbd>. With
 <kbd>Y</kbd> the packet contents is included too.
 
 `tbman` supports tracing too. You can press <kbd>&lt;F3&gt;</kbd> to enable and disable tracing and <kbd>&lt;F4&gt;</kbd> to view
-the current trace buffer.
+the current trace buffer merged with the kernel log.
 
 ## Development
 

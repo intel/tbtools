@@ -18,6 +18,5 @@ tbman
 -----
  - full tunnel viewer + DP (bw management) stuff
  - NVM access
- - log viewer (for example show logs for this device)
  - lane margining
  - filtering to tracing
