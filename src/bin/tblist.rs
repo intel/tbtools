@@ -162,15 +162,10 @@ fn print_domain(args: &Args, mut record: Option<&mut Vec<String>>, tb: &Device) 
 
         if args.verbose {
             println!("{}  Type: {}", indent, color_kind(tb));
-            let security_level = match tb.security_level() {
-                Some(SecurityLevel::None) => "None",
-                Some(SecurityLevel::User) => "User",
-                Some(SecurityLevel::Secure) => "Secure Connect",
-                Some(SecurityLevel::DpOnly) => "DisplayPort Only",
-                Some(SecurityLevel::UsbOnly) => "USB and DisplayPort Only",
-                Some(SecurityLevel::NoPcie) => "PCIe tunneling disabled",
-                _ => "Unknown",
-            };
+            let security_level = tb
+                .security_level()
+                .unwrap_or(SecurityLevel::Unknown)
+                .to_string();
             println!("{indent}  Security Level: {security_level}");
             println!(
                 "{}  Deauthorization: {}",

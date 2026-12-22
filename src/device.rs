@@ -114,6 +114,21 @@ impl From<&str> for SecurityLevel {
     }
 }
 
+impl Display for SecurityLevel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = match *self {
+            Self::None => "None",
+            Self::User => "User",
+            Self::Secure => "Secure Connect",
+            Self::DpOnly => "DisplayPort Only",
+            Self::UsbOnly => "USB and DisplayPort Only",
+            Self::NoPcie => "PCIe tunneling disabled",
+            Self::Unknown => "Unknown",
+        };
+        write!(f, "{s}")
+    }
+}
+
 /// Encodes hardware and firmware version numbers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Version {

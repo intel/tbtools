@@ -3966,6 +3966,18 @@ fn build_detail(label: &str, value: String) -> impl View {
     TextView::new(line)
 }
 
+fn link_speed(device: &Device) -> Option<String> {
+    let rx_lanes = device.rx_lanes()?;
+    let tx_lanes = device.tx_lanes()?;
+
+    Some(format!(
+        "{}/{} Gb/s, lanes {rx_lanes}/{tx_lanes}",
+        device.rx_speed()? * rx_lanes,
+        device.tx_speed()? * tx_lanes,
+    ))
+}
+
+// Only uses what is in sysfs because reading the registers is slow and wakes up the routers.
 fn build_details(siv: &mut Cursive, device: &Device) {
     // Update the textview with the currently selected item.
     siv.call_on_name(DETAILS, |l: &mut LinearLayout| {
@@ -3976,17 +3988,18 @@ fn build_details(siv: &mut Cursive, device: &Device) {
             format!("{}", device.domain_index()),
         ));
         l.add_child(build_detail("Route:", format!("{:x}", device.route())));
-        l.add_child(build_detail("Vendor:", format!("{:04x}", device.vendor())));
 
-        if let Some(vendor_name) = device.vendor_name() {
-            l.add_child(build_detail("Vendor name:", vendor_name));
-        }
-
-        l.add_child(build_detail("Product:", format!("{:04x}", device.device())));
-
-        if let Some(model_name) = device.device_name() {
-            l.add_child(build_detail("Model name:", model_name));
-        }
+        let with_name = |id: u16, name: Option<String>| {
+            printable(&format!("{id:04x} {}", name.unwrap_or_default()))
+        };
+        l.add_child(build_detail(
+            "Vendor:",
+            with_name(device.vendor(), device.vendor_name()),
+        ));
+        l.add_child(build_detail(
+            "Product:",
+            with_name(device.device(), device.device_name()),
+        ));
 
         if let Some(unique_id) = device.unique_id() {
             l.add_child(build_detail("UUID:", unique_id));
@@ -4013,15 +4026,8 @@ fn build_details(siv: &mut Cursive, device: &Device) {
 
         // Device router
         if device.is_device_router() {
-            if let Some(rx_speed) = device.rx_speed()
-                && let Some(rx_lanes) = device.rx_lanes()
-                && let Some(tx_speed) = device.tx_speed()
-                && let Some(tx_lanes) = device.tx_lanes()
-            {
-                l.add_child(build_detail(
-                    "Speed (Rx/Tx):",
-                    format!("{}/{} Gb/s", rx_speed * rx_lanes, tx_speed * tx_lanes),
-                ));
+            if let Some(speed) = link_speed(device) {
+                l.add_child(build_detail("Speed (Rx/Tx):", speed));
             }
 
             if let Some(authorized) = device.authorized() {
