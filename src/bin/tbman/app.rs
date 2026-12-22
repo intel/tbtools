@@ -34,6 +34,7 @@ use tbtools::{
     kmsg::{self, Message},
     monitor::{self, ChangeEvent},
     trace::{self, Analysis, Entry, OtherEntry, Record, Registers},
+    tunnel::{self, Details, Tunnel},
     util, {self, ConfigSpace},
 };
 
@@ -53,6 +54,7 @@ const DIALOG_DEVICES: &str = "dialog.devices";
 const DIALOG_NO_DEVICES: &str = "dialog.no_devices";
 const DIALOG_ADAPTERS: &str = "dialog.adapters";
 const DIALOG_PATHS: &str = "dialog.paths";
+const DIALOG_TUNNELS: &str = "dialog.tunnels";
 const DIALOG_REGISTERS: &str = "dialog.registers";
 const DIALOG_TMU: &str = "dialog.tmu";
 const DIALOG_TRACE: &str = "dialog.trace";
@@ -61,6 +63,8 @@ const DIALOG_EVENTS: &str = "dialog.events";
 
 const VIEW_ADAPTERS: &str = "view.adapters";
 const VIEW_PATHS: &str = "view.paths";
+const VIEW_TUNNELS: &str = "view.tunnels";
+const VIEW_TUNNELS_STATUS: &str = "view.tunnels.status";
 const VIEW_REGISTERS: &str = "view.registers";
 const VIEW_REGISTERS_HEX_EDIT: &str = "view.registers.hex_edit";
 const VIEW_REGISTERS_BIN_EDIT: &str = "view.registers.bin_edit";
@@ -76,7 +80,7 @@ const VIEW_FILTER_OTHER: &str = "view.filter.other";
 const VIEW_FILTER_PROBLEMS: &str = "view.filter.problems";
 const VIEW_FILTER_ROUTE: &str = "view.filter.route";
 
-const MAIN_COMMANDS: [Command; 17] = [
+const MAIN_COMMANDS: [Command; 18] = [
     Command {
         key: "q/ESC",
         desc: "Quit",
@@ -179,6 +183,12 @@ const MAIN_COMMANDS: [Command; 17] = [
         help: "Show router and tunneling events",
         menu: false,
     },
+    Command {
+        key: "F12",
+        desc: "Tunnels",
+        help: "Show tunnels of all domains",
+        menu: false,
+    },
 ];
 
 /// Contents of the trace view. The list only has indexes to the records.
@@ -239,6 +249,41 @@ struct TraceState {
     trace: Arc<Trace>,
     filter: TraceFilter,
     search: String,
+}
+
+/// Reading the tunnels takes several seconds so it is done in a separate thread.
+#[derive(Default)]
+struct TunnelState {
+    reading: bool,
+    // Something changed while reading so what we get may be stale already.
+    again: bool,
+}
+
+#[derive(Default)]
+struct State {
+    trace: TraceState,
+    tunnels: TunnelState,
+}
+
+/// Single row in the tunnel view.
+struct TunnelEntry {
+    kind: tunnel::Type,
+    bidirectional: bool,
+    // Index to the devices and the adapter number.
+    src: (usize, u8),
+    dst: (usize, u8),
+    // Name of the host in the other end if this is host-to-host tunnel.
+    remote: Option<String>,
+    details: Result<Option<Details>, String>,
+    hops: Vec<TunnelHop>,
+    devices: Arc<Vec<Device>>,
+}
+
+struct TunnelHop {
+    // Name of the path if this is the first hop of it.
+    path: Option<String>,
+    device: usize,
+    entry: PathEntry,
 }
 
 /// List where the selection can be moved.
@@ -304,6 +349,13 @@ fn vi_keys<V: SelectList>(list: V) -> OnEventView<V> {
         .on_pre_event_inner(Event::CtrlChar('d'), |l, _| moved(l.down(HALF_PAGE)))
         .on_pre_event_inner('g', |l, _| moved(l.first()))
         .on_pre_event_inner('G', |l, _| moved(l.last()))
+}
+
+fn state(siv: &mut Cursive) -> &mut State {
+    if siv.user_data::<State>().is_none() {
+        siv.set_user_data(State::default());
+    }
+    siv.user_data().unwrap()
 }
 
 fn set_footer(siv: &mut Cursive, commands: &[Command]) {
@@ -575,6 +627,10 @@ fn view_path(siv: &mut Cursive, path: &PathEntry) {
     }
     let device = devices.get_item_mut(index.unwrap()).unwrap().1;
 
+    view_path_entry(siv, device, path);
+}
+
+fn view_path_entry(siv: &mut Cursive, device: &Device, path: &PathEntry) {
     let mut content = LinearLayout::vertical();
 
     if let Some(adapters) = device.adapters() {
@@ -802,6 +858,375 @@ fn build_paths(siv: &mut Cursive) {
 
     set_footer(siv, &COMMANDS);
     update_path_view(siv);
+}
+
+// The full name with the IDs does not fit to the tunnel view.
+fn short_name(device: &Device) -> String {
+    let mut name = device.kernel_name().to_string();
+
+    if let Some(device_name) = device.device_name() {
+        name.push_str(&format!(" {device_name}"));
+    }
+
+    printable(&name)
+}
+
+fn read_tunnels() -> io::Result<Vec<TunnelEntry>> {
+    let devices = Arc::new(tunnel::read_devices(None)?);
+    let index = |device: &Device| devices.iter().position(|d| d == device).unwrap();
+
+    Ok(Tunnel::discover_all(&devices)
+        .iter()
+        .map(|tunnel| {
+            let mut hops = Vec::new();
+
+            for path in tunnel.paths() {
+                let kind = tunnel.kind().to_string();
+                // It is already known what the tunnel is.
+                let name = path.name().strip_prefix(&kind).unwrap_or(path.name());
+
+                for (i, hop) in path.hops().iter().enumerate() {
+                    hops.push(TunnelHop {
+                        path: (i == 0).then(|| name.trim().to_string()),
+                        device: index(hop.device()),
+                        entry: *hop.entry(),
+                    });
+                }
+            }
+
+            let remote = [tunnel.src_adapter(), tunnel.dst_adapter()]
+                .into_iter()
+                .find_map(|adapter| adapter.downstream_xdomain(&devices))
+                .map(short_name);
+
+            TunnelEntry {
+                kind: tunnel.kind(),
+                bidirectional: tunnel.bidirectional(),
+                src: (index(tunnel.src_device()), tunnel.src_adapter().adapter()),
+                dst: (index(tunnel.dst_device()), tunnel.dst_adapter().adapter()),
+                remote,
+                details: tunnel.details().map_err(|err| err.to_string()),
+                hops,
+                devices: devices.clone(),
+            }
+        })
+        .collect())
+}
+
+impl TunnelEntry {
+    fn is_same(&self, other: &Self) -> bool {
+        let first = |t: &Self| (t.hops[0].entry.in_adapter(), t.hops[0].entry.in_hop());
+
+        self.kind == other.kind
+            && self.devices[self.src.0] == other.devices[other.src.0]
+            && first(self) == first(other)
+    }
+
+    /// Returns the most important detail to be shown in the list.
+    fn summary(&self) -> String {
+        match &self.details {
+            Ok(Some(Details::Usb3 {
+                allocated_up,
+                allocated_down,
+            })) => format!("↑ {allocated_up} ↓ {allocated_down} Mb/s"),
+            Ok(Some(Details::DisplayPort { link_rate, lanes })) => {
+                format!("{link_rate} Mb/s x {lanes}")
+            }
+            Ok(Some(Details::DisplayPortBandwidth { allocated, .. })) => {
+                format!("{allocated} Mb/s")
+            }
+            Ok(None) => self.remote.clone().unwrap_or_default(),
+            Err(err) => err.clone(),
+        }
+    }
+
+    /// Returns everything known about the tunnel as label and value pairs.
+    fn fields(&self) -> Vec<(&'static str, String)> {
+        let end = |(device, adapter): (usize, u8)| {
+            format!("{}, adapter {adapter}", short_name(&self.devices[device]))
+        };
+        let mbps = |bw: &u32| format!("{bw} Mb/s");
+
+        let mut fields = vec![("From:", end(self.src)), ("To:", end(self.dst))];
+
+        if let Some(remote) = &self.remote {
+            fields.push(("XDomain:", remote.clone()));
+        }
+
+        match &self.details {
+            Ok(Some(Details::Usb3 {
+                allocated_up,
+                allocated_down,
+            })) => fields.extend([
+                ("Allocated Upstream:", mbps(allocated_up)),
+                ("Allocated Downstream:", mbps(allocated_down)),
+            ]),
+            Ok(Some(Details::DisplayPort { link_rate, lanes })) => {
+                fields.push(("Link Rate:", format!("{link_rate} Mb/s x {lanes}")));
+            }
+            Ok(Some(Details::DisplayPortBandwidth {
+                group,
+                estimated,
+                allocated,
+                requested,
+            })) => fields.extend([
+                ("Bandwidth Group:", group.to_string()),
+                ("Estimated Bandwidth:", mbps(estimated)),
+                ("Allocated Bandwidth:", mbps(allocated)),
+                ("Requested Bandwidth:", mbps(requested)),
+            ]),
+            Ok(None) => (),
+            Err(err) => fields.push(("Error:", err.clone())),
+        }
+
+        fields
+    }
+}
+
+fn tunnel_entry(tunnel: &TunnelEntry) -> String {
+    let end = |(device, adapter): (usize, u8)| {
+        format!("{:<8} {adapter:<7}", tunnel.devices[device].kernel_name())
+    };
+    let arrow = if tunnel.bidirectional { "⇔" } else { "⇒" };
+
+    format!(
+        "{:<11} {} {arrow}  {} {}",
+        tunnel.kind.to_string(),
+        end(tunnel.src),
+        end(tunnel.dst),
+        tunnel.summary(),
+    )
+}
+
+fn view_tunnel_hop(siv: &mut Cursive, tunnel: &TunnelEntry, index: usize) {
+    let hop = &tunnel.hops[index];
+    view_path_entry(siv, &tunnel.devices[hop.device], &hop.entry);
+}
+
+fn view_tunnel(siv: &mut Cursive, tunnel: &Arc<TunnelEntry>) {
+    let mut details = LinearLayout::vertical();
+    for (label, value) in tunnel.fields() {
+        details.add_child(build_dialog_detail(label, 22, &value));
+    }
+
+    let mut hops = SelectView::<usize>::new();
+    for (i, hop) in tunnel.hops.iter().enumerate() {
+        let device = &tunnel.devices[hop.device];
+        let adapter = |num: u8| {
+            let kind = device.adapter(num).map(|a| a.kind().to_string());
+            format!("{num} / {}", kind.unwrap_or_default())
+        };
+
+        hops.add_item(
+            format!(
+                "{:<7} {:<8} {:<20} {:<5} ⇨  {:<20} {:<5}",
+                hop.path.as_deref().unwrap_or_default(),
+                device.kernel_name(),
+                adapter(hop.entry.in_adapter()),
+                hop.entry.in_hop(),
+                adapter(hop.entry.out_adapter()),
+                hop.entry.out_hop(),
+            ),
+            i,
+        );
+    }
+
+    let shown = tunnel.clone();
+    hops.set_on_submit(move |s, index| view_tunnel_hop(s, &shown, *index));
+
+    let mut header = SpannedString::new();
+    header.append_styled(
+        "Path    Router   In Adapter           HopID ⇨  Out Adapter          HopID",
+        theme::dialog_label(),
+    );
+
+    siv.add_layer(ThemedView::new(
+        theme::dialog(),
+        Layer::new(
+            OnEventView::new(
+                Dialog::around(
+                    LinearLayout::vertical()
+                        .child(details)
+                        .child(DummyView)
+                        .child(TextView::new(header))
+                        .child(ScrollView::new(vi_keys(hops)).max_height(12)),
+                )
+                .button("Close", |s| {
+                    s.pop_layer();
+                })
+                .title(format!("{} tunnel", tunnel.kind))
+                .title_position(HAlign::Left),
+            )
+            .on_event('q', |s| {
+                s.pop_layer();
+            })
+            .on_event(Key::Esc, |s| {
+                s.pop_layer();
+            }),
+        ),
+    ));
+}
+
+fn set_tunnel_status(siv: &mut Cursive, status: &str) {
+    siv.call_on_name(VIEW_TUNNELS_STATUS, |tv: &mut TextView| {
+        tv.set_content(status);
+    });
+}
+
+fn set_tunnels(siv: &mut Cursive, tunnels: io::Result<Vec<TunnelEntry>>) {
+    let state = &mut state(siv).tunnels;
+    state.reading = false;
+    let again = state.again;
+    state.again = false;
+
+    // The dialog may be closed already.
+    let Some(mut list) = siv.find_name::<SelectView<Arc<TunnelEntry>>>(VIEW_TUNNELS) else {
+        return;
+    };
+
+    let was_empty = list.is_empty();
+    let selected = list.selection();
+    list.clear();
+
+    let status = match tunnels {
+        Ok(tunnels) => {
+            for tunnel in tunnels {
+                list.add_item(tunnel_entry(&tunnel), Arc::new(tunnel));
+            }
+            if list.is_empty() {
+                String::from("No tunnels found")
+            } else {
+                String::new()
+            }
+        }
+        Err(err) => format!("Failed to read the tunnels: {err}"),
+    };
+
+    let index = selected
+        .and_then(|selected| list.iter().position(|(_, t)| t.is_same(&selected)))
+        .unwrap_or(0);
+    let _ = list.set_selection(index);
+
+    let is_empty = list.is_empty();
+    drop(list);
+    set_tunnel_status(siv, &status);
+
+    // Enter would close the dialog if the focus stays on the button.
+    if was_empty && !is_empty {
+        siv.call_on_name(DIALOG_TUNNELS, |d: &mut Dialog| {
+            d.set_focus(DialogFocus::Content);
+        });
+        let _ = siv.focus_name(VIEW_TUNNELS);
+    }
+
+    if again {
+        update_tunnel_view(siv);
+    }
+}
+
+fn update_tunnel_view(siv: &mut Cursive) {
+    if siv
+        .find_name::<SelectView<Arc<TunnelEntry>>>(VIEW_TUNNELS)
+        .is_none()
+    {
+        return;
+    }
+
+    set_tunnel_status(siv, "Reading the routers...");
+
+    let state = &mut state(siv).tunnels;
+    if state.reading {
+        state.again = true;
+        return;
+    }
+    state.reading = true;
+
+    let sink = siv.cb_sink().clone();
+
+    thread::spawn(move || {
+        let tunnels = read_tunnels();
+        // Fails only if we are exiting.
+        let _ = sink.send(Box::new(move |s: &mut Cursive| set_tunnels(s, tunnels)));
+    });
+}
+
+fn build_tunnels(siv: &mut Cursive) {
+    const COMMANDS: [Command; 4] = [
+        Command {
+            key: "q/ESC",
+            desc: "Close",
+            help: "Close the dialog",
+            menu: true,
+        },
+        Command {
+            key: "↵/ENTER",
+            desc: "View",
+            help: "View paths of the selected tunnel or details of the selected hop",
+            menu: true,
+        },
+        Command {
+            key: "F1",
+            desc: "Help",
+            help: "Show this help",
+            menu: true,
+        },
+        Command {
+            key: "F5",
+            desc: "Refresh",
+            help: "Refresh tunnels from hardware",
+            menu: true,
+        },
+    ];
+
+    if devices_empty(siv) {
+        return;
+    }
+
+    let mut header = SpannedString::new();
+    header.append_styled(
+        "Type        Router   Adapter ⇨  Router   Adapter Details",
+        theme::dialog_label(),
+    );
+
+    let tunnels = vi_keys(
+        SelectView::<Arc<TunnelEntry>>::new()
+            .on_submit(view_tunnel)
+            .with_name(VIEW_TUNNELS),
+    );
+
+    siv.add_layer(ThemedView::new(
+        theme::dialog(),
+        Layer::new(
+            OnEventView::new(
+                Dialog::around(
+                    LinearLayout::vertical()
+                        .child(TextView::new(header))
+                        .child(ScrollView::new(tunnels).max_height(20))
+                        .child(TextView::new("").with_name(VIEW_TUNNELS_STATUS))
+                        .min_width(70),
+                )
+                .button("Close", |s| {
+                    close_dialog(s, DIALOG_TUNNELS);
+                })
+                .title("Tunnels")
+                .title_position(HAlign::Left)
+                .with_name(DIALOG_TUNNELS),
+            )
+            .on_event(Key::F1, |s| {
+                build_help(s, "Show tunnels of all domains", &COMMANDS);
+            })
+            .on_event(Key::F5, update_tunnel_view)
+            .on_event('q', |s| {
+                close_dialog(s, DIALOG_TUNNELS);
+            })
+            .on_event(Key::Esc, |s| {
+                close_dialog(s, DIALOG_TUNNELS);
+            }),
+        ),
+    ));
+
+    set_footer(siv, &COMMANDS);
+    update_tunnel_view(siv);
 }
 
 fn list_header(space: &ConfigSpace) -> String {
@@ -1856,10 +2281,7 @@ fn fetch_device_register(
 }
 
 fn trace_state(siv: &mut Cursive) -> &mut TraceState {
-    if siv.user_data::<TraceState>().is_none() {
-        siv.set_user_data(TraceState::default());
-    }
-    siv.user_data().unwrap()
+    &mut state(siv).trace
 }
 
 fn current_trace(siv: &mut Cursive) -> Arc<Trace> {
@@ -3668,7 +4090,8 @@ fn build_devices() -> impl View {
         .on_event(Key::F8, build_registers)
         .on_event(Key::F9, build_tmu)
         .on_event(Key::F10, build_drom)
-        .on_event(Key::F11, build_events);
+        .on_event(Key::F11, build_events)
+        .on_event(Key::F12, build_tunnels);
 
     ScrollView::new(event)
 }
@@ -3794,6 +4217,7 @@ fn update_device_list(siv: &mut Cursive, device: Device) {
 
 fn handle_event(siv: &mut Cursive, event: monitor::Event) {
     update_event_view(siv, &event);
+    update_tunnel_view(siv);
 
     match event {
         monitor::Event::Add(device) if device.is_router() => {

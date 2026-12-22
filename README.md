@@ -60,7 +60,8 @@ command (tbstream auto).
 : Live device manager tool. This can be used to view the device topology
   in more visual manner. This too requires `debugfs` access but mounts
   it automatically (which implies that the user needs to have `root`
-  privileges).
+  privileges). Press <kbd>&lt;F1&gt;</kbd> to see all the keys, for example
+  <kbd>&lt;F12&gt;</kbd> shows the tunnels and the paths they consist of.
 
 ![tbman in action](src/bin/tbman/tbman.png)
 
