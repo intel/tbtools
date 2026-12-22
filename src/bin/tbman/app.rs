@@ -174,6 +174,10 @@ fn build_help(siv: &mut Cursive, about: &str, commands: &[Command]) {
         help.append("\n");
     }
 
+    // Cursive captures the mouse so normal selection does not work.
+    help.append_styled(format!("{:<8} ", "Shift"), theme::dialog_label());
+    help.append("Hold to select text with the mouse\n");
+
     siv.add_layer(ThemedView::new(
         theme::dialog(),
         Layer::new(
