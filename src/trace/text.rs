@@ -5,7 +5,9 @@
 
 //! Parser for the text output of `tbtrace dump`.
 
-use super::{Entry, Event, Record, writer::PACKET_PREFIX};
+use super::{
+    Entry, Event, Record, RingDirection, RingEntry, RingEvent, RingFrame, writer::PACKET_PREFIX,
+};
 use crate::{
     ConfigSpace, Pdf,
     debugfs::{BitField, BitFields, Name},
@@ -88,6 +90,9 @@ pub(super) fn parse(first: &str, rest: &[String]) -> Option<Record> {
 
     if let Some(entry) = parse_control(*message.timestamp(), message.text(), rest) {
         return Some(Record::Control(entry));
+    }
+    if let Some(entry) = parse_ring(*message.timestamp(), message.text()) {
+        return Some(Record::Ring(entry));
     }
 
     // Decoded accesses and operations can end up below a message too.
@@ -232,6 +237,95 @@ fn parse_control(timestamp: TimeVal, header: &str, body: &[String]) -> Option<En
     Some(entry)
 }
 
+fn parse_ring(timestamp: TimeVal, line: &str) -> Option<RingEntry> {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(tb_ring_\w+) Domain (\d+) (TX|RX) Ring (\d+) (.*)$").unwrap()
+    });
+    let caps = RE.captures(line)?;
+    let direction = if &caps[3] == "TX" {
+        RingDirection::Tx
+    } else {
+        RingDirection::Rx
+    };
+    let details = &caps[5];
+    let get = |key: &str| {
+        let (_, value) = details.split_once(key)?;
+        let value = value.split_whitespace().next()?;
+        match value.strip_prefix("0x") {
+            Some(hex) => u64::from_str_radix(hex, 16).ok(),
+            None => value.parse().ok(),
+        }
+    };
+    let index = |key: &str| get(key)?.try_into().ok();
+    // Only present if there are any flags.
+    let flag_names: Vec<_> = details
+        .split_whitespace()
+        .last()
+        .unwrap_or("")
+        .split('|')
+        .collect();
+    let flags = |names: &[&str; 4]| {
+        names
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| flag_names.contains(name))
+            .fold(0, |flags, (i, _)| flags | 1 << i)
+    };
+    let frame = || {
+        let rx_completed = direction == RingDirection::Rx && flag_names.contains(&"COMPLETED");
+        Some(RingFrame {
+            desc: index("Descriptor ")?,
+            addr: get("Address ")?,
+            size: get("Size ").unwrap_or(0) as u32,
+            sof: get("SOF ").unwrap_or(0) as u8,
+            eof: get("EOF ").unwrap_or(0) as u8,
+            flags: flags(if rx_completed {
+                RingEntry::RX_FLAGS
+            } else {
+                RingEntry::TX_FLAGS
+            }),
+        })
+    };
+
+    let event = match &caps[1] {
+        "tb_ring_start" => RingEvent::Start {
+            size: get("Size ")? as u32,
+            flags: flags(RingEntry::RING_FLAGS),
+            e2e_tx_hop: index("E2E HopID ")?,
+            sof_mask: index("SOF Mask ")?,
+            eof_mask: index("EOF Mask ")?,
+        },
+        "tb_ring_stop" => RingEvent::Stop {
+            head: index("Head ")?,
+            tail: index("Tail ")?,
+            hw_index: index("Hardware ")?,
+        },
+        "tb_ring_post" => RingEvent::Post(frame()?),
+        "tb_ring_notify" => RingEvent::Notify {
+            head: index("Head ")?,
+            tail: index("Tail ")?,
+        },
+        "tb_ring_complete" => RingEvent::Complete(frame()?),
+        "tb_ring_interrupt" => RingEvent::Interrupt {
+            head: index("Head ")?,
+            tail: index("Tail ")?,
+        },
+        _ => return None,
+    };
+
+    Some(RingEntry {
+        task: String::new(),
+        pid: 0,
+        cpu: 0,
+        timestamp,
+        function: caps[1].to_string(),
+        direction,
+        hop: caps[4].parse().ok()?,
+        domain_index: caps[2].parse().ok()?,
+        event,
+    })
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -314,6 +408,28 @@ mod test {
         };
         // Must not panic.
         assert!(entry.packet().unwrap().data().is_none());
+    }
+
+    #[test]
+    fn ring_events() {
+        let Record::Ring(entry) = parse_block(
+            "[  762.648335] tb_ring_complete Domain 1 RX Ring 8 Descriptor 2 Address 0x10000a000 Size 4096 SOF 1 EOF 2 CRC_ERROR|COMPLETED",
+        ) else {
+            panic!("not a ring event");
+        };
+        assert_eq!(entry.direction(), RingDirection::Rx);
+        assert_eq!(entry.hop(), 8);
+        assert_eq!(
+            *entry.event(),
+            RingEvent::Complete(RingFrame {
+                desc: 2,
+                addr: 0x10000a000,
+                size: 4096,
+                sof: 1,
+                eof: 2,
+                flags: 3
+            })
+        );
     }
 
     #[test]

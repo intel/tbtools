@@ -6,8 +6,9 @@
 //! Interactive HTML page of the trace.
 
 use super::{
-    Entry, OtherEntry, Record, Registers, RouterOperation, RouterOperationDecoder, SidebandAccess,
-    SidebandDecoder, access_problem, adapter_type, find_device, register_access, register_info,
+    Entry, OtherEntry, Record, Registers, RingDirection, RingEntry, RingEvent, RouterOperation,
+    RouterOperationDecoder, SidebandAccess, SidebandDecoder, access_problem, adapter_type,
+    find_device, register_access, register_info,
 };
 use crate::{
     Device, Pdf,
@@ -129,6 +130,7 @@ impl HtmlPage {
                 self.packets.push(self.rows.len());
                 self.add_control(entry, device);
             }
+            Record::Ring(entry) => self.add_ring(entry),
             Record::Other(entry) => self.add_other(entry),
             Record::Log(message) => self.add_message(message),
         }
@@ -228,10 +230,55 @@ impl HtmlPage {
         self.add_row(ts, row);
     }
 
+    fn add_ring(&mut self, entry: &RingEntry) {
+        let ts = entry.timestamp();
+        let mut row = vec![
+            json!(2),
+            json!(usecs(ts)),
+            json!(self.string(entry.task())),
+            json!(entry.pid()),
+            json!(entry.cpu()),
+            json!(self.string(entry.function())),
+            json!((entry.direction() == RingDirection::Tx) as u8),
+            json!(entry.hop()),
+            json!(entry.domain_index()),
+        ];
+        let event = match entry.event() {
+            RingEvent::Start {
+                size,
+                flags,
+                e2e_tx_hop,
+                sof_mask,
+                eof_mask,
+            } => json!([size, flags, e2e_tx_hop, sof_mask, eof_mask]),
+            RingEvent::Stop {
+                head,
+                tail,
+                hw_index,
+            } => json!([head, tail, hw_index]),
+            RingEvent::Notify { head, tail } | RingEvent::Interrupt { head, tail } => {
+                json!([head, tail])
+            }
+            // JavaScript numbers cannot hold all 64-bit addresses.
+            RingEvent::Post(frame) | RingEvent::Complete(frame) => json!([
+                frame.desc,
+                format!("{:#x}", frame.addr),
+                frame.size,
+                frame.sof,
+                frame.eof,
+                frame.flags
+            ]),
+        };
+        if let Value::Array(mut event) = event {
+            row.append(&mut event);
+        }
+        self.add_row(ts, Value::Array(row));
+    }
+
     fn add_other(&mut self, entry: &OtherEntry) {
         let ts = entry.timestamp();
         let row = json!([
-            2,
+            3,
             usecs(ts),
             self.string(entry.task()),
             entry.pid(),
