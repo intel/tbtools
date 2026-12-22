@@ -211,6 +211,14 @@ impl Device {
                     self.device(),
                 )
             }
+            Kind::Service => {
+                format!(
+                    "Domain {} Route {:x} Index {}",
+                    self.domain_index(),
+                    self.route(),
+                    self.index(),
+                )
+            }
             _ => String::from("Unknown"),
         }
     }
@@ -631,22 +639,23 @@ impl Device {
                     .attribute_value("key")
                     .and_then(|n| n.to_str())
                     .map(String::from);
+                // These are not there anymore if the service was just removed.
                 protocol_id = udev
                     .attribute_value("prtcid")
                     .and_then(|n| n.to_str())
-                    .map(|n| n.parse::<u32>().ok())?;
+                    .and_then(|n| n.parse::<u32>().ok());
                 protocol_version = udev
                     .attribute_value("prtcvers")
                     .and_then(|n| n.to_str())
-                    .map(|n| n.parse::<u32>().ok())?;
+                    .and_then(|n| n.parse::<u32>().ok());
                 protocol_revision = udev
                     .attribute_value("prtcrevs")
                     .and_then(|n| n.to_str())
-                    .map(|n| n.parse::<u32>().ok())?;
+                    .and_then(|n| n.parse::<u32>().ok());
                 protocol_settings = udev
                     .attribute_value("prtcstns")
                     .and_then(|n| n.to_str())
-                    .map(util::parse_hex::<u32>)?;
+                    .and_then(util::parse_hex::<u32>);
             }
 
             _ => {
