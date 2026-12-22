@@ -308,6 +308,34 @@ buffer as well.
                     [31:31]        0x0 Path Enable (PE)
   ...
 ```
+### HTML output
+
+Everything in the trace buffer can be turned into a single interactive HTML
+page that can be viewed offline. On a live system the kernel log is
+included too (use `--no-dmesg` to leave it out):
+```
+  # tbtrace dump -vv --html > trace.html
+```
+The same works with files taken from another system:
+```
+  $ tbtrace dump --input trace.out --dmesg dmesg.out --html > trace.html
+```
+The input is contents of `/sys/kernel/tracing/trace` and output of `dmesg`
+(or `dmesg -x` to include the log levels). The trace can also be text output
+of `tbtrace dump -vv`. This is useful because it has the register names from
+the system where the trace was taken. Otherwise only the registers that are
+always in the same place (basic router and adapter registers, and path
+configuration space) have names. Note the kernel log can contain
+information about your system so check it before sharing the page.
+
+The page also shows the topology at the selected row. It only has the routers
+and hosts that were seen in the input. The device names come from the kernel
+log. Click a router to show only its control packets.
+
+To copy rows as text, for example to an email, mark them by dragging the mouse
+over them (or press <kbd>v</kbd> and move) and then press <kbd>y</kbd>. With
+<kbd>Y</kbd> the packet contents is included too.
+
 `tbman` supports tracing too. You can press <kbd>&lt;F3&gt;</kbd> to enable and disable tracing and <kbd>&lt;F4&gt;</kbd> to view
 the current trace buffer.
 

@@ -9,333 +9,19 @@ use nix::{sys::time::TimeVal, unistd::Uid};
 use nu_ansi_term::Color::{Cyan, Green, Purple, Red, White, Yellow};
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
-    io::{self, IsTerminal, Write},
+    collections::{BTreeMap, HashMap},
+    io::{self, BufWriter, IsTerminal, Write},
     path::Path,
     process,
 };
 use tbtools::{
     Address, ConfigSpace, Device, Kind, Pdf,
-    debugfs::{self, BitFields, Name},
-    trace, util,
+    debugfs::{self, BitField, BitFields, Name, Register},
+    kmsg, trace, util,
 };
 
-const HTML_HEADER: &str = r#"<!DOCTYPE html>
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Thunderbolt/USB4 Trace</title>
-    <style>
-        body {
-            display: flex;
-            flex-direction: column;
-            font-family: Arial, sans-serif;
-            background-color: #f4f4f4;
-            height: 100vh;
-            color: #004080;
-            overflow: hidden;
-        }
-        .header {
-            padding-left: 15px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            top: 0;
-            left: 0;
-            width: 100%;
-            color: #000;
-            position: fixed;
-        }
-        .header img {
-            height: 40px;
-            margin-right: 10px;
-        }
-        .header-left {
-            display: flex;
-            align-items: center;
-        }
-        .header-right {
-            font-size: 14px;
-            color: #000;
-            margin-right: 20px;
-            padding-right: 20px;
-        }
-        .content {
-            display: flex;
-            flex-direction: row;
-            margin-top: 70px;
-            height: calc(100vh - 70px);
-        }
-        .table-container {
-            width: 60%;
-            overflow-y: auto;
-            height: 100%;
-        }
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            background-color: #fff;
-            border-radius: 8px;
-            overflow: hidden;
-            box-shadow: 0px 4px 8px rgba(0, 0, 0, 0.1);
-        }
-        th, td {
-            border: 1px solid #ccc;
-            padding: 12px;
-            text-align: left;
-            white-space: pre-wrap;
-            cursor: pointer;
-        }
-        th {
-            background-color: #dcdcdc;
-            cursor: pointer;
-            position: sticky;
-            color: #000;
-            z-index: 1;
-            top: 0;
-        }
-        th:hover {
-            background-color: #b0b0b0;
-        }
-        tr:nth-child(even) {
-            background-color: #f9f9f9;
-        }
-        tr:hover {
-            background-color: #e0e0e0;
-        }
-        tr.selected {
-            background-color: #a0c4ff !important;
-        }
-        tr.dropped {
-            color: #000;
-            background-color: #ff0000;
-        }
-        #sidebar {
-            width: 40%;
-            padding: 0px 15px 15px 15px;
-            background-color: #f9f9f9;
-            color: #000;
-            overflow-y: auto;
-        }
-        h3 {
-            color: #000;
-        }
-        .filter-name {
-          display: inline-block;
-          width: 15%;
-        }
-        pre {
-            background-color: #eee;
-            padding: 10px;
-            border-radius: 4px;
-            overflow-x: auto;
-            color: #000;
-            font-size: large;
-        }
-        pre h4 {
-            background-color: cyan;
-        }
-        pre .task {
-          font-weight: bold;
-        }
-        pre .value {
-          color: magenta;
-        }
-        pre .short {
-          color: olive;
-          font-weight: bold;
-        }
-        pre .value-name {
-          color: magenta;
-        }
-    </style>
-</head>
-<body>
-    <div class="header">
-        <div class="header-left">
-            <img src="https://upload.wikimedia.org/wikipedia/commons/9/97/ThunderboltFulmine.svg" alt="Thunderbolt Logo">
-            <h1>Thunderbolt/USB4 Trace</h1>
-        </div>
-        <div class="header-right">tbtools {VERSION}</div>
-    </div>
-    <div class="content">
-        <div class="table-container">
-            <table id="trace_table">
-                <thead>
-                    <tr>
-                        <th>Timestamp</th>
-                        <th>Function</th>
-                        <th>PDF / CS</th>
-                        <th>Domain</th>
-                        <th>Route</th>
-                        <th>Adapter</th>
-                        <th>Address</th>
-                        <th>Size</th>
-                    </tr>
-                </thead>
-                <tbody>
-"#;
-
-const HTML_FOOTER: &str = r##"                </tbody>
-            </table>
-        </div>
-        <div id="sidebar">
-            <div id="filter">
-                <h3>Filters</h3>
-                <div class="domain-filter">
-                    <label class="filter-name">Domain:</label>
-{DOMAINS}
-                </div>
-                <div class="route-filter">
-                    <label class="filter-name">Route:</label>
-{ROUTES}
-                </div>
-            </div>
-            <div id="details">
-                <h3>Packet Contents</h3>
-                <pre id="entry_details">Select row to see details</pre>
-            </div>
-        </div>
-    </div>
-    <script>
-        function showEntry(row, entry, fields) {
-            function formatDec(value, width) {
-                return value.toString().padStart(width, '0');
-            }
-
-            function formatHex(value, width, fill) {
-                return "0x" + value.toString(16).padStart(width, '0');
-            }
-
-            function formatBin(value, width) {
-                let binaryString = value.toString(2).padStart(width, '0');
-                let formatted = binaryString.match(/.{1,8}/g).join(' ');
-                return "0b" + formatted;
-            }
-
-            function hexdump(value) {
-                let buffer = new ArrayBuffer(4);
-                let data = new DataView(buffer).setUint32(0, value);
-                let bytes = new Uint8Array(buffer);
-
-                let s = "";
-                for (let i = 0; i < bytes.length; i++) {
-                    if (bytes[i] >= 32 && bytes[i] <= 126) {
-                        s += String.fromCharCode(bytes[i]);
-                    } else {
-                        s += ".";
-                    }
-                }
-
-                return s;
-            }
-
-            let html = "";
-
-            html += `<h4>Packet @ ${entry["timestamp"]}</h4>`;
-            html += "<pre>";
-            html += `         CPU: ${entry["cpu"]}\n`;
-            html += `        Task: <span class='task'>${entry["task"]}</span>\n`;
-            html += `         PID: ${entry["pid"]}\n`;
-            html += `    Function: ${entry["function"]}\n`;
-            html += `     Dropped: ${entry["dropped"]}\n`;
-            html += `        Size: ${entry["size"]}\n`;
-            html += `         PDF: ${entry["pdf"]}\n`;
-            if (entry["cs"] != null) {
-                html += `Config Space: ${entry["cs"]}\n`;
-            }
-            html += `      Domain: ${entry["domain_index"]}\n`;
-            html += `       Route: ${entry["route"]}\n`;
-            if (entry["adapter"] != null) {
-                html += `     Adapter: ${entry["adapter"]}\n`;
-            }
-            html += "</pre>";
-
-            html += `<h4>Fields</h4>`;
-            html += "<pre>";
-            for (let i = 0; i < fields.length; i++) {
-                let field = fields[i];
-
-                html += formatHex(field.address, 2);
-                html += " ";
-                html += formatHex(field.value, 8);
-                html += " ";
-                html += formatBin(field.value, 32);
-                html += " ";
-                html += hexdump(field.value);
-                html += " ";
-                if (field.name != null) {
-                    html += field.name;
-                }
-
-                if (field.bitfields != null && field.bitfields.length > 0) {
-                    let bf = field.bitfields;
-                    html += "\n";
-
-                    for (j = 0; j < bf.length; j++) {
-                        let bitfield = bf[j];
-
-                        html += "  [";
-                        html += formatDec(bitfield.start, 2);
-                        html += ":";
-                        html += formatDec(bitfield.end, 2);
-                        html += "]";
-
-                        html += " <span class='value'>";
-                        let v = "0x" + bitfield.value.toString(16);
-                        html += v.padStart(5, ' ');
-                        html += "</span>";
-
-                        html += " ";
-                        html += bitfield.name;
-
-                        if (bitfield.short_name != null) {
-                            html += ` (<span class='short'>${bitfield.short_name}</span>)`;
-                        }
-                        if (bitfield.value_name != null) {
-                            html += ` → (<span class='value-name'>${bitfield.value_name}</span>)`;
-                        }
-
-                        html += "\n";
-                    }
-                } else {
-                    html += "\n";
-                }
-            }
-            html += "</pre>";
-
-            document.getElementById("entry_details").innerHTML = html;
-
-            // Toggle selection.
-            document.querySelectorAll("tr").forEach(tr => tr.classList.remove("selected"));
-            row.classList.add("selected");
-        }
-
-        function updateDomainFilter() {
-            let selectedDomains =
-                Array.from(document.querySelectorAll('.domain-filter input:checked'))
-                .map(input => input.value);
-
-            document.querySelectorAll('#trace_table tbody tr').forEach(row => {
-                let domain = row.getAttribute('data-domain');
-                row.style.display = selectedDomains.includes(domain) ? '' : 'none';
-            });
-        }
-
-        function updateRouteFilter() {
-            let selectedRoutes =
-                Array.from(document.querySelectorAll('.route-filter input:checked'))
-                .map(input => input.value);
-
-            document.querySelectorAll('#trace_table tbody tr').forEach(row => {
-                let domain = row.getAttribute('data-route');
-                row.style.display = selectedRoutes.includes(domain) ? '' : 'none';
-            });
-        }
-    </script>
-</body>
-</html>
-"##;
+const HTML_TEMPLATE: &str = include_str!("../html/trace.html");
+const HTML_DATA: &str = "{{DATA}}";
 
 #[derive(Parser, Debug)]
 #[command(version)]
@@ -359,13 +45,19 @@ enum Commands {
     Disable,
     /// Dumps the current tracing buffer
     Dump {
-        /// Trace input file if not reading through tracefs
+        /// Trace input file if not reading through tracefs. Can also be text output of this tool
         #[arg(short, long)]
         input: Option<String>,
+        /// Merge kernel log from this file (output of dmesg) with the trace
+        #[arg(short = 'k', long, conflicts_with = "script")]
+        dmesg: Option<String>,
+        /// Do not include kernel log of the running system in the HTML output
+        #[arg(long, conflicts_with = "dmesg")]
+        no_dmesg: bool,
         /// Output suitable for scripting
         #[arg(short = 'S', long, group = "output")]
         script: bool,
-        /// HTML output
+        /// Interactive HTML page with everything in the trace buffer and the kernel log
         #[arg(short = 'H', long, group = "output")]
         html: bool,
         /// Timestamp as system wall clock time instead of seconds from boot
@@ -462,6 +154,7 @@ fn dump_header(
     packet: &trace::ControlPacket,
     record: Option<&mut Vec<String>>,
     device: Option<&Device>,
+    registers: &trace::Registers,
     boot_time: Option<TimeVal>,
 ) {
     let ts = timestamp(entry.timestamp(), boot_time);
@@ -489,15 +182,7 @@ fn dump_header(
         record.push(format!("{:x}", entry.route()));
         if let Some(adapter_num) = packet.adapter_num() {
             record.push(adapter_num.to_string());
-            if let Some(device) = device {
-                if let Some(adapter) = device.adapter(adapter_num) {
-                    record.push(adapter.kind().to_string());
-                } else {
-                    record.push(String::new());
-                }
-            } else {
-                record.push(String::new());
-            }
+            record.push(adapter_type(entry, device, registers, adapter_num).unwrap_or_default());
         } else {
             record.push(String::new());
             record.push(String::new());
@@ -512,10 +197,8 @@ fn dump_header(
 
         if let Some(adapter_num) = packet.adapter_num() {
             print!("Adapter {adapter_num} ");
-            if let Some(device) = device
-                && let Some(adapter) = device.adapter(adapter_num)
-            {
-                print!("/ {}", adapter.kind());
+            if let Some(adapter_type) = adapter_type(entry, device, registers, adapter_num) {
+                print!("/ {adapter_type}");
             }
         }
 
@@ -573,12 +256,12 @@ fn dump_fields(verbose: u8, bitfields: &dyn BitFields<u32>) {
     }
 }
 
-fn extract_register_info(
+fn live_register(
     entry: &trace::Entry,
     device: Option<&Device>,
     data_address: u16,
     data: u32,
-) -> Option<impl BitFields<u32> + Name> {
+) -> Option<Register> {
     if let Some(device) = device {
         // Use the register metadata to print the details if it is available.
         if let Some(register) = match entry.cs() {
@@ -619,11 +302,78 @@ fn extract_register_info(
     None
 }
 
+/// Register from the live system or from the text output of this same tool.
+enum RegisterInfo<'a> {
+    Live(Box<Register>),
+    Recorded(&'a trace::RecordedRegister),
+}
+
+impl Name for RegisterInfo<'_> {
+    fn name(&self) -> Option<&str> {
+        match self {
+            Self::Live(register) => register.name(),
+            Self::Recorded(register) => register.name(),
+        }
+    }
+}
+
+impl BitFields<u32> for RegisterInfo<'_> {
+    fn fields(&self) -> Option<&Vec<BitField>> {
+        match self {
+            Self::Live(register) => register.fields(),
+            Self::Recorded(register) => register.fields(),
+        }
+    }
+
+    fn field_value(&self, field: &BitField) -> u32 {
+        match self {
+            Self::Live(register) => register.field_value(field),
+            Self::Recorded(register) => register.field_value(field),
+        }
+    }
+}
+
+fn extract_register_info<'a>(
+    entry: &'a trace::Entry,
+    device: Option<&Device>,
+    registers: &trace::Registers,
+    offset: u16,
+    data_address: u16,
+    data: u32,
+) -> Option<RegisterInfo<'a>> {
+    if let Some(register) = entry.register(offset)
+        && register.name().is_some()
+    {
+        return Some(RegisterInfo::Recorded(register));
+    }
+    live_register(entry, device, data_address, data)
+        // The router may be gone already, or this is not the same system.
+        .or_else(|| registers.register(entry, data_address, data))
+        .map(|r| RegisterInfo::Live(Box::new(r)))
+}
+
+fn adapter_type(
+    entry: &trace::Entry,
+    device: Option<&Device>,
+    registers: &trace::Registers,
+    adapter_num: u8,
+) -> Option<String> {
+    if let Some(adapter_type) = entry.adapter_type() {
+        return Some(adapter_type.to_string());
+    }
+    device
+        .and_then(|device| device.adapter(adapter_num))
+        .map(|adapter| adapter.kind())
+        .or_else(|| registers.adapter_type(entry, adapter_num))
+        .map(|kind| kind.to_string())
+}
+
 fn dump_packet(
     entry: &trace::Entry,
     packet: &trace::ControlPacket,
     verbose: u8,
     device: Option<&Device>,
+    registers: &trace::Registers,
 ) {
     let mut data_address = packet.data_address().unwrap_or(0);
     let data_start = packet.data_start().unwrap_or(0);
@@ -660,7 +410,9 @@ fn dump_packet(
             if packet.data().is_some() && i >= data_start {
                 data_address += 1;
 
-                if let Some(register) = extract_register_info(entry, device, data_address - 1, d) {
+                if let Some(register) =
+                    extract_register_info(entry, device, registers, i, data_address - 1, d)
+                {
                     dump_name(verbose, None, &register);
                     dump_fields(verbose, &register);
                     continue;
@@ -682,6 +434,7 @@ fn dump_script_packet<W: Write>(
     writer: &mut Writer<W>,
     verbose: u8,
     device: Option<&Device>,
+    registers: &trace::Registers,
 ) -> io::Result<()> {
     let mut data_address = packet.data_address().unwrap_or(0);
     let data_start = packet.data_start().unwrap_or(0);
@@ -711,7 +464,7 @@ fn dump_script_packet<W: Write>(
                 data_address += 1;
 
                 if let Some(register) =
-                    extract_register_info(entry, device, data_address - 1, f.value())
+                    extract_register_info(entry, device, registers, i, data_address - 1, f.value())
                 {
                     dump_name(verbose, Some(&mut record), &register);
                 } else {
@@ -730,155 +483,228 @@ fn dump_script_packet<W: Write>(
     Ok(())
 }
 
-fn dump_html_bitfields(bitfields: &dyn BitFields<u32>, verbose: u8) -> Vec<Value> {
-    let mut bf = Vec::new();
+fn dump_message(message: &kmsg::Message, boot_time: Option<TimeVal>) {
+    let ts = timestamp(message.timestamp(), boot_time);
 
-    if verbose > 1
-        && let Some(fields) = bitfields.fields()
-    {
-        for field in fields {
-            let value = bitfields.field(field.name());
-            bf.push(json!({
-                "start": field.range().start(),
-                "end": field.range().end(),
-                "value": value,
-                "name": field.name(),
-                "short_name": field.short_name(),
-                "value_name": field.value_name(value),
-            }));
-        }
-    }
-
-    bf
+    println!("[{:5}.{:06}] {}", ts.tv_sec(), ts.tv_usec(), message.text());
 }
 
-fn dump_html(
-    entry: &trace::Entry,
-    packet: &trace::ControlPacket,
-    verbose: u8,
-    device: Option<&Device>,
-    boot_time: Option<TimeVal>,
-) {
-    let ts = timestamp(entry.timestamp(), boot_time);
-    let mut data_address = packet.data_address().unwrap_or(0);
-    let data_start = packet.data_start().unwrap_or(0);
+/// Collects the rows for the HTML page.
+///
+/// Strings and register descriptions are stored only once and referenced by their index. This keeps
+/// the page size reasonable with large traces.
+#[derive(Default)]
+struct HtmlPage {
+    strs: Vec<String>,
+    str_index: HashMap<String, usize>,
+    regs: Vec<String>,
+    reg_index: HashMap<String, usize>,
+    rows: Vec<(i64, String)>,
+}
 
-    let mut fields = Vec::new();
+impl HtmlPage {
+    fn string(&mut self, s: &str) -> usize {
+        if let Some(index) = self.str_index.get(s) {
+            return *index;
+        }
+        self.strs.push(s.to_string());
+        self.str_index.insert(s.to_string(), self.strs.len() - 1);
+        self.strs.len() - 1
+    }
 
-    for (i, f) in packet
-        .fields()
-        .iter()
-        .enumerate()
-        .map(|(i, f)| (i as u16, f))
-    {
-        let value = f.value();
+    fn register<T: BitFields<u32> + Name>(&mut self, register: &T) -> usize {
+        let fields: Vec<_> = register
+            .fields()
+            .into_iter()
+            .flatten()
+            .map(|f| {
+                // Sort to keep the output same between runs.
+                let values = f
+                    .value_names()
+                    .map(|v| v.iter().collect::<BTreeMap<_, _>>());
+                json!([
+                    f.range().start(),
+                    f.range().end(),
+                    f.name(),
+                    f.short_name(),
+                    values
+                ])
+            })
+            .collect();
+        let register = json!([register.name(), fields]).to_string();
 
-        if packet.data().is_some() && i >= data_start {
-            data_address += 1;
+        if let Some(index) = self.reg_index.get(&register) {
+            return *index;
+        }
+        self.regs.push(register.clone());
+        self.reg_index.insert(register, self.regs.len() - 1);
+        self.regs.len() - 1
+    }
 
-            if verbose > 0
-                && let Some(register) =
-                    extract_register_info(entry, device, data_address - 1, value)
-            {
-                fields.push(json!({
-                    "address": i,
-                    "name": register.name(),
-                    "value": value,
-                    "bitfields": dump_html_bitfields(&register, verbose),
-                }));
-                continue;
-            }
+    fn add(&mut self, timestamp: &TimeVal, row: Value) {
+        self.rows.push((usecs(timestamp), row.to_string()));
+    }
+
+    fn add_message(&mut self, message: &kmsg::Message) {
+        let ts = message.timestamp();
+        self.add(ts, json!([0, usecs(ts), message.level(), message.text()]));
+    }
+
+    fn add_control(
+        &mut self,
+        entry: &trace::Entry,
+        device: Option<&Device>,
+        registers: &trace::Registers,
+    ) {
+        let packet = entry.packet();
+        let packet = packet.as_ref();
+        let data_address = packet.and_then(|p| p.data_address());
+        let data_start = packet
+            .filter(|p| p.data().is_some())
+            .and_then(|p| p.data_start());
+
+        let mut words = Vec::new();
+        for (i, f) in packet.iter().flat_map(|p| p.fields()).enumerate() {
+            let register = data_start
+                .filter(|start| i as u16 >= *start)
+                .and_then(|start| {
+                    let address = data_address?.checked_add(i as u16 - start)?;
+                    extract_register_info(entry, device, registers, i as u16, address, f.value())
+                });
+            words.push(f.value() as usize);
+            words.push(match register {
+                Some(register) => self.register(&register),
+                None => self.register(f),
+            });
         }
 
-        fields.push(json!({
-            "address": i,
-            "name": if verbose > 0 { f.name() } else { None },
-            "value": value,
-            "bitfields": dump_html_bitfields(f, verbose),
-        }));
+        let adapter = entry
+            .adapter_num()
+            .or_else(|| packet.and_then(|p| p.adapter_num()))
+            .map(|num| match adapter_type(entry, device, registers, num) {
+                Some(adapter_type) => format!("{num} / {adapter_type}"),
+                None => num.to_string(),
+            });
+        let packet_type = packet
+            .filter(|p| p.is_xdomain())
+            .and_then(|p| p.field_by_bitfield_name("Packet Type"))
+            .and_then(|f| {
+                let bitfield = f.field_by_name("Packet Type")?;
+                bitfield.value_name(f.field_value(bitfield))
+            });
+
+        let ts = entry.timestamp();
+        let row = json!([
+            1,
+            usecs(ts),
+            self.string(entry.task()),
+            entry.pid(),
+            entry.cpu(),
+            self.string(entry.function()),
+            self.string(&entry.pdf().to_string()),
+            entry.dropped() as u8,
+            entry.domain_index(),
+            self.string(&format!("{:x}", entry.route())),
+            adapter.map(|a| self.string(&a)),
+            entry.cs().map(|cs| self.string(&cs.to_string())),
+            data_address,
+            packet.and_then(|p| p.data_size()),
+            entry.event().map(|e| self.string(&e.to_string())),
+            // Only the hotplug event has this.
+            entry
+                .unplug()
+                .filter(|_| entry.pdf() == Pdf::HotPlugEvent)
+                .map(|u| u as u8),
+            packet_type.map(|t| self.string(t)),
+            data_start,
+            words,
+            entry.pdf().to_num(),
+        ]);
+        self.add(ts, row);
     }
 
-    let mut details = json!(entry);
-    if let Some(adapter_num) = packet.adapter_num() {
-        if let Some(device) = device {
-            if let Some(adapter) = device.adapter(adapter_num) {
-                details["adapter"] = format!("{} / {}", adapter_num, adapter.kind()).into();
-            }
-        } else {
-            details["adapter"] = adapter_num.to_string().into();
+    fn add_other(&mut self, entry: &trace::OtherEntry) {
+        let ts = entry.timestamp();
+        let row = json!([
+            2,
+            usecs(ts),
+            self.string(entry.task()),
+            entry.pid(),
+            entry.cpu(),
+            self.string(entry.function()),
+            entry.message(),
+        ]);
+        self.add(ts, row);
+    }
+
+    fn write<W: Write>(mut self, meta: &Value, out: &mut W) -> io::Result<()> {
+        // The data is inside a script element so do not let it end that.
+        let escape = |s: &str| s.replace('<', "\\u003c");
+        let (header, footer) = HTML_TEMPLATE
+            .split_once(HTML_DATA)
+            .expect("no data in the HTML template");
+
+        // This is stable so entries with the same timestamp stay in order.
+        self.rows.sort_by_key(|(usecs, _)| *usecs);
+
+        write!(out, "{header}{{\"meta\":{},", escape(&meta.to_string()))?;
+        writeln!(out, "\"strs\":{},", escape(&json!(self.strs).to_string()))?;
+        writeln!(out, "\"regs\":[{}],", escape(&self.regs.join(",\n")))?;
+        writeln!(out, "\"rows\":[")?;
+        for (i, (_, row)) in self.rows.iter().enumerate() {
+            let comma = if i + 1 < self.rows.len() { "," } else { "" };
+            writeln!(out, "{}{comma}", escape(row))?;
+        }
+        write!(out, "]}}{footer}")
+    }
+}
+
+fn file_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map_or(path.into(), |name| name.to_string_lossy())
+        .into_owned()
+}
+
+fn usecs(ts: &TimeVal) -> i64 {
+    ts.tv_sec() * 1_000_000 + ts.tv_usec()
+}
+
+fn read_dmesg(dmesg: Option<&str>, live: bool) -> io::Result<Option<(String, Vec<kmsg::Message>)>> {
+    if let Some(dmesg) = dmesg {
+        let messages = kmsg::read(Path::new(dmesg)).map_err(|e| {
+            io::Error::new(e.kind(), format!("failed to read kernel log {dmesg}: {e}"))
+        })?;
+        if messages.is_empty() {
+            eprintln!("Warning: no messages with timestamp from boot found in {dmesg}");
+        }
+        return Ok(Some((dmesg.to_string(), messages)));
+    }
+
+    if live {
+        match kmsg::live() {
+            Ok(messages) => return Ok(Some(("live".to_string(), messages))),
+            Err(err) => eprintln!("Warning: failed to read kernel log: {err}"),
         }
     }
-    let mut indent = 5;
 
-    if entry.dropped() {
-        println!(
-            r#"{}<tr data-domain='{}' data-route='{}' class='dropped' onClick='showEntry(this, {}, {})'>"#,
-            "    ".repeat(indent),
-            entry.domain_index(),
-            entry.route(),
-            details,
-            json!(fields)
-        );
-    } else {
-        println!(
-            r#"{}<tr data-domain='{}' data-route='{}' onClick='showEntry(this, {}, {})'>"#,
-            "    ".repeat(indent),
-            entry.domain_index(),
-            entry.route(),
-            details,
-            json!(fields)
-        );
-    }
-
-    indent += 1;
-
-    println!(
-        "{}<td>{}.{:06}</td>",
-        "    ".repeat(indent),
-        ts.tv_sec(),
-        ts.tv_usec()
-    );
-    println!(
-        "{}<td><code>{}</code></td>",
-        "    ".repeat(indent),
-        entry.function()
-    );
-    if let Some(cs) = entry.cs() {
-        println!("{}<td>{} / {}</td>", "    ".repeat(indent), entry.pdf(), cs);
-    } else {
-        println!("{}<td>{}</td>", "    ".repeat(indent), entry.pdf());
-    }
-    println!("{}<td>{}</td>", "    ".repeat(indent), entry.domain_index());
-    println!("{}<td>{:x}</td>", "    ".repeat(indent), entry.route());
-    if let Some(adapter) = details["adapter"].as_str() {
-        println!("{}<td>{}</td>", "    ".repeat(indent), adapter);
-    } else {
-        println!("{}<td></td>", "    ".repeat(indent));
-    }
-    if let Some(data_address) = packet.data_address() {
-        println!("{}<td>{:#x}</td>", "    ".repeat(indent), data_address);
-    } else {
-        println!("{}<td></td>", "    ".repeat(indent));
-    }
-    if let Some(data_size) = packet.data_size() {
-        println!("{}<td>{}</td>", "    ".repeat(indent), data_size);
-    } else {
-        println!("{}<td></td>", "    ".repeat(indent));
-    }
-
-    indent -= 1;
-    println!("{}</tr>", "    ".repeat(indent));
+    Ok(None)
 }
 
 fn dump(
     input: Option<String>,
+    dmesg: Option<String>,
+    no_dmesg: bool,
     script: bool,
     html: bool,
     time: bool,
     verbose: u8,
 ) -> io::Result<()> {
     let mut devices: Vec<Device> = Vec::new();
-    let trace_buf;
+    let mut trace_buf;
+    let source = input.clone().unwrap_or_else(|| "live".to_string());
+    // Read this first because reading the registers below can add more messages.
+    let log = read_dmesg(dmesg.as_deref(), html && input.is_none() && !no_dmesg)?;
 
     if let Some(input) = input {
         trace_buf = trace::buffer(Path::new(&input)).unwrap_or_else(|e| {
@@ -889,7 +715,7 @@ fn dump(
         trace_buf = trace::live_buffer()?;
 
         // Only add register information if we are running on a live system.
-        if verbose > 0 {
+        if verbose > 0 || html {
             let devs = tbtools::find_devices(None)?;
             let mut devs: Vec<_> = devs
                 .into_iter()
@@ -930,23 +756,47 @@ fn dump(
         None
     };
 
-    let mut domains = HashSet::new();
-    let mut routes = HashSet::new();
-
-    if html {
-        let header = HTML_HEADER.replace("{VERSION}", env!("CARGO_PKG_VERSION"));
-        print!("{header}");
-    }
-
+    let mut page = html.then(HtmlPage::default);
+    let mut messages = log
+        .as_ref()
+        .map_or(&[][..], |(_, messages)| messages)
+        .iter()
+        .peekable();
+    let mut registers = trace::Registers::default();
     let mut line = 0;
 
-    for entry in trace_buf {
+    for record in trace_buf.records() {
+        if page.is_none() {
+            while let Some(message) =
+                messages.next_if(|message| message.timestamp() <= record.timestamp())
+            {
+                dump_message(message, boot_time);
+            }
+        }
+
+        let entry = match record {
+            trace::Record::Control(entry) => entry,
+            trace::Record::Other(entry) => {
+                if let Some(ref mut page) = page {
+                    page.add_other(&entry);
+                }
+                continue;
+            }
+            trace::Record::Log(message) => {
+                if let Some(ref mut page) = page {
+                    page.add_message(&message);
+                } else if writer.is_none() {
+                    dump_message(&message, boot_time);
+                }
+                continue;
+            }
+        };
+
+        registers.update(&entry);
+
         let mut device = devices
             .iter_mut()
             .find(|d| d.domain_index() == entry.domain_index() && d.route() == entry.route());
-
-        domains.insert(entry.domain_index());
-        routes.insert(entry.route());
 
         if let Some(ref mut device) = device {
             device.read_registers_cached()?;
@@ -958,13 +808,17 @@ fn dump(
             }
         }
 
-        if let Some(packet) = entry.packet() {
-            // The kernel records both the event and the immediate receive packet which is the same so
-            // we skip the event to avoid outputting duplicate data.
-            if packet.is_xdomain() && entry.function() == "tb_event" {
-                continue;
-            }
+        // The kernel records both the event and the immediate receive packet which is the same so
+        // we skip the event to avoid outputting duplicate data.
+        if matches!(entry.pdf(), Pdf::XdomainRequest | Pdf::XdomainResponse)
+            && entry.function() == "tb_event"
+        {
+            continue;
+        }
 
+        if let Some(ref mut page) = page {
+            page.add_control(&entry, device.as_deref(), &registers);
+        } else if let Some(packet) = entry.packet() {
             if let Some(ref mut writer) = writer {
                 let mut header: Vec<String> = vec![line.to_string()];
                 // Header part is always the same.
@@ -973,35 +827,60 @@ fn dump(
                     &packet,
                     Some(&mut header),
                     device.as_deref(),
+                    &registers,
                     boot_time,
                 );
-                dump_script_packet(&entry, &packet, &header, writer, verbose, device.as_deref())?;
+                dump_script_packet(
+                    &entry,
+                    &packet,
+                    &header,
+                    writer,
+                    verbose,
+                    device.as_deref(),
+                    &registers,
+                )?;
                 line += 1;
-            } else if html {
-                dump_html(&entry, &packet, verbose, device.as_deref(), boot_time);
             } else {
-                dump_header(&entry, &packet, None, device.as_deref(), boot_time);
-                dump_packet(&entry, &packet, verbose, device.as_deref());
+                dump_header(
+                    &entry,
+                    &packet,
+                    None,
+                    device.as_deref(),
+                    &registers,
+                    boot_time,
+                );
+                dump_packet(&entry, &packet, verbose, device.as_deref(), &registers);
             }
         }
     }
 
-    if html {
-        let mut domains: Vec<_> = domains.iter().collect();
-        domains.sort();
-        let mut routes: Vec<_> = routes.iter().collect();
-        routes.sort();
-        let domain_filters = domains
-            .iter()
-            .map(|d| format!(r#"{}<label><input type="checkbox" value="{}" checked onchange="updateDomainFilter()">{}</label>"#, " ".repeat(20), d, d))
-            .collect::<Vec<_>>();
-        let header = HTML_FOOTER.replace("{DOMAINS}", &domain_filters.join("\n"));
-        let route_filters = routes
-            .iter()
-            .map(|d| format!(r#"{}<label><input type="checkbox" value="{:x}" checked onchange="updateRouteFilter()">{:x}</label>"#, " ".repeat(20), d, d))
-            .collect::<Vec<_>>();
-        let header = header.replace("{ROUTES}", &route_filters.join("\n"));
-        print!("{header}");
+    if let Some(mut page) = page {
+        for message in messages {
+            page.add_message(message);
+        }
+
+        // Without -T this is best effort and only makes sense on the same system.
+        let boot = match boot_time {
+            Some(boot_time) => Some(boot_time.tv_sec()),
+            None if source == "live" => util::system_boot_time().ok().map(|t| t.tv_sec()),
+            None => None,
+        };
+        let meta = json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            // The pages are shared with others so leave the directories out.
+            "source": file_name(&source),
+            "log": log.as_ref().map(|(name, _)| file_name(name)),
+            "boot": boot,
+            "wall": time,
+            "written": trace_buf.written(),
+        });
+        let mut out = BufWriter::new(io::stdout().lock());
+        page.write(&meta, &mut out)?;
+        out.flush()?;
+    } else {
+        for message in messages {
+            dump_message(message, boot_time);
+        }
     }
 
     Ok(())
@@ -1059,6 +938,8 @@ fn main() -> io::Result<()> {
 
         Commands::Dump {
             input,
+            dmesg,
+            no_dmesg,
             script,
             html,
             time,
@@ -1068,14 +949,16 @@ fn main() -> io::Result<()> {
                 check_access();
             }
 
-            if verbose > 0 {
+            if verbose > 0 || (html && input.is_none()) {
                 if trace::enabled() {
                     eprintln!(
                         "Note you should disable tracing to avoid this tool affecting the results"
                     );
                 }
                 if input.is_some() {
-                    eprintln!("Note register details need live system");
+                    eprintln!(
+                        "Note only basic register details are available unless the input already has them"
+                    );
                 }
             }
 
@@ -1085,7 +968,7 @@ fn main() -> io::Result<()> {
                 );
             }
 
-            dump(input, script, html, time, verbose)?;
+            dump(input, dmesg, no_dmesg, script, html, time, verbose)?;
         }
 
         Commands::Clear => {

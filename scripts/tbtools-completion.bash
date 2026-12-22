@@ -517,11 +517,11 @@ _tbtrace()
         case $arg in
             dump)
                 if [[ $cur == -* ]]; then
-                    COMPREPLY=($(compgen -W '--help --input --script --time
-                        --verbose' -- "$cur"))
+                    COMPREPLY=($(compgen -W '--help --input --dmesg --no-dmesg --script
+                        --html --time --verbose' -- "$cur"))
                 else
                     case $prev in
-                        --input | -i)
+                        --input | -i | --dmesg | -k)
                             _filedir
                             ;;
                     esac

@@ -12,7 +12,11 @@
 //! Calling [`Device`]'s [`registers_writable()`](Device::registers_writable()) can be used to determine whether registers can be
 //! written to.
 
-use crate::{device::Device, drom::Drom, genmask_t, usb4, util};
+use crate::{
+    device::{ConfigSpace, Device},
+    drom::Drom,
+    genmask_t, usb4, util,
+};
 use include_dir::{Dir, include_dir};
 use num_traits::Num;
 use serde_json::Value;
@@ -23,7 +27,7 @@ use std::{
     io::{BufRead, BufReader, BufWriter, Error, ErrorKind, Read, Result, Write},
     ops::RangeInclusive,
     path::PathBuf,
-    sync::LazyLock,
+    sync::{LazyLock, Mutex},
 };
 
 pub(crate) static DATA_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/data");
@@ -174,6 +178,11 @@ impl BitField {
     /// Returns name for the value if it is known.
     pub fn value_name(&self, value: u32) -> Option<&str> {
         self.value_names.as_ref()?.get(&value).map(|s| s.as_str())
+    }
+
+    /// Returns all the known values and their names.
+    pub fn value_names(&self) -> Option<&HashMap<u32, String>> {
+        self.value_names.as_ref()
     }
 
     fn parse_enum(value: &Value) -> Option<HashMap<u32, String>> {
@@ -492,6 +501,60 @@ impl Register {
         if matches.len() == 1 {
             self.metadata = Some(matches.remove(0));
         }
+    }
+
+    /// Returns register that is not part of any capability.
+    ///
+    /// The caller needs to make sure `offset` is not inside a capability.
+    pub(crate) fn basic(
+        cs: ConfigSpace,
+        kind: Option<Type>,
+        offset: u16,
+        value: u32,
+    ) -> Option<Self> {
+        type Key = (u8, Option<Type>, u16);
+
+        // Parsing the metadata is slow so do it only once for each.
+        static CACHE: LazyLock<Mutex<HashMap<Key, Option<Metadata>>>> =
+            LazyLock::new(|| Mutex::new(HashMap::new()));
+
+        let (space, relative_offset) = match cs {
+            ConfigSpace::Router => (0, offset),
+            ConfigSpace::Adapter => (1, offset),
+            // Each entry is two double words.
+            ConfigSpace::Path => (2, offset % 2),
+            _ => return None,
+        };
+        let mut register = Self {
+            offset,
+            relative_offset,
+            cap_id: 0,
+            vs_cap_id: 0,
+            value,
+            changed: false,
+            metadata: None,
+        };
+
+        register.metadata = CACHE
+            .lock()
+            .unwrap()
+            .entry((space, kind, relative_offset))
+            .or_insert_with(|| {
+                let kind = kind.unwrap_or(Type::Unknown);
+                let metadata = match cs {
+                    ConfigSpace::Router => Metadata::with_router_offset(relative_offset),
+                    ConfigSpace::Adapter => {
+                        Metadata::with_adapter_type_and_offset("adapter", kind, relative_offset)
+                    }
+                    _ => Metadata::with_adapter_type_and_offset("path", kind, relative_offset),
+                };
+                let mut register = register.clone();
+                register.set_metadata(metadata?);
+                register.metadata
+            })
+            .clone();
+
+        register.metadata.is_some().then_some(register)
     }
 
     fn parse_debugfs(regs: &str) -> Option<Self> {
@@ -857,7 +920,11 @@ impl Adapter {
     }
 
     fn parse_kind(regs: &[Register]) -> Type {
-        let val = regs[usb4::ADP_CS_2].value & usb4::ADP_CS_2_TYPE_MASK;
+        Self::kind_from_cs_2(regs[usb4::ADP_CS_2].value)
+    }
+
+    pub(crate) fn kind_from_cs_2(cs_2: u32) -> Type {
+        let val = cs_2 & usb4::ADP_CS_2_TYPE_MASK;
         match val {
             usb4::ADP_CS_2_TYPE_INACTIVE => Type::Inactive,
             usb4::ADP_CS_2_TYPE_LANE => Type::Lane,

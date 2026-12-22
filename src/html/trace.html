@@ -1,0 +1,1162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Thunderbolt/USB4 Trace</title>
+<style>
+:root {
+    color-scheme: light;
+    --page: #e9f1fa; --surface: #ffffff; --ink: #10233a; --ink2: #51667f;
+    --line: #dae6f2; --axis: #a9bfd6; --hover: #eef5fc; --sel: #c5dffa; --mark: #fff2cc;
+    --s0: #f47230; --s1: #257de0; --s2: #00b894; --s3: #f2a600;
+    --bad: #c93233; --badbg: #fdeeee; --accent: #0063b8;
+    --brand: linear-gradient(90deg, #003c71, #0068b5);
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --page: #071525; --surface: #0d1f33; --ink: #e6eff9; --ink2: #93abc5;
+        --line: #1d3650; --axis: #35557a; --hover: #142b45; --sel: #1a4a7d; --mark: #40371a;
+        --s0: #e76624; --s1: #338ced; --s2: #00a888; --s3: #d28e05;
+        --bad: #f07a7b; --badbg: #3a1f2b; --accent: #62b0f5;
+        --brand: linear-gradient(90deg, #002a52, #00508f);
+    }
+}
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #071525; --surface: #0d1f33; --ink: #e6eff9; --ink2: #93abc5;
+    --line: #1d3650; --axis: #35557a; --hover: #142b45; --sel: #1a4a7d; --mark: #40371a;
+    --s0: #e76624; --s1: #338ced; --s2: #00a888; --s3: #d28e05;
+    --bad: #f07a7b; --badbg: #3a1f2b; --accent: #62b0f5;
+    --brand: linear-gradient(90deg, #002a52, #00508f);
+}
+* { box-sizing: border-box; scrollbar-color: var(--axis) var(--surface); }
+[hidden] { display: none !important; }
+body {
+    margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+    background: var(--page); color: var(--ink);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+button, select, input {
+    font: inherit; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--axis); border-radius: 6px; height: 32px; padding: 0 9px;
+}
+button { cursor: pointer; }
+button:hover, select:hover { background: var(--hover); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+header, #filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; }
+header { background: var(--brand); color: #ffffff; }
+header button, header select { background: #ffffff1f; color: #ffffff; border-color: #ffffff66; }
+header button:hover, header select:hover { background: #ffffff33; }
+header option { background: var(--surface); color: var(--ink); }
+header :focus-visible { outline-color: #ffffff; }
+h1 { font-size: 19px; margin: 0; }
+#info { color: #d3e6f8; flex: 1; }
+#notice { margin: 8px 14px 0; padding: 6px 10px; border-left: 3px solid var(--bad); background: var(--badbg); }
+#search { width: 260px; }
+#search.invalid { border-color: var(--bad); }
+.toggle[aria-pressed="false"] { color: var(--ink2); background: transparent; }
+.toggle[aria-pressed="false"] .key { opacity: .3; }
+.toggle[aria-pressed="true"] { border-color: var(--ink2); }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+.count { color: var(--ink2); margin-left: 5px; }
+.bad { color: var(--bad); font-weight: 600; }
+#shown { color: var(--ink2); margin-left: auto; }
+#timeline { position: relative; margin: 0 14px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+#timeline canvas { display: block; width: 100%; cursor: crosshair; }
+#tip {
+    position: absolute; pointer-events: none; z-index: 5; padding: 6px 10px; white-space: nowrap;
+    background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; box-shadow: 0 2px 8px #0003;
+}
+#tip b { display: inline-block; min-width: 44px; text-align: right; margin-right: 6px; }
+#tip i { display: inline-block; width: 12px; height: 3px; margin-right: 6px; vertical-align: middle; }
+main { flex: 1; min-height: 0; display: flex; border-top: 1px solid var(--line); background: var(--surface); }
+#left { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.row {
+    display: grid; grid-template-columns: 128px 92px 176px 36px 76px minmax(0, 1fr);
+    gap: 10px; height: 26px; line-height: 26px; padding: 0 14px 0 11px; border-left: 3px solid transparent;
+}
+.row > div { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.row > div:nth-child(-n+2) { text-align: right; font-variant-numeric: tabular-nums; }
+.row > div:nth-child(2) { color: var(--ink2); }
+#head { color: var(--ink2); border-bottom: 1px solid var(--line); height: 30px; line-height: 30px; background: var(--page); }
+#scroll { flex: 1; overflow-y: scroll; overflow-x: hidden; position: relative; }
+#rows { position: sticky; top: 0; height: 0; }
+#rows .row { position: absolute; left: 0; right: 0; cursor: default; }
+#rows .row:hover { background: var(--hover); }
+#rows .row.problem { background: var(--badbg); }
+#rows .row.marked { background: var(--mark); box-shadow: inset 4px 0 0 var(--s3); }
+#rows .row.selected { background: var(--sel); }
+#rows.marking { user-select: none; }
+#rows .row.selected > div { color: var(--ink); }
+#rows .row.partner { box-shadow: inset 0 0 0 1px var(--accent); }
+#rows .row.partner.marked { box-shadow: inset 4px 0 0 var(--s3), inset 0 0 0 1px var(--accent); }
+#rows .row > div:last-child { font-family: ui-monospace, monospace; font-size: 14px; }
+#marks {
+    position: absolute; right: 26px; bottom: 14px; display: flex; gap: 6px; padding: 8px;
+    background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; box-shadow: 0 2px 8px #0003;
+}
+#empty { padding: 40px; text-align: center; color: var(--ink2); }
+#split { width: 5px; cursor: col-resize; border-left: 1px solid var(--line); }
+#split:hover { background: var(--accent); }
+#side { width: 36%; display: flex; flex-direction: column; }
+#topology { flex: none; max-height: 40%; overflow: auto; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+#topology summary { cursor: pointer; color: var(--ink2); }
+#topology ul { list-style: none; margin: 0; padding: 0; }
+#topology li li { margin-left: 13px; padding-left: 16px; position: relative; border-left: 1px solid var(--axis); }
+#topology li li:last-child { border-left-color: transparent; }
+#topology li li::before {
+    content: ""; position: absolute; left: -1px; top: 0; width: 13px; height: 15px;
+    border-left: 1px solid var(--axis); border-bottom: 1px solid var(--axis);
+}
+#topology button {
+    height: 28px; padding: 0 7px; border-color: transparent; background: none; max-width: 100%;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
+}
+#topology button:enabled:hover { background: var(--hover); }
+#topology button:disabled { cursor: default; }
+#topology button.current { background: var(--sel); }
+#topology button[aria-pressed="true"] { border-color: var(--accent); }
+#topology .dot {
+    display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%;
+    border: 2px solid var(--axis);
+}
+#topology .up .dot { background: var(--accent); border-color: var(--accent); }
+#topology button:not(.up) { color: var(--ink2); }
+#topology .route { font-family: ui-monospace, monospace; font-weight: 600; margin-right: 10px; }
+#topology .where { color: var(--ink2); margin-left: 8px; }
+#details { flex: 1; min-height: 0; overflow: auto; padding: 10px 16px 24px; }
+#details h2 { font-size: 17px; color: var(--accent); margin: 4px 0 8px; }
+#details h3 { font-size: 15px; color: var(--accent); margin: 18px 0 6px; }
+#details .why { color: var(--bad); margin: 0 0 8px; }
+#details .muted { color: var(--ink2); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 0; }
+dt { color: var(--ink2); }
+dd { margin: 0; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.mono, table, pre { font-family: ui-monospace, monospace; font-size: 14px; }
+table { border-collapse: collapse; width: 100%; }
+td, th { padding: 2px 10px 2px 0; text-align: left; vertical-align: top; font-weight: normal; white-space: nowrap; }
+th { color: var(--ink2); }
+tr.word td { border-top: 1px solid var(--line); padding-top: 4px; }
+tr.word td:nth-child(4) { font-weight: 600; }
+tr.field td { color: var(--ink2); }
+tr.field td:last-child { color: var(--ink); white-space: normal; }
+@media (max-width: 1000px) {
+    main { flex-direction: column; }
+    #left { flex: 3; min-height: 0; }
+    #split { display: none; }
+    #side { width: auto !important; flex: 2; min-height: 0; border-top: 1px solid var(--axis); }
+}
+</style>
+</head>
+<body>
+<header>
+    <h1>⚡ Thunderbolt/USB4 Trace</h1>
+    <span id="info"></span>
+    <select id="clock" aria-label="Time format">
+        <option value="boot">Time from boot</option>
+        <option value="sel">Time from selected</option>
+        <option value="wall">Wall clock</option>
+    </select>
+    <button id="theme" title="Switch between light and dark">Theme</button>
+</header>
+<div id="notice" hidden></div>
+<div id="filters">
+    <input id="search" type="search" placeholder="Search, or /regex/" aria-label="Search">
+    <span id="sources" role="group" aria-label="Sources"></span>
+    <select id="domain" aria-label="Domain" title="Applies to control packets only"></select>
+    <select id="route" aria-label="Route" title="Applies to control packets only"></select>
+    <select id="event" aria-label="Event" title="Applies to everything but the kernel log"></select>
+    <button id="problems" class="toggle" aria-pressed="false" title="Show only problems (n and N jump between them)"></button>
+    <button id="fit" title="Zoom to the time range the trace covers">Zoom to trace</button>
+    <button id="reset" title="Clear all filters but keep the selected row">Reset</button>
+    <span id="shown" role="status"></span>
+</div>
+<div id="timeline"><canvas id="canvas" title="Click to jump, drag to zoom, double click to zoom out"></canvas><div id="tip" hidden></div></div>
+<main>
+    <div id="left">
+        <div id="head" class="row"><div>Time</div><div>Delta</div><div>Event</div><div>Dom</div><div>Target</div><div>Details</div></div>
+        <div id="scroll" tabindex="0" aria-label="Events"><div id="rows"></div><div id="spacer"></div><div id="empty" hidden>Nothing matches the filters.</div></div>
+        <div id="marks" hidden>
+            <button id="copy" title="Copy the marked rows as text (y)"></button>
+            <button id="copyall" title="Copy the marked rows and the packet contents as text (Y)">Copy with details</button>
+            <button id="unmark" title="Clear the marks (Esc)">Clear</button>
+        </div>
+    </div>
+    <div id="split"></div>
+    <div id="side">
+    <details id="topology" open hidden><summary></summary></details>
+    <div id="details"><p class="muted">Select a row to see the details.</p>
+        <p class="muted">Arrow keys or j/k move, Ctrl-F/Ctrl-B move a page and Ctrl-D/Ctrl-U half a page, g/G go to first or last row, / searches, n/N jump to next or previous problem, m/M to next or previous marker (plug, unplug and sleep), p jumps to the matching request or response.</p>
+        <p class="muted">To copy rows as text, for example to an email, drag over them, or use Shift and Ctrl with click, or press v and move. Then y copies the marked rows (or just the selected one), Y copies them with the packet contents and Esc clears the marks.</p></div>
+    </div>
+</main>
+<noscript>This page needs JavaScript.</noscript>
+<script id="data" type="application/json">{{DATA}}</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+document.getElementById("data").remove();
+const { meta, strs, regs, rows } = DATA;
+const $ = id => document.getElementById(id);
+const N = rows.length;
+
+// Row layouts, keep in sync with tbtrace.rs. The time is in microseconds.
+//   log:     0, time, level, text
+//   control: 1, time, task, pid, cpu, function, PDF, dropped, domain, route, adapter, CS,
+//            address, size, event, unplug, packet type, data start, [value, register, ...],
+//            PDF number
+//   other:   2, time, task, pid, cpu, function, text
+const LOG = 0, CTL = 1, OTHER = 2;
+const SOURCES = ["Kernel log", "Control", "Other"];
+const LEVELS = ["emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"];
+const ROW_H = 26;
+// Browsers limit the element height so with more rows than this the scrollbar is scaled.
+const MAX_SPACER = 8e6;
+
+const hex = (v, w = 0) => "0x" + v.toString(16).padStart(w, "0");
+const num = v => v.toLocaleString("en-US");
+const duration = us => {
+    const a = Math.abs(us);
+    if (a < 1000) return us + " µs";
+    if (a < 1e6) return (us / 1000).toFixed(3) + " ms";
+    return (us / 1e6).toFixed(6) + " s";
+};
+const fn = r => strs[r[5]];
+
+function eventName(r) {
+    switch (r[0]) {
+    case LOG: return r[2] === null ? "log" : "log " + LEVELS[r[2]];
+    case CTL: return strs[r[6]];
+    default: return fn(r);
+    }
+}
+
+function target(r) {
+    // Same format the driver uses in the kernel log. The adapter has no meaning in router space.
+    if (r[0] === CTL) {
+        const adapter = r[10] !== null && !(r[11] !== null && strs[r[11]] === "Router");
+        return strs[r[9]] + (adapter ? ":" + parseInt(strs[r[10]]) : "");
+    }
+    return "";
+}
+
+// The adapter is "number / type", or just the number if the type is not known.
+const adapterType = r => r[10] !== null && strs[r[11]] !== "Router" ? strs[r[10]].split(" / ")[1] ?? "" : "";
+// Pad the columns to the longest one so that they align between the rows.
+const longest = label => rows.reduce((max, r) => r[0] === CTL && r[11] !== null ? Math.max(max, label(r).length) : max, 0);
+const typeWidth = longest(adapterType), csWidth = longest(r => strs[r[11]]);
+
+function summary(r, csW = csWidth, typeW = typeWidth) {
+    switch (r[0]) {
+    case LOG: return r[3];
+    case CTL: {
+        const s = [];
+        if (r[11] !== null) {
+            s.push(strs[r[11]].padEnd(csW));
+            if (typeW) s.push(adapterType(r).padEnd(typeW));
+        }
+        if (r[12] !== null) s.push((hex(r[12]) + (r[13] !== null ? "+" + r[13] : "")).padEnd(r[11] !== null ? 8 : 0));
+        if (r[7]) s.push("DROPPED");
+        if (r[14] !== null) s.push(strs[r[14]]);
+        if (r[16] !== null) s.push(strs[r[16]]);
+        if (r[15] !== null) s.push(r[15] ? "unplug" : "plug");
+        const words = r[18];
+        if (r[17] !== null) {
+            for (let i = r[17] * 2; i < words.length; i += 2) {
+                const name = regs[words[i + 1]][0];
+                s.push((name ? name + "=" : "") + hex(words[i], 8));
+            }
+        }
+        return s.join("  ").trimEnd();
+    }
+    default: return r[6];
+    }
+}
+
+// Pair requests with responses and find the problems.
+const pair = new Int32Array(N).fill(-1);
+const problem = new Map();
+{
+    const requests = new Map(), byRoute = new Map();
+    const LOG_RE = /\b(warning|bug|error|errors|fail|failed|failure|timeout|timed out|call trace|oops|panic|hung|lockup)\b/i;
+    const end = N ? rows[N - 1][1] : 0;
+    const lost = i => problem.set(i, "No response to this request.");
+    const link = (a, b) => { pair[a] = b; pair[b] = a; };
+
+    for (let i = 0; i < N; i++) {
+        const r = rows[i];
+        if (r[0] === LOG) {
+            if (r[2] !== null ? r[2] <= 4 : LOG_RE.test(r[3])) {
+                problem.set(i, r[2] !== null ? `Logged as ${LEVELS[r[2]]}.` : "Looks like an error or warning.");
+            }
+        } else if (r[0] === CTL) {
+            const pdf = strs[r[6]], routeKey = r[8] + "|" + r[9];
+            // The driver never sends ICM request with code 0x08 so nothing waits for these.
+            const icmAck = pdf === "ICM Response" && r[18].length === 2 && (r[18][0] & 0xff) === 0x08;
+            if (r[7] && !icmAck) problem.set(i, "Packet was dropped by the driver.");
+            if (r[14] !== null && strs[r[14]].startsWith("ERR_")) problem.set(i, `Error notification ${strs[r[14]]}.`);
+            if (/^(Read|Write) /.test(pdf) && r[18].length > 4) {
+                // Router config space responses carry the upstream adapter number so ignore it.
+                const router = ((r[18][4] >>> 25) & 3) === 2;
+                const key = routeKey + "|" + pdf[0] + "|" + (router ? r[18][4] & ~(0x3f << 19) : r[18][4]);
+                if (pdf.endsWith("Request")) {
+                    if (requests.has(key)) lost(requests.get(key));
+                    requests.set(key, i);
+                    byRoute.set(routeKey, key);
+                } else if (!r[7] && requests.has(key)) {
+                    link(requests.get(key), i);
+                    requests.delete(key);
+                }
+            } else if (fn(r) === "tb_rx" && !r[7] && r[14] !== null && requests.has(byRoute.get(routeKey))) {
+                const key = byRoute.get(routeKey);
+                link(requests.get(key), i);
+                requests.delete(key);
+            }
+        }
+    }
+    // The capture can end before the response so only count the ones that had enough time.
+    for (const i of requests.values()) if (end - rows[i][1] > 1e6) lost(i);
+}
+const problems = [...problem.keys()].sort((a, b) => a - b);
+
+// Things that are good to know when looking at anything else.
+const markers = [];
+rows.forEach((r, i) => {
+    if (r[0] === CTL && r[15] !== null) {
+        markers.push({ i, t: r[1], icon: r[15] ? "▼" : "▲", text: `${r[15] ? "unplug" : "plug"} ${target(r)}` });
+    } else if (r[0] === LOG) {
+        // First ones are the system sleep, the last is also runtime PM of the domain.
+        const m = r[3].match(/PM: (?:hibernation: )?(suspend|hibernation) (entry|exit)/) ??
+            r[3].match(/: 0: (suspending|resuming) switch/);
+        if (m) {
+            const down = m[2] === "entry" || m[1] === "suspending";
+            const text = m[2] ? (m[2] === "entry" ? m[1] : "resume from " + m[1]) : (down ? "domain suspend" : "domain resume");
+            markers.push({ i, t: r[1], icon: down ? "◐" : "●", text });
+        }
+    }
+});
+
+// Topology. Each byte of the route is the downstream adapter to take starting from the host router.
+// Only the routers that show up in the capture are known.
+const nodes = new Map();
+const LOG_DEVICE_RE = /^thunderbolt (\d+)-([0-9a-f]+): (.*)/;
+{
+    const parentOf = route => route.slice(route.length % 2 ? 1 : 2).replace(/^0+/, "") || "0";
+    const childOf = (route, adapter) => {
+        const parent = route === "0" ? "" : route.padStart(route.length + route.length % 2, "0");
+        return adapter.toString(16) + parent;
+    };
+    const node = (domain, route) => {
+        const key = domain + "-" + route;
+        let n = nodes.get(key);
+        if (!n) {
+            n = { key, domain, route, children: [], states: [] };
+            nodes.set(key, n);
+            if (route !== "0") {
+                n.parent = node(domain, parentOf(route));
+                n.parent.children.push(n);
+                n.where = n.parent.route + ":" + parseInt(route.slice(0, route.length % 2 ? 1 : 2), 16);
+            }
+        }
+        return n;
+    };
+    const last = n => n.states[n.states.length - 1];
+    const up = (n, i, info) => {
+        const old = last(n);
+        // There can be a different device after unplug so forget the old name.
+        const state = { i, up: true, kind: "Router", name: "", ...(old?.up ? old : {}), ...info, i };
+        if (!old?.up || old.kind !== state.kind || old.name !== state.name) n.states.push(state);
+        // It cannot be reached without these.
+        if (n.parent && !last(n.parent)?.up) up(n.parent, i);
+    };
+    const down = (n, i) => {
+        if (last(n)?.up) n.states.push({ ...last(n), i, up: false });
+        for (const child of n.children) down(child, i);
+    };
+
+    // The name is logged right after the device was found.
+    let found = null;
+    rows.forEach((r, i) => {
+        if (r[0] === LOG) {
+            const m = r[3].match(LOG_DEVICE_RE);
+            if (!m) return;
+            const n = node(+m[1], m[2]), id = m[3].match(/^new (device|host) found, vendor=(\w+) device=(\w+)/);
+            if (id) {
+                up(n, i, { kind: id[1] === "host" ? "Host" : "Router", name: `${id[2]}:${id[3]}` });
+                found = n;
+            } else if (/^(device|host) disconnected/.test(m[3])) {
+                down(n, i);
+                found = null;
+            } else if (found === n) {
+                up(n, i, { name: m[3] });
+                found = null;
+            }
+        } else if (r[0] === CTL && !r[7]) {
+            const pdf = strs[r[6]], route = strs[r[9]];
+            if (r[15]) {
+                const child = nodes.get(r[8] + "-" + childOf(route, parseInt(strs[r[10]])));
+                if (child) down(child, i);
+            } else if (fn(r) === "tb_rx" && /^(Read|Write) Response/.test(pdf)) {
+                up(node(r[8], route), i, { kind: "Router" });
+            } else if (fn(r) === "tb_rx" && pdf.startsWith("Inter-Domain")) {
+                up(node(r[8], route), i, { kind: "Host" });
+            }
+        }
+    });
+    // For example a retimer or something that failed before it was added.
+    for (const [key, n] of nodes) if (!n.states.length && !n.children.length) nodes.delete(key);
+}
+
+// Filtering.
+const full = N ? [rows[0][1], rows[N - 1][1]] : [0, 0];
+let range = full.slice();
+const enabled = [true, true, true];
+let onlyProblems = false;
+let view = new Int32Array(0);
+let selected = -1;
+let clock = meta.wall ? "wall" : "boot";
+const searchText = [];
+
+function rowText(i) {
+    if (searchText[i] === undefined) {
+        const r = rows[i];
+        let s = eventName(r) + " " + (r[0] === LOG ? "" : fn(r) + " " + strs[r[2]] + " ") + target(r) + " " + summary(r);
+        if (r[0] === CTL) {
+            for (let j = 1; j < r[18].length; j += 2) {
+                if (regs[r[18][j]][0]) s += " " + regs[r[18][j]][0];
+            }
+        }
+        searchText[i] = s;
+    }
+    return searchText[i];
+}
+
+function matcher() {
+    const q = $("search").value;
+    $("search").classList.remove("invalid");
+    if (!q) return null;
+    const m = q.match(/^\/(.+)\/$/);
+    if (m) {
+        try {
+            const re = new RegExp(m[1], "i");
+            return i => re.test(rowText(i));
+        } catch {
+            $("search").classList.add("invalid");
+            return null;
+        }
+    }
+    const lower = q.toLowerCase();
+    return i => rowText(i).toLowerCase().includes(lower);
+}
+
+function applyFilters() {
+    const match = matcher();
+    const domain = $("domain").value, route = $("route").value, event = $("event").value;
+    const out = new Int32Array(N);
+    let n = 0;
+    for (let i = 0; i < N; i++) {
+        const r = rows[i], src = r[0];
+        if (!enabled[src] || r[1] < range[0] || r[1] > range[1]) continue;
+        if (onlyProblems && !problem.has(i)) continue;
+        if (domain && src === CTL && String(r[8]) !== domain) continue;
+        if (route && src === CTL && strs[r[9]] !== route) continue;
+        if (event && src !== LOG && eventName(r) !== event) continue;
+        if (match && !match(i)) continue;
+        out[n++] = i;
+    }
+    view = out.subarray(0, n);
+    showCount();
+    $("empty").hidden = n > 0;
+    layout();
+    if (selected >= 0) reveal(selected, true);
+    else setTop(0);
+    drawTimeline();
+    updateTopology();
+}
+
+// Virtualized list. "top" is the scroll position in pixels as if there was no height limit.
+const scroller = $("scroll"), pool = [];
+let top_ = 0, ratio = 1, expected = -1;
+
+function layout() {
+    const total = view.length * ROW_H, h = scroller.clientHeight;
+    const spacer = Math.min(total, MAX_SPACER);
+    $("spacer").style.height = spacer + "px";
+    ratio = total > spacer ? (total - h) / (spacer - h) : 1;
+}
+
+function setTop(px) {
+    top_ = Math.max(0, Math.min(px, view.length * ROW_H - scroller.clientHeight));
+    scroller.scrollTop = top_ / ratio;
+    expected = scroller.scrollTop;
+    render();
+}
+
+function lowerBound(arr, value, get = x => x) {
+    let lo = 0, hi = arr.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (get(arr[mid]) < value) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
+function reveal(i, center) {
+    const pos = lowerBound(view, i), y = pos * ROW_H, h = scroller.clientHeight;
+    if (center) setTop(y - h / 2);
+    else if (y < top_) setTop(y);
+    else if (y + ROW_H > top_ + h) setTop(y + ROW_H - h);
+    else render();
+}
+
+function formatTime(us) {
+    if (clock === "sel" && selected >= 0) {
+        const d = us - rows[selected][1];
+        return (d >= 0 ? "+" : "-") + (Math.abs(d) / 1e6).toFixed(6);
+    }
+    if (clock === "wall" && meta.boot !== null) {
+        const ms = meta.boot * 1000 + Math.floor(us / 1000), d = new Date(ms);
+        return d.toTimeString().slice(0, 8) + "." + String(us % 1e6).padStart(6, "0");
+    }
+    return (us / 1e6).toFixed(6);
+}
+
+function render() {
+    const h = scroller.clientHeight, first = Math.floor(top_ / ROW_H);
+    const count = Math.min(Math.ceil(h / ROW_H) + 1, view.length - first);
+    while (pool.length < count) {
+        const div = document.createElement("div");
+        for (let c = 0; c < 6; c++) div.append(document.createElement("div"));
+        div.addEventListener("click", e => clickRow(div.index, e));
+        div.addEventListener("mousedown", e => {
+            // Do not select the text.
+            if (e.shiftKey || e.ctrlKey || e.metaKey) e.preventDefault();
+            else if (e.button === 0) dragFrom = div.index;
+        });
+        $("rows").append(div);
+        pool.push(div);
+    }
+    pool.forEach((div, k) => {
+        div.hidden = k >= count;
+        if (div.hidden) return;
+        const i = view[first + k], r = rows[i], c = div.children;
+        div.index = i;
+        div.className = "row" + (problem.has(i) ? " problem" : "") + (i === selected ? " selected" : "") +
+            (selected >= 0 && pair[selected] === i ? " partner" : "") + (marked[i] ? " marked" : "");
+        div.style.top = (first + k) * ROW_H - top_ + "px";
+        div.style.borderLeftColor = `var(--s${r[0]})`;
+        c[0].textContent = formatTime(r[1]);
+        c[1].textContent = first + k ? "+" + duration(r[1] - rows[view[first + k - 1]][1]) : "";
+        c[2].textContent = (problem.has(i) ? "⚠ " : "") + eventName(r);
+        c[3].textContent = r[0] === CTL ? r[8] : "";
+        c[4].textContent = target(r);
+        c[5].textContent = summary(r).replace(/\n/g, " ⏎ ").slice(0, 400);
+    });
+}
+
+scroller.addEventListener("scroll", () => {
+    if (Math.abs(scroller.scrollTop - expected) < 1) return;
+    expected = -1;
+    top_ = scroller.scrollTop * ratio;
+    render();
+    drawTimeline();
+});
+scroller.addEventListener("wheel", e => {
+    if (ratio === 1 || e.ctrlKey) return;
+    e.preventDefault();
+    setTop(top_ + e.deltaY * (e.deltaMode === 1 ? ROW_H : e.deltaMode === 2 ? scroller.clientHeight : 1));
+    drawTimeline();
+}, { passive: false });
+
+// Details. All the contents is untrusted so this only uses textContent.
+function el(tag, text, cls) {
+    const e = document.createElement(tag);
+    if (text !== undefined) e.textContent = text;
+    if (cls) e.className = cls;
+    return e;
+}
+
+function fieldText(v, [start, stop, name, short, values]) {
+    const value = Math.floor(v / 2 ** start) % 2 ** (stop - start + 1), known = values && values[value];
+    return [`[${String(start).padStart(2, "0")}:${String(stop).padStart(2, "0")}]`, hex(value),
+        name + (short ? ` (${short})` : "") + (known ? ` → ${known}` : "")];
+}
+
+function showDetails(i) {
+    const r = rows[i], box = $("details"), dl = el("dl");
+    const add = (k, v) => { if (v !== null && v !== undefined && v !== "") dl.append(el("dt", k), el("dd", String(v))); };
+
+    box.replaceChildren(el("h2", eventName(r)));
+    if (problem.has(i)) box.append(el("p", "⚠ " + problem.get(i), "why"));
+    add("Time from boot", (r[1] / 1e6).toFixed(6));
+    if (meta.boot !== null) add("Wall clock", new Date(meta.boot * 1000 + r[1] / 1000).toString());
+
+    if (r[0] === LOG) {
+        add("Level", r[2] === null ? null : LEVELS[r[2]]);
+        box.append(dl, el("h3", "Message"), el("pre", r[3]));
+        box.scrollTop = 0;
+        return;
+    }
+
+    // Not available if the page was made from text output.
+    if (strs[r[2]]) {
+        add("Task", `${strs[r[2]]} (${r[3]})`);
+        add("CPU", r[4]);
+    }
+    add("Function", fn(r));
+
+    if (r[0] === CTL) {
+        add("PDF", r[19] === null ? null : `${r[19]} / ${strs[r[6]]}`);
+        add("Domain", r[8]);
+        add("Route", strs[r[9]]);
+        add("Adapter", r[10] === null ? null : strs[r[10]]);
+        add("Config space", r[11] === null ? null : strs[r[11]]);
+        add("Address", r[12] === null ? null : hex(r[12]));
+        add("Size", r[13] === null ? null : r[13] + " dwords");
+        add("Event", r[14] === null ? null : strs[r[14]]);
+        add("Packet type", r[16] === null ? null : strs[r[16]]);
+        add("Dropped", r[7] ? "yes" : "no");
+    }
+    box.append(dl);
+
+    const other = pair[i];
+    if (other >= 0) {
+        const b = el("button", `${eventName(rows[other])} ${duration(Math.abs(rows[other][1] - r[1]))} ${other > i ? "later" : "earlier"}`);
+        b.style.marginTop = "10px";
+        b.addEventListener("click", () => jump(other));
+        box.append(b);
+    }
+
+    if (r[0] === OTHER) box.append(el("h3", "Contents"), el("pre", r[6]));
+    if (r[0] === CTL) {
+        const table = el("table"), head = el("tr"), words = r[18];
+        for (const t of ["Dword", "Address", "Value", "Name", "Binary", "ASCII"]) head.append(el("th", t));
+        table.append(head);
+        for (let w = 0; w < words.length / 2; w++) {
+            const v = words[w * 2], [name, fields] = regs[words[w * 2 + 1]], tr = el("tr", undefined, "word");
+            const bytes = [24, 16, 8, 0].map(s => (v >>> s) & 0xff);
+            const isData = r[17] !== null && w >= r[17] && r[12] !== null;
+            tr.append(el("td", hex(w, 2)), el("td", isData ? hex(r[12] + w - r[17], 4) : ""), el("td", hex(v, 8)),
+                el("td", name ?? ""), el("td", bytes.map(b => b.toString(2).padStart(8, "0")).join(" ")),
+                el("td", bytes.map(b => b >= 32 && b < 127 ? String.fromCharCode(b) : ".").join("")));
+            table.append(tr);
+            for (const field of fields) {
+                const [bits, value, text] = fieldText(v, field), f = el("tr", undefined, "field"), desc = el("td", text);
+                desc.colSpan = 3;
+                f.append(el("td"), el("td", bits), el("td", value), desc);
+                table.append(f);
+            }
+        }
+        box.append(el("h3", "Packet"), table);
+    }
+    box.scrollTop = 0;
+}
+
+function buildTopology() {
+    const byRoute = (a, b) => a.domain - b.domain || parseInt(a.where?.split(":")[1] ?? 0) - parseInt(b.where?.split(":")[1] ?? 0);
+    const routes = new Set(rows.filter(r => r[0] === CTL).map(r => r[8] + "-" + strs[r[9]]));
+    const list = (items, box) => {
+        const ul = el("ul");
+        for (const n of items.sort(byRoute)) {
+            const li = el("li");
+            n.button = el("button");
+            n.label = el("span");
+            n.note = el("span", undefined, "where");
+            n.button.append(el("span", undefined, "dot"), el("span", n.route, "route"), n.label, n.note);
+            n.button.disabled = !routes.has(n.key);
+            n.button.addEventListener("click", () => {
+                const active = isFiltered(n);
+                $("route").value = active ? "" : n.route;
+                $("domain").value = active ? "" : String(n.domain);
+                applyFilters();
+            });
+            li.append(n.button);
+            if (n.children.length) list(n.children, li);
+            ul.append(li);
+        }
+        box.append(ul);
+    };
+    $("topology").hidden = !nodes.size;
+    list([...nodes.values()].filter(n => !n.parent), $("topology"));
+}
+
+const isFiltered = n => $("route").value === n.route && ($("domain").value || String(n.domain)) === String(n.domain);
+
+// Shows how things were at the selected row.
+function updateTopology() {
+    const at = selected >= 0 ? selected : N - 1, r = rows[selected];
+    const domains = new Set([...nodes.values()].map(n => n.domain)).size;
+    const m = r?.[0] === LOG && r[3].match(LOG_DEVICE_RE);
+    const current = m ? m[1] + "-" + m[2] : r?.[0] === CTL ? r[8] + "-" + strs[r[9]] : "";
+
+    $("topology").firstElementChild.textContent = "Topology " + (selected >= 0 ? "at the selected row" : "at the end") + ", as seen in this capture";
+    for (const n of nodes.values()) {
+        const state = n.states[lowerBound(n.states, at + 1, s => s.i) - 1];
+        const { kind, name } = state ?? n.states[0] ?? { kind: "Router", name: "" };
+        const title = n.parent ? name || kind : "Host router" + (domains > 1 ? `, domain ${n.domain}` : "");
+        n.label.textContent = title;
+        n.note.textContent = [n.where && "at " + n.where, name && kind === "Host" && "host", !state ? "not seen yet" : !state.up && "unplugged"].filter(Boolean).join(", ");
+        n.button.className = (state?.up ? "up" : "") + (n.key === current ? " current" : "");
+        n.button.title = n.button.disabled ? "No control packets for this route" : "Show only control packets of this route";
+        press(n.button, isFiltered(n));
+    }
+}
+
+// Marking rows and copying them as text.
+const marked = new Uint8Array(N);
+let visual = null, dragFrom = -1, copying = null;
+
+function showCount() { $("shown").textContent = `${num(view.length)} of ${num(N)} events`; }
+
+function updateMarks() {
+    const n = marked.reduce((sum, m) => sum + m, 0);
+    $("marks").hidden = !n;
+    $("copy").textContent = `Copy ${num(n)} ${n === 1 ? "row" : "rows"}`;
+    render();
+}
+
+// Only marks the rows that are not filtered out.
+function markRange(a, b) {
+    const end = Math.max(a, b);
+    for (let k = lowerBound(view, Math.min(a, b)); k < view.length && view[k] <= end; k++) marked[view[k]] = 1;
+}
+
+function clearMarks() {
+    visual = null;
+    marked.fill(0);
+    updateMarks();
+}
+
+// Everything from the row where this was started is marked until this is called again.
+function toggleVisual() {
+    visual = visual || selected < 0 ? null : { from: selected, before: marked.slice() };
+    if (visual) select(selected);
+}
+
+function clickRow(i, e) {
+    if (e.shiftKey) markRange(selected < 0 ? i : selected, i);
+    else if (e.ctrlKey || e.metaKey) marked[i] ^= 1;
+    select(i);
+    updateMarks();
+}
+
+document.addEventListener("mousemove", e => {
+    if (dragFrom < 0 || !(e.buttons & 1) || !view.length) return;
+    // Rows do not get the events while the browser is selecting text. This also scrolls when outside of the list.
+    const y = e.clientY - scroller.getBoundingClientRect().top;
+    const i = view[Math.max(0, Math.min(view.length - 1, Math.floor((top_ + y) / ROW_H)))];
+    if (!$("rows").classList.contains("marking")) {
+        if (i === dragFrom) return;
+        visual = { from: dragFrom, before: marked.slice() };
+        $("rows").classList.add("marking");
+        getSelection().removeAllRanges();
+    }
+    if (i !== selected) select(i);
+});
+
+document.addEventListener("mouseup", () => {
+    if ($("rows").classList.contains("marking")) visual = null;
+    $("rows").classList.remove("marking");
+    dragFrom = -1;
+});
+
+function packetText(r) {
+    const lines = [], words = r[18];
+    for (let w = 0; w < words.length / 2; w++) {
+        const v = words[w * 2], [name, fields] = regs[words[w * 2 + 1]];
+        const isData = r[17] !== null && w >= r[17] && r[12] !== null;
+        lines.push(`    ${hex(w, 2)}/${isData ? (r[12] + w - r[17]).toString(16).padStart(4, "0") : "----"} ${hex(v, 8)} ${name ?? ""}`);
+        for (const field of fields) {
+            const [bits, value, desc] = fieldText(v, field);
+            lines.push(`      ${bits} ${value.padStart(10)} ${desc}`);
+        }
+    }
+    return lines;
+}
+
+function copyText(list, details) {
+    const times = list.map(i => formatTime(rows[i][1]));
+    const width = get => list.reduce((max, i) => rows[i][0] === LOG ? max : Math.max(max, get(rows[i]).length), 0);
+    const timeW = Math.max(12, times.reduce((max, t) => Math.max(max, t.length), 0));
+    // The domain is only interesting if there are many.
+    const many = $("domain").options.length > 2;
+    const where = r => (many && r[0] === CTL ? r[8] + "-" : "") + target(r);
+    const packet = get => width(r => r[0] === CTL && r[11] !== null ? get(r) : "");
+    const eventW = width(eventName), whereW = width(where), csW = packet(r => strs[r[11]]), typeW = packet(adapterType);
+    const lines = [];
+    list.forEach((i, k) => {
+        const r = rows[i], time = `[${times[k].padStart(timeW)}] `;
+        // Same as in dmesg.
+        const text = r[0] === LOG ? r[3] :
+            [eventName(r).padEnd(eventW), where(r).padEnd(whereW), summary(r, csW, typeW)].join("  ");
+        lines.push(...text.split("\n").map((line, l) => (l ? " ".repeat(time.length) : time) + line));
+        if (details && r[0] === CTL) lines.push(...packetText(r));
+    });
+    return lines.map(line => line.trimEnd() + "\n").join("");
+}
+
+// Copies the marked rows, or the selected one if there are none.
+document.addEventListener("copy", e => {
+    const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName);
+    if (!copying && (typing || !getSelection().isCollapsed)) return;
+    let list = [];
+    marked.forEach((m, i) => { if (m) list.push(i); });
+    if (!list.length && selected >= 0) list = [selected];
+    if (!list.length) return;
+    e.clipboardData.setData("text/plain", copyText(list, copying?.details));
+    e.preventDefault();
+    if (copying) copying.done = true;
+    clearMarks();
+    $("shown").textContent = `Copied ${num(list.length)} ${list.length === 1 ? "row" : "rows"}`;
+    setTimeout(showCount, 2000);
+});
+
+// The clipboard API is not available in all browsers when the page is opened from a file.
+function copyRows(details) {
+    copying = { details, done: false };
+    document.execCommand("copy");
+    if (!copying.done && (selected >= 0 || marked.includes(1))) $("shown").textContent = "The browser did not allow copying";
+    copying = null;
+}
+
+function select(i, center) {
+    selected = i;
+    if (visual) {
+        marked.set(visual.before);
+        markRange(visual.from, i);
+        updateMarks();
+    }
+    showDetails(i);
+    reveal(i, center);
+    drawTimeline();
+    updateTopology();
+}
+
+// Selects the row even if it is currently filtered out.
+function jump(i) {
+    if (view[lowerBound(view, i)] !== i) resetFilters();
+    select(i, true);
+}
+
+function step(delta) {
+    if (!view.length) return;
+    const pos = lowerBound(view, selected);
+    select(view[selected < 0 ? 0 : Math.max(0, Math.min(view.length - 1, pos + delta))]);
+}
+
+function nextProblem(dir) {
+    const list = Array.from(view).filter(i => problem.has(i));
+    if (!list.length) return;
+    let pos = lowerBound(list, dir > 0 ? selected + 1 : selected);
+    if (dir < 0) pos--;
+    select(list[(pos + list.length) % list.length], true);
+}
+
+function nextMarker(dir) {
+    const next = dir > 0 ? markers.find(m => m.i > selected) : markers.findLast(m => m.i < selected);
+    if (next) jump(next.i);
+}
+
+// Timeline. One lane per source, each scaled separately, so that busy ones do not hide the rest.
+const canvas = $("canvas"), LANE = 22, LABEL = 104, AXIS = 22;
+const MARKS = markers.length ? LANE : 0;
+const lanes = [LOG, CTL, OTHER].filter(s => rows.some(r => r[0] === s));
+let bins = null, hover = -1, drag = null;
+
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const plotW = () => canvas.clientWidth - LABEL - 12;
+const xToTime = x => range[0] + Math.max(0, Math.min(1, (x - LABEL) / plotW())) * (range[1] - range[0]);
+const timeToX = t => LABEL + (t - range[0]) / (range[1] - range[0] || 1) * plotW();
+
+function computeBins() {
+    const n = Math.max(1, Math.floor(plotW() / 4)), span = range[1] - range[0] || 1;
+    const key = [n, ...range].join();
+    if (bins && bins.key === key) return;
+    bins = { key, n, count: lanes.map(() => new Uint32Array(n)), bad: new Uint32Array(n) };
+    const laneOf = SOURCES.map((_, s) => lanes.indexOf(s));
+    for (let i = lowerBound(rows, range[0], r => r[1]); i < N && rows[i][1] <= range[1]; i++) {
+        const b = Math.min(n - 1, Math.floor((rows[i][1] - range[0]) / span * n));
+        bins.count[laneOf[rows[i][0]]][b]++;
+        if (problem.has(i)) bins.bad[b]++;
+    }
+}
+
+// Markers that would be on top of each other are combined.
+function markerGroups() {
+    const groups = [];
+    for (const m of markers) {
+        if (m.t < range[0] || m.t > range[1]) continue;
+        const x = timeToX(m.t), last = groups[groups.length - 1];
+        if (last && x - last.x < 16) last.markers.push(m);
+        else groups.push({ x, markers: [m] });
+    }
+    return groups;
+}
+
+function drawMarkers(g, bottom) {
+    if (!MARKS) return;
+    const groups = markerGroups();
+    g.fillStyle = css("--ink2");
+    g.fillText("Markers", 12, MARKS / 2 + 2);
+    groups.forEach(({ x, markers }, k) => {
+        const icons = [...new Set(markers.map(m => m.icon))].join("");
+        const label = markers.length === 1 ? `${icons} ${markers[0].text}` : `${icons} ×${markers.length}`;
+        const space = (groups[k + 1]?.x ?? LABEL + plotW()) - x - 6;
+        g.fillStyle = css("--axis");
+        g.fillRect(x, 4, 1, bottom - 4);
+        g.fillStyle = css("--ink");
+        for (const text of [label, icons, icons[0]]) {
+            if (g.measureText(text).width <= space || text === icons[0]) {
+                g.fillText(text, x + 3, MARKS / 2 + 2);
+                break;
+            }
+        }
+    });
+}
+
+const markersAt = x => markerGroups().findLast(g => x >= g.x - 4 && x < g.x + 16)?.markers ?? [];
+
+function drawTimeline() {
+    const w = canvas.clientWidth, h = MARKS + (lanes.length + 1) * LANE + AXIS + 6, dpr = window.devicePixelRatio || 1;
+    canvas.style.height = h + "px";
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    computeBins();
+    const g = canvas.getContext("2d");
+    g.scale(dpr, dpr);
+    g.font = "13px system-ui, sans-serif";
+    g.textBaseline = "middle";
+    const bw = plotW() / bins.n;
+
+    lanes.forEach((s, l) => {
+        const base = MARKS + (l + 1) * LANE + 2, max = Math.max(1, ...bins.count[l]);
+        g.fillStyle = css("--ink2");
+        g.fillText(SOURCES[s], 12, base - LANE / 2 + 2);
+        g.fillStyle = css("--line");
+        g.fillRect(LABEL, base, plotW(), 1);
+        g.fillStyle = enabled[s] ? css("--s" + s) : css("--axis");
+        for (let b = 0; b < bins.n; b++) {
+            const c = bins.count[l][b];
+            if (c) {
+                const bh = Math.max(2, c / max * (LANE - 4));
+                g.fillRect(LABEL + b * bw, base - bh, Math.max(1, bw - 1), bh);
+            }
+        }
+    });
+    const y = MARKS + lanes.length * LANE + 7;
+    g.fillStyle = css("--ink2");
+    g.fillText("⚠ Problems", 12, y + 6);
+    g.fillStyle = css("--bad");
+    for (let b = 0; b < bins.n; b++) if (bins.bad[b]) g.fillRect(LABEL + b * bw, y, Math.max(2, bw - 1), 10);
+
+    const bottom = h - AXIS;
+    drawMarkers(g, bottom);
+    g.fillStyle = css("--ink2");
+    for (let k = 0; k <= 4; k++) {
+        g.textAlign = k === 0 ? "left" : k === 4 ? "right" : "center";
+        g.fillText(formatTime(Math.round(range[0] + (range[1] - range[0]) * k / 4)), LABEL + plotW() * k / 4, bottom + AXIS / 2);
+    }
+    g.textAlign = "left";
+
+    if (view.length) {
+        const first = view[Math.floor(top_ / ROW_H)], last = view[Math.min(view.length - 1, Math.floor((top_ + scroller.clientHeight) / ROW_H))];
+        const x0 = timeToX(rows[first][1]), x1 = timeToX(rows[last][1]);
+        g.globalAlpha = .15;
+        g.fillStyle = css("--ink");
+        g.fillRect(x0, 0, Math.max(3, x1 - x0), bottom);
+        g.globalAlpha = 1;
+    }
+    if (selected >= 0 && rows[selected][1] >= range[0] && rows[selected][1] <= range[1]) {
+        g.fillStyle = css("--accent");
+        g.fillRect(timeToX(rows[selected][1]) - 1, 0, 2, bottom);
+    }
+    if (drag && Math.abs(drag.x1 - drag.x0) > 3) {
+        g.globalAlpha = .25;
+        g.fillStyle = css("--accent");
+        g.fillRect(Math.min(drag.x0, drag.x1), 0, Math.abs(drag.x1 - drag.x0), bottom);
+        g.globalAlpha = 1;
+    } else if (hover >= 0) {
+        g.fillStyle = css("--ink2");
+        g.fillRect(LABEL + (hover + .5) * bw, 0, 1, bottom);
+    }
+}
+
+function showTip(e) {
+    const tip = $("tip"), rect = canvas.getBoundingClientRect(), x = e.clientX - rect.left;
+    hover = x < LABEL || x > LABEL + plotW() ? -1 : Math.min(bins.n - 1, Math.floor((x - LABEL) / plotW() * bins.n));
+    tip.hidden = hover < 0;
+    if (hover >= 0) {
+        const t = Math.round(range[0] + (range[1] - range[0]) * hover / bins.n);
+        tip.replaceChildren(el("div", formatTime(t)));
+        lanes.forEach((s, l) => {
+            const line = el("div"), key = el("i");
+            key.style.background = `var(--s${s})`;
+            line.append(key, el("b", num(bins.count[l][hover])), SOURCES[s]);
+            tip.append(line);
+        });
+        const near = markersAt(x);
+        for (const m of near.slice(0, 8)) tip.append(el("div", `${formatTime(m.t)}  ${m.icon} ${m.text}`));
+        if (near.length > 8) tip.append(el("div", `and ${near.length - 8} more`));
+        if (bins.bad[hover]) tip.append(el("div", `⚠ ${num(bins.bad[hover])} problems`, "bad"));
+        tip.style.left = (x + 14 + tip.offsetWidth > rect.width ? x - 14 - tip.offsetWidth : x + 14) + "px";
+        tip.style.top = "8px";
+    }
+    drawTimeline();
+}
+
+canvas.addEventListener("pointerdown", e => {
+    const x = Math.max(LABEL, e.offsetX);
+    drag = { x0: x, x1: x, marker: e.offsetY < MARKS ? markersAt(e.offsetX)[0] : undefined };
+    canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener("pointermove", e => {
+    if (drag) drag.x1 = Math.max(LABEL, Math.min(LABEL + plotW(), e.offsetX));
+    showTip(e);
+});
+canvas.addEventListener("pointerleave", () => { hover = -1; $("tip").hidden = true; drawTimeline(); });
+canvas.addEventListener("pointercancel", () => { drag = null; drawTimeline(); });
+canvas.addEventListener("pointerup", () => {
+    if (!drag) return;
+    const { x0, x1, marker } = drag;
+    drag = null;
+    if (Math.abs(x1 - x0) > 3) {
+        range = [Math.floor(xToTime(Math.min(x0, x1))), Math.ceil(xToTime(Math.max(x0, x1)))];
+        applyFilters();
+    } else if (marker) {
+        jump(marker.i);
+    } else if (view.length) {
+        const pos = lowerBound(view, xToTime(x0), i => rows[i][1]);
+        select(view[Math.min(pos, view.length - 1)], true);
+    }
+});
+canvas.addEventListener("dblclick", () => { range = full.slice(); applyFilters(); });
+
+// Controls.
+function press(button, on) { button.setAttribute("aria-pressed", on); }
+
+function resetFilters() {
+    $("search").value = "";
+    for (const id of ["domain", "route", "event"]) $(id).value = "";
+    enabled.fill(true);
+    onlyProblems = false;
+    range = full.slice();
+    document.querySelectorAll("#sources button").forEach(b => press(b, true));
+    press($("problems"), false);
+    applyFilters();
+}
+
+function fill(id, all, values) {
+    $(id).append(new Option(all, ""), ...values.map(([v, label]) => new Option(label ?? v, v)));
+    $(id).hidden = values.length < 2;
+    $(id).addEventListener("change", applyFilters);
+}
+
+{
+    const counts = [0, 0, 0], domains = new Set(), routes = new Set(), events = new Map();
+    for (const r of rows) {
+        counts[r[0]]++;
+        if (r[0] === CTL) domains.add(r[8]);
+        if (r[0] === CTL) routes.add(strs[r[9]]);
+        if (r[0] !== LOG) events.set(eventName(r), (events.get(eventName(r)) ?? 0) + 1);
+    }
+    const natural = new Intl.Collator("en", { numeric: true }).compare;
+    fill("domain", "All domains", [...domains].sort((a, b) => a - b).map(d => [String(d), "Domain " + d]));
+    fill("route", "All routes", [...routes].sort((a, b) => a.length - b.length || natural(a, b)).map(r => [r, "Route " + r]));
+    fill("event", "All events", [...events].sort((a, b) => natural(a[0], b[0])).map(([e, n]) => [e, `${e} (${num(n)})`]));
+
+    for (const s of lanes) {
+        const b = el("button", undefined, "toggle"), key = el("span", undefined, "key");
+        key.style.background = `var(--s${s})`;
+        b.append(key, SOURCES[s], el("span", num(counts[s]), "count"));
+        b.style.marginRight = "4px";
+        press(b, true);
+        b.addEventListener("click", () => { enabled[s] = !enabled[s]; press(b, enabled[s]); applyFilters(); });
+        $("sources").append(b);
+    }
+
+    $("problems").append(el("span", "⚠", "bad"), " Problems", el("span", num(problems.length), "count"));
+    $("problems").addEventListener("click", () => { onlyProblems = !onlyProblems; press($("problems"), onlyProblems); applyFilters(); });
+    $("reset").addEventListener("click", resetFilters);
+    $("copy").addEventListener("click", () => copyRows(false));
+    $("copyall").addEventListener("click", () => copyRows(true));
+    $("unmark").addEventListener("click", clearMarks);
+
+    // Kernel log typically covers much longer time than the trace.
+    const traced = rows.filter(r => r[0] !== LOG);
+    $("fit").hidden = !traced.length || traced.length === N;
+    $("fit").addEventListener("click", () => {
+        const start = traced[0][1], end = traced[traced.length - 1][1], pad = Math.ceil((end - start) / 100);
+        range = [start - pad, end + pad];
+        applyFilters();
+    });
+
+    let timer;
+    $("search").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(applyFilters, 200); });
+
+    if (meta.boot === null) $("clock").querySelector("[value=wall]").remove();
+    $("clock").value = clock;
+    $("clock").addEventListener("change", () => { clock = $("clock").value; render(); drawTimeline(); });
+
+    $("info").textContent = [meta.source, meta.log && "kernel log: " + meta.log, "tbtools " + meta.version].filter(Boolean).join(" · ");
+    if (meta.written && meta.written[1] > meta.written[0]) {
+        $("notice").hidden = false;
+        $("notice").textContent = `The trace buffer was full: ${num(meta.written[1] - meta.written[0])} trace entries were overwritten before this capture was taken.`;
+    }
+
+    $("theme").addEventListener("click", () => {
+        const root = document.documentElement;
+        const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+        root.dataset.theme = dark ? "light" : "dark";
+        try { localStorage.setItem("tbtrace-theme", root.dataset.theme); } catch { /* not available */ }
+        drawTimeline();
+    });
+    try {
+        const theme = localStorage.getItem("tbtrace-theme");
+        if (theme) document.documentElement.dataset.theme = theme;
+    } catch { /* not available */ }
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawTimeline);
+
+    $("split").addEventListener("pointerdown", e => {
+        const move = m => { $("side").style.width = Math.max(200, Math.min(innerWidth - 300, innerWidth - m.clientX)) + "px"; };
+        const up = () => { $("split").removeEventListener("pointermove", move); $("split").removeEventListener("pointerup", up); };
+        $("split").setPointerCapture(e.pointerId);
+        $("split").addEventListener("pointermove", move);
+        $("split").addEventListener("pointerup", up);
+    });
+}
+
+document.addEventListener("keydown", e => {
+    if (e.metaKey || e.altKey) return;
+    if (/^(INPUT|SELECT)$/.test(e.target.tagName)) {
+        if (e.key === "Escape") e.target.blur();
+        return;
+    }
+    const page = Math.max(1, Math.floor(scroller.clientHeight / ROW_H) - 1);
+    const half = Math.max(1, Math.floor(page / 2));
+    // These override the browser shortcuts. Its find does not see the rows outside of the view anyway.
+    const ctrl = {
+        f: () => step(page), b: () => step(-page), d: () => step(half), u: () => step(-half),
+    };
+    const plain = {
+        ArrowDown: () => step(1), j: () => step(1), ArrowUp: () => step(-1), k: () => step(-1),
+        PageDown: () => step(page), PageUp: () => step(-page), Home: () => step(-N), End: () => step(N),
+        g: () => step(-N), G: () => step(N),
+        n: () => nextProblem(1), N: () => nextProblem(-1),
+        m: () => nextMarker(1), M: () => nextMarker(-1),
+        p: () => { if (selected >= 0 && pair[selected] >= 0) jump(pair[selected]); },
+        v: toggleVisual, V: toggleVisual, y: () => copyRows(false), Y: () => copyRows(true), Escape: clearMarks,
+        "/": () => $("search").focus(),
+    };
+    const keys = e.ctrlKey ? ctrl : plain;
+    if (keys[e.key]) { e.preventDefault(); keys[e.key](); }
+});
+
+buildTopology();
+new ResizeObserver(() => { layout(); setTop(top_); drawTimeline(); }).observe(scroller);
+applyFilters();
+</script>
+</body>
+</html>

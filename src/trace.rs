@@ -49,13 +49,33 @@
 //! # Ok(())
 //! # }
 //! ```
+//! Iterating the [`Buffer`] only returns the control packets. Use [`Buffer::records()`] to get
+//! everything that is in the buffer. This works with traces taken from another system too.
+//!
+//! ```no_run
+//! # use std::{io, path::Path};
+//! use tbtools::trace::{self, Record};
+//!
+//! # fn main() -> io::Result<()> {
+//! for record in trace::buffer(Path::new("trace.out"))?.records() {
+//!     match record {
+//!         Record::Control(entry) => println!("{} route {:x}", entry.pdf(), entry.route()),
+//!         Record::Log(message) => println!("{}", message.text()),
+//!         other => println!("{other:?}"),
+//!     }
+//! }
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! [tracepoints]: https://docs.kernel.org/trace/events.html
 
 use crate::{
     Address, ConfigSpace, Pdf,
     debugfs::{BitField, BitFields, DATA_DIR, Name},
-    genmask_t, util,
+    genmask_t,
+    kmsg::Message,
+    util,
 };
 use nix::sys::time::{self, TimeVal};
 use regex::Regex;
@@ -71,6 +91,12 @@ use std::{
 };
 use uuid::Uuid;
 
+mod registers;
+mod text;
+
+pub use registers::Registers;
+pub use text::RecordedRegister;
+
 const TRACEFS_ROOT: &str = "/sys/kernel/tracing";
 const TRACEFS_TRACE: &str = "trace";
 const TRACEFS_CURRENT_TRACER: &str = "current_tracer";
@@ -79,6 +105,8 @@ const TRACEFS_EVENTS: &str = "events";
 const TRACEFS_EVENTS_THUNDERBOLT: &str = "thunderbolt";
 const TRACEFS_EVENTS_ENABLE: &str = "enable";
 const TRACEFS_EVENTS_FILTER: &str = "filter";
+
+const CONTROL_EVENTS: &[&str] = &["tb_tx", "tb_rx", "tb_event"];
 
 /// Notification Events.
 ///
@@ -610,8 +638,9 @@ impl<'a> ControlPacket<'a> {
         match pdf {
             Pdf::ReadResponse | Pdf::WriteRequest => {
                 let offset = metadata.len();
-                data_start = Some(offset as u16);
-                data = Some(&dwords[offset..]);
+                // Do not trust the packet to be complete.
+                data = dwords.get(offset..);
+                data_start = data.map(|_| offset as u16);
             }
 
             Pdf::XdomainRequest | Pdf::XdomainResponse => {
@@ -621,8 +650,8 @@ impl<'a> ControlPacket<'a> {
                     .find(|f| f.has_field("Properties Block Generation"))
                 {
                     let offset = field.offset() + 1;
-                    data_start = Some(offset);
-                    data = Some(&dwords[offset as usize..]);
+                    data = dwords.get(offset as usize..);
+                    data_start = data.map(|_| offset);
                 }
             }
 
@@ -646,11 +675,62 @@ where
     serializer.collect_str(&format_args!("{}.{:06}", tv.tv_sec(), tv.tv_usec()))
 }
 
+/// The part that is common to all trace lines.
+struct Header<'a> {
+    task: &'a str,
+    pid: u32,
+    cpu: u16,
+    timestamp: TimeVal,
+    function: &'a str,
+    payload: &'a str,
+}
+
+impl<'a> Header<'a> {
+    fn parse(line: &'a str) -> Option<Self> {
+        static RE: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(
+                r"^\s*(.+)-(\d+)\s+(?:\([^)]*\)\s+)?\[(\d+)\]\s+(?:\S+\s+)?(\d+)\.(\d+):\s+(\w+):\s*(.*?)\s*$"
+            )
+            .unwrap()
+        });
+
+        if line.starts_with('#') {
+            return None;
+        }
+
+        let caps = RE.captures(line)?;
+        Some(Self {
+            task: caps.get(1)?.as_str(),
+            pid: caps[2].parse().ok()?,
+            cpu: caps[3].parse().ok()?,
+            timestamp: TimeVal::new(
+                caps[4].parse::<time::time_t>().ok()?,
+                caps[5].parse::<time::suseconds_t>().ok()?,
+            ),
+            function: caps.get(6)?.as_str(),
+            payload: caps.get(7)?.as_str(),
+        })
+    }
+}
+
+fn parse_kv(s: &str) -> Option<HashMap<String, String>> {
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+=(\w+|\[[^\]]+\])").unwrap());
+    let fields: Vec<_> = RE.find_iter(s).collect();
+    let mut kv = HashMap::new();
+
+    for field in fields {
+        let (key, value) = field.as_str().split_once('=')?;
+        kv.insert(String::from(key), String::from(value));
+    }
+
+    Some(kv)
+}
+
 /// Single parsed trace line.
 ///
 /// Each parsed trace line returned by [`Buffer::iter()`] contains one [`Entry`] that holds the
 /// trace information.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct Entry {
     task: String,
     pid: u32,
@@ -671,10 +751,15 @@ pub struct Entry {
     sn: Option<u8>,
     unplug: Option<u8>,
     data: Vec<u32>,
+    #[serde(skip)]
+    recorded: Option<Box<text::Recorded>>,
 }
 
 impl Entry {
     /// Name of the task that handled the packet.
+    ///
+    /// Empty if the entry is from `tbtrace` text output which does not have this, nor the PID and
+    /// the CPU.
     pub fn task(&self) -> &str {
         &self.task
     }
@@ -768,54 +853,19 @@ impl Entry {
         &self.data
     }
 
+    /// Returns type of the adapter if it was stored in `tbtrace` text output.
+    pub fn adapter_type(&self) -> Option<&str> {
+        self.recorded.as_ref()?.adapter_type.as_deref()
+    }
+
+    /// Returns details of a double word in the packet if they were stored in `tbtrace` text output.
+    pub fn register(&self, offset: u16) -> Option<&RecordedRegister> {
+        self.recorded.as_ref()?.registers.get(offset as usize)
+    }
+
     /// Returns parsed control packet from the trace data.
     pub fn packet(&self) -> Option<ControlPacket<'_>> {
         ControlPacket::parse(self.pdf, self.data())
-    }
-
-    fn parse_task(s: &str) -> Option<String> {
-        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([^ ]+)-").unwrap());
-        let caps = RE.captures(s)?;
-        Some(String::from(&caps[1]))
-    }
-
-    fn parse_pid(s: &str) -> Option<u32> {
-        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([^ ]+)-(\d+)").unwrap());
-        let caps = RE.captures(s)?;
-        caps[2].parse::<u32>().ok()
-    }
-
-    fn parse_cpu(s: &str) -> Option<u16> {
-        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[(\d\d\d)\]").unwrap());
-        let caps = RE.captures(s)?;
-        caps[1].parse::<u16>().ok()
-    }
-
-    fn parse_timestamp(s: &str) -> Option<TimeVal> {
-        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+)\.(\d+):\s+").unwrap());
-        let caps = RE.captures(s)?;
-        let seconds = caps[1].parse::<time::time_t>().ok()?;
-        let useconds = caps[2].parse::<time::suseconds_t>().ok()?;
-        Some(TimeVal::new(seconds, useconds))
-    }
-
-    fn parse_function(s: &str) -> Option<String> {
-        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":\s+(\w+)$").unwrap());
-        let caps = RE.captures(s)?;
-        Some(String::from(&caps[1]))
-    }
-
-    fn parse_kv(s: &str) -> Option<HashMap<String, String>> {
-        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+=(\w+|\[[^\]]+\])").unwrap());
-        let fields: Vec<_> = RE.find_iter(s).collect();
-        let mut kv = HashMap::new();
-
-        for field in fields {
-            let (key, value) = field.as_str().split_once('=')?;
-            kv.insert(String::from(key), String::from(value));
-        }
-
-        Some(kv)
     }
 
     fn parse_data(s: &str) -> Option<Vec<u32>> {
@@ -830,21 +880,12 @@ impl Entry {
     }
 
     fn parse(line: &str) -> Option<Self> {
-        if line.is_empty() || line.starts_with('#') {
-            return None;
-        }
+        Self::from_header(&Header::parse(line)?)
+    }
 
-        let (header, payload) = line.rsplit_once(':')?;
-        let header = header.trim();
-        let payload = payload.trim();
-
-        let task = Self::parse_task(header)?;
-        let pid = Self::parse_pid(header)?;
-        let cpu = Self::parse_cpu(header)?;
-        let timestamp = Self::parse_timestamp(header)?;
-        let function = Self::parse_function(header)?;
-
-        let kv = Self::parse_kv(payload)?;
+    fn from_header(header: &Header) -> Option<Self> {
+        let function = header.function;
+        let kv = parse_kv(header.payload)?;
 
         let pdf = match kv.get("type")?.as_str() {
             "TB_CFG_PKG_READ" if function == "tb_tx" => Pdf::ReadRequest,
@@ -885,11 +926,11 @@ impl Entry {
         let data = Self::parse_data(kv.get("data")?)?;
 
         let entry = Self {
-            task,
-            pid,
-            cpu,
-            timestamp,
-            function,
+            task: header.task.to_string(),
+            pid: header.pid,
+            cpu: header.cpu,
+            timestamp: header.timestamp,
+            function: function.to_string(),
             pdf,
             size,
             dropped,
@@ -903,9 +944,98 @@ impl Entry {
             sn,
             unplug,
             data,
+            recorded: None,
         };
 
         Some(entry)
+    }
+}
+
+/// Trace line that is not from the Thunderbolt/USB4 driver.
+#[derive(Clone, Debug)]
+pub struct OtherEntry {
+    task: String,
+    pid: u32,
+    cpu: u16,
+    timestamp: TimeVal,
+    function: String,
+    message: String,
+}
+
+impl OtherEntry {
+    /// Name of the task that was running.
+    pub fn task(&self) -> &str {
+        &self.task
+    }
+
+    /// PID of the process.
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// Which CPU number this was running.
+    pub fn cpu(&self) -> u16 {
+        self.cpu
+    }
+
+    /// Timestamp of the trace entry.
+    pub fn timestamp(&self) -> &TimeVal {
+        &self.timestamp
+    }
+
+    /// Returns name of the trace event.
+    pub fn function(&self) -> &str {
+        &self.function
+    }
+
+    /// Returns the unparsed contents.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    fn from_header(header: &Header) -> Self {
+        Self {
+            task: header.task.to_string(),
+            pid: header.pid,
+            cpu: header.cpu,
+            timestamp: header.timestamp,
+            function: header.function.to_string(),
+            message: header.payload.to_string(),
+        }
+    }
+}
+
+/// Any line in the trace [`Buffer`].
+#[derive(Debug)]
+pub enum Record {
+    /// Control packet.
+    Control(Entry),
+    /// Trace event from some other part of the kernel.
+    Other(OtherEntry),
+    /// Kernel log message. The input can have these if it is text output of `tbtrace`.
+    Log(Message),
+}
+
+impl Record {
+    /// Timestamp of the trace entry.
+    pub fn timestamp(&self) -> &TimeVal {
+        match self {
+            Self::Control(entry) => entry.timestamp(),
+            Self::Other(entry) => entry.timestamp(),
+            Self::Log(message) => message.timestamp(),
+        }
+    }
+
+    fn parse(line: &str) -> Option<Self> {
+        let header = Header::parse(line)?;
+
+        if CONTROL_EVENTS.contains(&header.function)
+            && let Some(entry) = Entry::from_header(&header)
+        {
+            return Some(Self::Control(entry));
+        }
+
+        Some(Self::Other(OtherEntry::from_header(&header)))
     }
 }
 
@@ -1030,6 +1160,9 @@ pub fn disable() -> Result<()> {
 /// You can create new one and then walk over each entry by calling [`iter()`](Self::iter).
 pub struct Buffer {
     reader: BufReader<File>,
+    written: Option<(u64, u64)>,
+    // Line that was read already but belongs to the next record.
+    pending: Option<String>,
 }
 
 impl Buffer {
@@ -1038,12 +1171,85 @@ impl Buffer {
         let file = OpenOptions::new().read(true).open(path)?;
         let reader = BufReader::new(file);
 
-        Ok(Self { reader })
+        Ok(Self {
+            reader,
+            written: None,
+            pending: None,
+        })
     }
 
     /// Returns iterator over parsed entries.
     pub fn iter(&self) -> &Self {
         self
+    }
+
+    /// Returns iterator over everything in the buffer, not just the control packets.
+    ///
+    /// This understands also text output of `tbtrace dump`, optionally merged with the kernel log.
+    pub fn records(&mut self) -> impl Iterator<Item = Record> + '_ {
+        std::iter::from_fn(move || {
+            loop {
+                let line = self.next_line()?;
+                let record = if text::is_start(&line) {
+                    let rest = self.lines_until_start();
+                    text::parse(&line, &rest)
+                } else {
+                    Record::parse(&line)
+                };
+                // Skip anything that is not parsable.
+                if record.is_some() {
+                    return record;
+                }
+            }
+        })
+    }
+
+    fn lines_until_start(&mut self) -> Vec<String> {
+        let mut lines = Vec::new();
+
+        while let Some(line) = self.next_line() {
+            if text::is_start(&line) {
+                self.pending = Some(line);
+                break;
+            }
+            lines.push(line);
+        }
+
+        lines
+    }
+
+    /// Returns number of entries in the buffer and total number of entries written to it.
+    ///
+    /// If the latter is bigger the oldest entries have been overwritten. This is only available
+    /// after the first entry is read and if the input has the header.
+    pub fn written(&self) -> Option<(u64, u64)> {
+        self.written
+    }
+
+    fn parse_written(line: &str) -> Option<(u64, u64)> {
+        let (_, counts) = line.split_once("entries-in-buffer/entries-written:")?;
+        let (entries, written) = counts.split_whitespace().next()?.split_once('/')?;
+        Some((entries.parse().ok()?, written.parse().ok()?))
+    }
+
+    fn next_line(&mut self) -> Option<String> {
+        if self.pending.is_some() {
+            return self.pending.take();
+        }
+
+        loop {
+            let mut line = Vec::new();
+            if self.reader.read_until(b'\n', &mut line).ok()? == 0 {
+                return None;
+            }
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end_matches(['\n', '\r']);
+            if line.starts_with('#') {
+                self.written = self.written.or_else(|| Self::parse_written(line));
+                continue;
+            }
+            return Some(line.to_string());
+        }
     }
 }
 
@@ -1051,18 +1257,11 @@ impl Iterator for Buffer {
     type Item = Entry;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let mut line = String::new();
-
         loop {
-            let len = self.reader.read_line(&mut line).ok()?;
-            if len == 0 {
-                return None;
-            }
-            // Skip comments and anything that is not parsable.
-            if let Some(entry) = Entry::parse(&line) {
+            // Skip anything that is not parsable.
+            if let Some(entry) = Entry::parse(&self.next_line()?) {
                 return Some(entry);
             }
-            line.clear();
         }
     }
 }
@@ -1135,6 +1334,26 @@ mod test {
         TRACE
             .lines()
             .filter(|l| !l.starts_with("#") && !l.is_empty())
+    }
+
+    #[test]
+    fn parse_other_record() {
+        let record = Record::parse(
+            "          <idle>-0       [000] d.h2.   101.000500: tbnet_tx_skb: skb=0000: a len=10",
+        );
+        let Some(Record::Other(other)) = record else {
+            panic!("expected other trace event");
+        };
+        assert_eq!(other.function(), "tbnet_tx_skb");
+        assert_eq!(other.message(), "skb=0000: a len=10");
+    }
+
+    #[test]
+    fn parse_written() {
+        assert_eq!(
+            Buffer::parse_written("# entries-in-buffer/entries-written: 48757/66044   #P:14"),
+            Some((48757, 66044))
+        );
     }
 
     #[test]
