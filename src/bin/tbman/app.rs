@@ -28,7 +28,7 @@ use tbtools::{
     drom::{DromEntry, RankType, SingleDataPathPreference, TmuMode, TmuRate},
     kmsg::{self, Message},
     monitor::{self, ChangeEvent},
-    trace::{self, Entry, OtherEntry, Record},
+    trace::{self, Entry, OtherEntry, Record, Registers},
     util, {self, ConfigSpace},
 };
 
@@ -1676,7 +1676,7 @@ fn fetch_device_register(
     device: &Device,
     offset: u16,
     value: u32,
-) -> Option<impl BitFields<u32> + Name> {
+) -> Option<Register> {
     // Use the register metadata to print the details if it is available.
     if let Some(register) = match entry.cs() {
         Some(ConfigSpace::Adapter) => {
@@ -1718,6 +1718,21 @@ fn fetch_device_register(
     None
 }
 
+/// Collects what is known about the routers at the selected entry.
+fn trace_registers(siv: &mut Cursive) -> Registers {
+    let entries: &SelectView<Record> = &siv.find_name(VIEW_ENTRIES).unwrap();
+    let count = entries.selected_id().map_or(0, |id| id + 1);
+    let mut registers = Registers::default();
+
+    for (_, record) in entries.iter().take(count) {
+        if let Record::Control(entry) = record {
+            registers.update(entry);
+        }
+    }
+
+    registers
+}
+
 fn view_packet(siv: &mut Cursive, entry: &Entry) {
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
 
@@ -1730,6 +1745,9 @@ fn view_packet(siv: &mut Cursive, entry: &Entry) {
         // Don't really care if this fails, it is just additional non-essential information.
         let _ = fetch_device_registers(entry, device);
     }
+
+    // The router can be gone already so check what the trace says about it as well.
+    let registers = trace_registers(siv);
 
     let mut header = LinearLayout::horizontal();
 
@@ -1771,10 +1789,13 @@ fn view_packet(siv: &mut Cursive, entry: &Entry) {
 
     if let Some(adapter_num) = entry.adapter_num() {
         let mut adapter_details = format!("{adapter_num}");
-        if let Some(ref device) = device
-            && let Some(adapter) = device.adapter(adapter_num)
+        if let Some(kind) = device
+            .as_ref()
+            .and_then(|device| device.adapter(adapter_num))
+            .map(|adapter| adapter.kind())
+            .or_else(|| registers.adapter_type(entry, adapter_num))
         {
-            adapter_details.push_str(&format!(" / {}", adapter.kind()));
+            adapter_details.push_str(&format!(" / {kind}"));
         }
         right.add_child(build_dialog_detail("Adapter:", 14, &adapter_details));
     }
@@ -1817,8 +1838,10 @@ fn view_packet(siv: &mut Cursive, entry: &Entry) {
             line.append(" ");
 
             if packet.data().is_some() && i >= data_start {
-                if let Some(ref device) = device
-                    && let Some(reg) = fetch_device_register(entry, device, data_address, d)
+                if let Some(reg) = device
+                    .as_ref()
+                    .and_then(|device| fetch_device_register(entry, device, data_address, d))
+                    .or_else(|| registers.register(entry, data_address, d))
                 {
                     if let Some(name) = reg.name() {
                         line.append(name);
