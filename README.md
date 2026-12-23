@@ -251,7 +251,24 @@ These operations typically take the link down or make it unusable, so do
 not run them on a port that is in use. The kernel also runs its own port
 operations when something is connected. The USB4 specification does not
 allow any other operations while a BER test is running, so start it only
-after the kernel has enumerated the retimers.
+after the kernel has enumerated the retimers. The receiver needs to have a
+signal all the time so the CL states must be disabled as well, for example
+with `thunderbolt.clx=0` in the kernel command line.
+
+There are two example scripts. [ber-test.sh](scripts/ber-test.sh) runs the
+receiver test and calculates the error rate, and
+[tx-compliance.sh](scripts/tx-compliance.sh) goes through the transmitter
+presets.
+
+Some of the tests are just a single operation, and the result is measured with
+test equipment. For example these put the first transmitter into electrical
+idle, and make it send LFPS continuously:
+```
+  # tbsb -r 0 -a 1 ENTER_EI_TEST adapter=tx0
+  # tbsb -r 0 -a 1 LFPS_TEST adapter=lane-0 mode=continuous
+```
+Run these on the component next to the connector. If there is an on-board
+retimer that is the one, so pass `-i` and `port=remote` as well.
 
 Any opcode can be used even if it is not known. In that case pass the
 metadata and data as numbers. The completion is shown in the same way:
