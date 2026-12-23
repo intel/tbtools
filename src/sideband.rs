@@ -1,0 +1,697 @@
+// Thunderbolt/USB4 debug tools
+//
+// Copyright (C) 2026, Mika Westerberg <westeri@kernel.org>
+
+//! Access to the sideband registers of USB4 ports and retimers.
+//!
+//! The registers are accessed through the kernel `debugfs` interface. Port operations are started
+//! by writing the `Opcode` register, so for these the kernel must be compiled with
+//! `CONFIG_USB4_DEBUGFS_WRITE=y`.
+
+use crate::{
+    Address,
+    debugfs::{self, BitField, BitFields, DATA_DIR, Name},
+    util,
+};
+use serde_json::Value;
+use std::{
+    fmt::{self, Display, Write as _},
+    fs::{self, OpenOptions},
+    io::{Error, ErrorKind, Result, Write},
+    path::PathBuf,
+    str::FromStr,
+    sync::LazyLock,
+    thread,
+    time::{Duration, Instant},
+};
+
+static REGISTERS: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(
+        DATA_DIR
+            .get_file("sideband.json")
+            .unwrap()
+            .contents_utf8()
+            .unwrap(),
+    )
+    .unwrap()
+});
+
+const DEBUGFS_SB_REGS: &str = "sb_regs";
+
+/// Offset of the `Opcode` register.
+pub const OPCODE: u8 = 8;
+/// Offset of the `Metadata` register.
+pub const METADATA: u8 = 9;
+/// Offset of the `Data` register.
+pub const DATA: u8 = 18;
+
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Port operation opcode.
+///
+/// Can be converted from the FourCC format used in the USB4 spec, or from a hexadecimal number.
+/// Any opcode is accepted, including the vendor specific ones.
+///
+/// # Examples
+/// ```
+/// use tbtools::sideband::Opcode;
+///
+/// let opcode: Opcode = "SBER".parse().unwrap();
+/// assert_eq!(opcode, Opcode(0x52454253));
+/// assert_eq!(opcode, "0x52454253".parse().unwrap());
+/// assert_eq!(opcode.to_string(), "SBER");
+/// assert!(!opcode.is_vendor_specific());
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Opcode(pub u32);
+
+impl Opcode {
+    /// The operation completed successfully.
+    const DONE: Self = Self(0);
+    /// The operation is supported but failed.
+    const ERR: Self = Self(u32::from_le_bytes(*b"ERR "));
+    /// The operation is not supported.
+    const ONS: Self = Self(u32::from_le_bytes(*b"!CMD"));
+
+    /// Returns `true` if this is in the range reserved for vendor specific operations.
+    pub fn is_vendor_specific(&self) -> bool {
+        self.0.to_le_bytes()[1].is_ascii_lowercase()
+    }
+}
+
+impl FromStr for Opcode {
+    type Err = String;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        // Four characters is always FourCC even if it happens to be a valid number as well.
+        if !s.starts_with("0x")
+            && let Ok(bytes) = <[u8; 4]>::try_from(s.as_bytes())
+            && bytes.iter().all(|b| b.is_ascii_graphic() || *b == b' ')
+        {
+            return Ok(Self(u32::from_le_bytes(bytes)));
+        }
+
+        util::parse_hex(s)
+            .map(Self)
+            .ok_or_else(|| format!("invalid opcode {s}"))
+    }
+}
+
+impl Display for Opcode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let bytes = self.0.to_le_bytes();
+
+        if bytes.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
+            write!(f, "{}", String::from_utf8_lossy(&bytes))
+        } else {
+            write!(f, "{:#x}", self.0)
+        }
+    }
+}
+
+/// How a port operation completed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Completion {
+    /// Completed successfully.
+    Success,
+    /// The operation is supported but it could not be completed.
+    Failed,
+    /// The operation is not supported.
+    NotSupported,
+}
+
+#[derive(Clone, Debug)]
+struct Metadata {
+    name: String,
+    fields: Option<Vec<BitField>>,
+}
+
+impl Metadata {
+    fn lookup(target: &str, offset: u8) -> Option<Self> {
+        let desc = REGISTERS.as_array()?.iter().find(|r| {
+            r["offset"].as_u64() == Some(offset.into())
+                && r.get("target").is_none_or(|t| t.as_str() == Some(target))
+        })?;
+
+        Some(Self {
+            name: desc["name"].as_str()?.to_string(),
+            fields: BitField::parse(desc),
+        })
+    }
+}
+
+/// Single sideband register.
+///
+/// These are from 3 to 64 bytes long. The bits are numbered from the first bit of the first byte.
+#[derive(Clone, Debug)]
+pub struct SidebandRegister {
+    offset: u8,
+    bytes: Vec<u8>,
+    metadata: Option<Metadata>,
+}
+
+impl SidebandRegister {
+    fn parse_debugfs(line: &str, target: &str) -> Option<Self> {
+        let mut values = line.split_ascii_whitespace();
+        let offset = util::parse_hex(values.next()?)?;
+        // Skips also the registers the kernel reports as not accessible.
+        let bytes = values.map(util::parse_hex).collect::<Option<Vec<u8>>>()?;
+
+        if bytes.is_empty() {
+            return None;
+        }
+
+        Some(Self {
+            offset,
+            bytes,
+            metadata: Metadata::lookup(target, offset),
+        })
+    }
+
+    /// Returns register offset in the sideband register space.
+    pub fn offset(&self) -> u8 {
+        self.offset
+    }
+
+    /// Returns contents of the register.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Returns contents of the register as double words.
+    ///
+    /// The last one is padded with zeroes if the register size is not multiple of 4.
+    pub fn dwords(&self) -> Vec<u32> {
+        self.bytes
+            .chunks(4)
+            .map(|chunk| {
+                let mut dword = [0; 4];
+                dword[..chunk.len()].copy_from_slice(chunk);
+                u32::from_le_bytes(dword)
+            })
+            .collect()
+    }
+
+    /// Sets double word `index` of the register.
+    pub fn set_dword(&mut self, index: usize, value: u32) -> Result<()> {
+        let size = self.bytes.len();
+        let start = index * 4;
+
+        if start >= size {
+            return Err(invalid_input(format!("{self} does not have {index}")));
+        }
+
+        let len = (size - start).min(4);
+        let value = value.to_le_bytes();
+
+        if value[len..].iter().any(|b| *b != 0) {
+            return Err(invalid_input(format!("value does not fit into {self}")));
+        }
+
+        self.bytes[start..start + len].copy_from_slice(&value[..len]);
+        Ok(())
+    }
+
+    /// Sets field value by name or short name.
+    pub fn set_field(&mut self, name: &str, value: u32) -> Result<()> {
+        let range = self
+            .field_by_name(name)
+            .ok_or_else(|| invalid_input(format!("{self} does not have field {name}")))?
+            .range()
+            .clone();
+
+        if u64::from(value) >> range.len() != 0 {
+            return Err(invalid_input(format!("value does not fit into {name}")));
+        }
+
+        for (i, bit) in range.enumerate() {
+            let (byte, mask) = (usize::from(bit / 8), 1 << (bit % 8));
+
+            if value >> i & 1 != 0 {
+                self.bytes[byte] |= mask;
+            } else {
+                self.bytes[byte] &= !mask;
+            }
+        }
+
+        Ok(())
+    }
+}
+
+impl Display for SidebandRegister {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.name() {
+            Some(name) => write!(f, "{name}"),
+            None => write!(f, "{:#04x}", self.offset),
+        }
+    }
+}
+
+impl Name for SidebandRegister {
+    fn name(&self) -> Option<&str> {
+        Some(&self.metadata.as_ref()?.name)
+    }
+}
+
+impl BitFields<u32> for SidebandRegister {
+    fn fields(&self) -> Option<&Vec<BitField>> {
+        self.metadata.as_ref()?.fields.as_ref()
+    }
+
+    fn field_value(&self, field: &BitField) -> u32 {
+        field.range().clone().rev().fold(0, |value, bit| {
+            value << 1 | u32::from(self.bytes[usize::from(bit / 8)] >> (bit % 8) & 1)
+        })
+    }
+}
+
+/// Sideband registers of a USB4 port or a retimer.
+///
+/// # Examples
+/// Check if a retimer is the last one before the Type-C connector.
+/// ```no_run
+/// # use std::{io, time::Duration};
+/// use tbtools::{Address, sideband::{self, Completion, Opcode}};
+///
+/// # fn main() -> io::Result<()> {
+/// # if let Some(mut device) = tbtools::find_device(&Address::Router { domain: 0, route: 0 })? {
+/// // Must be called before accessing adapters.
+/// device.read_adapters()?;
+///
+/// if let Some(adapter) = device.adapter(1) {
+///     // Use adapter.sideband() to access registers of the USB4 port itself.
+///     let mut sb = adapter.retimer_sideband(1)?;
+///     let opcode: Opcode = "LAST".parse().unwrap();
+///
+///     sb.write(&[
+///         (sideband::METADATA, vec![0; 4]),
+///         (sideband::OPCODE, opcode.0.to_le_bytes().to_vec()),
+///     ])?;
+///
+///     if sb.wait(opcode, Duration::from_secs(1))? == Completion::Success {
+///         sb.read()?;
+///         let metadata = sb.register_by_offset(sideband::METADATA).unwrap();
+///         println!("last: {}", metadata.dwords()[0] & 1);
+///     }
+/// }
+/// # }
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Debug)]
+pub struct Sideband {
+    path: PathBuf,
+    target: &'static str,
+    regs: Vec<SidebandRegister>,
+}
+
+impl Sideband {
+    /// Reads the sideband registers of `address`.
+    ///
+    /// This must be either lane 0 adapter of a USB4 port, or a retimer.
+    pub fn new(address: &Address) -> Result<Self> {
+        let mut path = debugfs::path_buf()?;
+
+        let (target, missing) = match address {
+            Address::Adapter {
+                domain,
+                route,
+                adapter,
+            } => {
+                path.push(format!("{domain}-{route:x}"));
+                path.push(format!("port{adapter}"));
+                (
+                    "port",
+                    format!("adapter {adapter} is not lane 0 adapter of a USB4 port"),
+                )
+            }
+            Address::Retimer {
+                domain,
+                route,
+                adapter,
+                index,
+            } => {
+                path.push(format!("{domain}-{route:x}:{adapter}.{index}"));
+                ("retimer", String::from("no such retimer found"))
+            }
+            _ => {
+                return Err(invalid_input(String::from("USB4 port or retimer expected")));
+            }
+        };
+
+        path.push(DEBUGFS_SB_REGS);
+
+        if !path.exists() {
+            return Err(Error::new(ErrorKind::NotFound, missing));
+        }
+
+        let mut sideband = Self {
+            path,
+            target,
+            regs: Vec::new(),
+        };
+        sideband.read()?;
+
+        Ok(sideband)
+    }
+
+    /// Returns `true` if the registers can be written.
+    pub fn is_writable(&self) -> bool {
+        fs::metadata(&self.path).is_ok_and(|m| !m.permissions().readonly())
+    }
+
+    /// Reads all the registers again from the hardware.
+    pub fn read(&mut self) -> Result<()> {
+        self.regs = fs::read_to_string(&self.path)?
+            .lines()
+            .filter_map(|line| SidebandRegister::parse_debugfs(line, self.target))
+            .collect();
+        Ok(())
+    }
+
+    /// Returns all registers that are accessible.
+    pub fn registers(&self) -> &[SidebandRegister] {
+        &self.regs
+    }
+
+    /// Returns register by offset.
+    pub fn register_by_offset(&self, offset: u8) -> Option<&SidebandRegister> {
+        self.regs.iter().find(|r| r.offset == offset)
+    }
+
+    /// Returns register by name. The match is case insensitive.
+    pub fn register_by_name(&self, name: &str) -> Option<&SidebandRegister> {
+        self.regs
+            .iter()
+            .find(|r| r.name().is_some_and(|n| n.eq_ignore_ascii_case(name)))
+    }
+
+    /// Finds register by hexadecimal offset or by name.
+    pub fn find(&self, reg: &str) -> Result<&SidebandRegister> {
+        match util::parse_hex(reg) {
+            Some(offset) => self.register_by_offset(offset),
+            None => self.register_by_name(reg),
+        }
+        .ok_or_else(|| invalid_input(format!("register {reg} not found or not accessible")))
+    }
+
+    /// Parses values given by user into a list that can be passed to [`write()`](Self::write).
+    ///
+    /// Each value is in format `register=value`, `register.field=value` or `register.index=value`
+    /// where index is the double word inside the register. For whole registers the value can be a
+    /// comma separated list of double words. The order is preserved.
+    pub fn parse_values(&self, values: &[String]) -> Result<Vec<(u8, Vec<u8>)>> {
+        let mut regs: Vec<SidebandRegister> = Vec::new();
+        let mut writes: Vec<(u8, Vec<u8>)> = Vec::new();
+
+        for value in values {
+            let (name, value) = value
+                .split_once('=')
+                .ok_or_else(|| invalid_input(format!("{value} is not in format name=value")))?;
+            let (name, field) = match name.split_once('.') {
+                Some((name, field)) => (name, Some(field)),
+                None => (name, None),
+            };
+
+            let offset = self.find(name)?.offset();
+            let i = match regs.iter().position(|r| r.offset() == offset) {
+                Some(i) => i,
+                None => {
+                    regs.push(self.find(name)?.clone());
+                    regs.len() - 1
+                }
+            };
+            let reg = &mut regs[i];
+            let mut len = set_value(reg, field, value)?;
+
+            // Setting several fields of the same register in a row is a single write.
+            if let Some((_, bytes)) = writes.pop_if(|(o, _)| *o == offset) {
+                len = len.max(bytes.len());
+            }
+            writes.push((offset, reg.bytes()[..len].to_vec()));
+        }
+
+        Ok(writes)
+    }
+
+    /// Writes registers to the hardware in the given order.
+    ///
+    /// Each entry is register offset and the bytes to write starting from the beginning of the
+    /// register. Everything is passed to the kernel at once so that it does not run its own port
+    /// operations in the middle.
+    pub fn write(&self, regs: &[(u8, Vec<u8>)]) -> Result<()> {
+        OpenOptions::new()
+            .write(true)
+            .open(&self.path)?
+            .write_all(format_debugfs(regs).as_bytes())
+    }
+
+    /// Waits for port operation `opcode` to complete.
+    ///
+    /// Returns [`ErrorKind::TimedOut`] if this takes longer than `timeout`. Call
+    /// [`read()`](Self::read) after this to get the completion metadata and data.
+    pub fn wait(&mut self, opcode: Opcode, timeout: Duration) -> Result<Completion> {
+        let start = Instant::now();
+
+        loop {
+            self.read()?;
+
+            // It may not be accessible all the time when the operation affects the link.
+            if let Some(reg) = self.register_by_offset(OPCODE) {
+                match Opcode(reg.dwords()[0]) {
+                    Opcode::DONE => return Ok(Completion::Success),
+                    Opcode::ERR => return Ok(Completion::Failed),
+                    Opcode::ONS => return Ok(Completion::NotSupported),
+                    current if current != opcode => {
+                        return Err(Error::other(format!(
+                            "unexpected opcode {current} when waiting for {opcode}"
+                        )));
+                    }
+                    _ => (),
+                }
+            }
+
+            if start.elapsed() >= timeout {
+                return Err(Error::new(
+                    ErrorKind::TimedOut,
+                    format!("operation {opcode} timed out"),
+                ));
+            }
+
+            thread::sleep(POLL_INTERVAL);
+        }
+    }
+}
+
+fn invalid_input(message: String) -> Error {
+    Error::new(ErrorKind::InvalidInput, message)
+}
+
+/// Applies `value` to `reg` and returns how many bytes need to be written.
+fn set_value(reg: &mut SidebandRegister, field: Option<&str>, value: &str) -> Result<usize> {
+    let size = reg.bytes().len();
+    let parse = |v: &str| {
+        util::parse_hex::<u32>(v).ok_or_else(|| invalid_input(format!("invalid value {v}")))
+    };
+
+    let len = match field {
+        None if reg.offset() == OPCODE => {
+            let opcode: Opcode = value.parse().map_err(invalid_input)?;
+            reg.set_dword(0, opcode.0)?;
+            size
+        }
+        None => {
+            let mut len = 0;
+            for (i, v) in value.split(',').enumerate() {
+                reg.set_dword(i, parse(v)?)?;
+                len = (i + 1) * 4;
+            }
+            len
+        }
+        Some(field) => {
+            if let Ok(index) = field.parse::<usize>() {
+                reg.set_dword(index, parse(value)?)?;
+                (index + 1) * 4
+            } else {
+                reg.set_field(field, parse(value)?)?;
+                // The field is known to exist now.
+                usize::from(*reg.field_by_name(field).unwrap().range().end()) / 8 + 1
+            }
+        }
+    };
+
+    // Write the short ones always completely.
+    Ok(if size <= 4 { size } else { len.min(size) })
+}
+
+fn format_debugfs(regs: &[(u8, Vec<u8>)]) -> String {
+    let mut s = String::new();
+
+    for (offset, bytes) in regs {
+        write!(s, "{offset:#04x}").unwrap();
+        for byte in bytes {
+            write!(s, " {byte:#04x}").unwrap();
+        }
+        s.push('\n');
+    }
+
+    s
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    fn parse(line: &str) -> SidebandRegister {
+        SidebandRegister::parse_debugfs(line, "port").unwrap()
+    }
+
+    #[test]
+    fn metadata() {
+        for target in ["port", "retimer"] {
+            for offset in [0, 1, 7, 8, 9, 13, 14, 15, 18] {
+                assert!(Metadata::lookup(target, offset).is_some());
+            }
+        }
+        assert!(Metadata::lookup("port", 12).is_some());
+        assert!(Metadata::lookup("retimer", 12).is_none());
+        assert!(Metadata::lookup("port", 2).is_none());
+        assert!(Metadata::lookup("retimer", 2).is_some());
+    }
+
+    #[test]
+    fn skipped_lines() {
+        for line in ["# register value", "0x05 <not accessible>", "0x05", ""] {
+            assert!(SidebandRegister::parse_debugfs(line, "port").is_none());
+        }
+    }
+
+    #[test]
+    fn fields() {
+        let mut reg = parse("0x0c 0x03 0xf3 0x03");
+
+        assert_eq!(reg.name(), Some("Link Configuration"));
+        assert_eq!(reg.dwords(), [0x03f303]);
+        assert!(reg.flag("Enabling Decision (Lane 1)"));
+        assert!(reg.flag("Bonding Support"));
+        assert!(reg.flag("TBT3-Compatible Speeds Support"));
+        assert!(!reg.flag("Gen 4 Support"));
+
+        reg.set_field("Gen 4 Support", 1).unwrap();
+        reg.set_field("Bonding Support", 0).unwrap();
+        assert_eq!(reg.bytes(), [0x03, 0xe3, 0x07]);
+
+        assert!(reg.set_field("Gen 4 Support", 2).is_err());
+        assert!(reg.set_field("Nope", 0).is_err());
+        assert!(reg.set_dword(0, 0x1000000).is_err());
+        assert!(reg.set_dword(1, 0).is_err());
+
+        let reg = parse("0x00 0x87 0x80 0x00 0x00");
+        assert_eq!(reg.field("Vendor ID"), 0x8087);
+    }
+
+    #[test]
+    fn dwords() {
+        let mut reg = parse("0x12 0x01 0x02 0x03 0x04 0x05 0x06");
+
+        assert_eq!(reg.dwords(), [0x04030201, 0x0605]);
+        reg.set_dword(1, 0xaabb).unwrap();
+        assert_eq!(reg.bytes(), [1, 2, 3, 4, 0xbb, 0xaa]);
+    }
+
+    #[test]
+    fn opcodes() {
+        assert_eq!("LAST".parse(), Ok(Opcode(0x5453414c)));
+        assert_eq!("0x4E45534C".parse(), Ok(Opcode(0x4e45534c)));
+        assert_eq!("0".parse(), Ok(Opcode(0)));
+        // Would be a valid number too.
+        assert_eq!("FACE".parse(), Ok(Opcode(0x45434146)));
+        assert!("LASTS".parse::<Opcode>().is_err());
+        assert!("XxYZ".parse::<Opcode>().unwrap().is_vendor_specific());
+        assert_eq!(Opcode(0x10).to_string(), "0x10");
+    }
+
+    #[test]
+    fn write_format() {
+        assert_eq!(
+            format_debugfs(&[(METADATA, vec![0, 1, 0, 0]), (OPCODE, b"SBER".to_vec())]),
+            "0x09 0x00 0x01 0x00 0x00\n0x08 0x53 0x42 0x45 0x52\n"
+        );
+    }
+
+    fn parse_values(values: &[&str]) -> Result<Vec<(u8, Vec<u8>)>> {
+        let sideband = Sideband {
+            path: PathBuf::new(),
+            target: "port",
+            regs: vec![
+                parse("0x06 0x00 0xaa 0x00 0x00 0x00 0x00"),
+                parse("0x08 0x00 0x00 0x00 0x00"),
+                parse("0x09 0x00 0x00 0x00 0x00"),
+                parse("0x0c 0x03 0xf3 0x03"),
+                parse(&format!("0x12{}", " 0xff".repeat(64))),
+            ],
+        };
+        let values: Vec<_> = values.iter().map(|v| v.to_string()).collect();
+
+        sideband.parse_values(&values)
+    }
+
+    #[test]
+    fn values() {
+        // Order is preserved, and only the given part of the long registers is written.
+        assert_eq!(
+            parse_values(&[
+                "Metadata=0x123",
+                "Data=0x11,0x22",
+                "Data.2=0x33",
+                "Opcode=XxYZ"
+            ])
+            .unwrap(),
+            [
+                (METADATA, vec![0x23, 1, 0, 0]),
+                (DATA, vec![0x11, 0, 0, 0, 0x22, 0, 0, 0, 0x33, 0, 0, 0]),
+                (OPCODE, b"XxYZ".to_vec()),
+            ]
+        );
+        // Same register twice but not in a row.
+        assert_eq!(
+            parse_values(&["9=1", "8=SBER", "metadata=2"]).unwrap(),
+            [
+                (METADATA, vec![1, 0, 0, 0]),
+                (OPCODE, b"SBER".to_vec()),
+                (METADATA, vec![2, 0, 0, 0]),
+            ]
+        );
+        // Fields keep rest of the register.
+        assert_eq!(
+            parse_values(&[
+                "Link Configuration.Gen 4 Support=1",
+                "Link Configuration.Bonding Support=0",
+                "Debug.Debug Capability ID=1",
+            ])
+            .unwrap(),
+            [(12, vec![0x03, 0xe3, 0x07]), (6, vec![1])]
+        );
+        assert_eq!(
+            parse_values(&["Data.1=1"]).unwrap(),
+            [(DATA, vec![0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0])]
+        );
+    }
+
+    #[test]
+    fn invalid_values() {
+        for value in [
+            "Metadata",
+            "Metadata=",
+            "Metadata=xyz",
+            "Metadata=1,2",
+            "Nope=1",
+            "Data.16=0",
+            "Data.Nope=0",
+            "Link Configuration=0x1000000",
+            "Opcode=TOOLONG",
+        ] {
+            assert!(parse_values(&[value]).is_err(), "{value}");
+        }
+    }
+}

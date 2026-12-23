@@ -1,0 +1,97 @@
+[
+  {"offset": 0, "name": "Vendor ID", "bitfields": [
+    {"start_bit": 0, "end_bit": 15, "name": "Vendor ID", "access": "RO"}
+  ]},
+  {"offset": 1, "name": "Product ID", "bitfields": [
+    {"start_bit": 0, "end_bit": 15, "name": "Product ID", "access": "RO"}
+  ]},
+  {"offset": 2, "name": "Firmware Version", "target": "retimer", "bitfields": [
+    {"start_bit": 0, "end_bit": 7, "name": "Version", "access": "RO"},
+    {"start_bit": 8, "end_bit": 15, "name": "Minor Firmware Version", "access": "RO"},
+    {"start_bit": 16, "end_bit": 23, "name": "Major Firmware Version", "access": "RO"}
+  ]},
+  {"offset": 5, "name": "Debug Configuration", "target": "port", "bitfields": [
+    {"start_bit": 0, "end_bit": 1, "name": "Scrambler Re-Sync Support Gen 2 or Gen 3", "access": "RO", "values": [
+      {"name": "Scrambler Re-Sync not supported", "value": 0},
+      {"name": "Scrambler Re-Sync supports Tx only", "value": 1},
+      {"name": "Scrambler Re-Sync supports Tx and Rx", "value": 2}
+    ]},
+    {"start_bit": 2, "end_bit": 3, "name": "Scrambler Re-Sync Support Gen 4", "access": "RO", "values": [
+      {"name": "Scrambler Re-Sync not supported", "value": 0},
+      {"name": "Scrambler Re-Sync supports Tx only", "value": 1},
+      {"name": "Scrambler Re-Sync supports Tx and Rx", "value": 2}
+    ]},
+    {"start_bit": 4, "end_bit": 5, "name": "Enable Scrambler Re-Sync (ESRS) Gen 2 or Gen 3", "access": "R/W", "values": [
+      {"name": "Disable Scrambler Re-Sync", "value": 0},
+      {"name": "Enable Scrambler Re-Sync for Tx only", "value": 1},
+      {"name": "Enable Scrambler Re-Sync for Tx and Rx", "value": 2}
+    ]},
+    {"start_bit": 6, "end_bit": 7, "name": "Enable Scrambler Re-Sync (ESRS) Gen 4", "access": "R/W", "values": [
+      {"name": "Disable Scrambler Re-Sync", "value": 0},
+      {"name": "Enable Scrambler Re-Sync for Tx only", "value": 1},
+      {"name": "Enable Scrambler Re-Sync for Tx and Rx", "value": 2}
+    ]}
+  ]},
+  {"offset": 6, "name": "Debug", "target": "port", "bitfields": [
+    {"start_bit": 0, "end_bit": 7, "name": "Debug Capability ID", "access": "R/W"}
+  ]},
+  {"offset": 7, "name": "LRD Tuning", "bitfields": [
+    {"start_bit": 0, "end_bit": 0, "name": "Response Request", "access": "R/W SC"},
+    {"start_bit": 1, "end_bit": 7, "name": "Data 0", "access": "R/W"},
+    {"start_bit": 8, "end_bit": 15, "name": "Data 1", "access": "R/W"},
+    {"start_bit": 16, "end_bit": 23, "name": "Data 2", "access": "R/W"},
+    {"start_bit": 24, "end_bit": 31, "name": "Data 3", "access": "R/W"}
+  ]},
+  {"offset": 8, "name": "Opcode", "bitfields": [
+    {"start_bit": 0, "end_bit": 7, "name": "Opcode 0", "access": "R/W"},
+    {"start_bit": 8, "end_bit": 15, "name": "Opcode 1", "access": "R/W"},
+    {"start_bit": 16, "end_bit": 23, "name": "Opcode 2", "access": "R/W"},
+    {"start_bit": 24, "end_bit": 31, "name": "Opcode 3", "access": "R/W"}
+  ]},
+  {"offset": 9, "name": "Metadata"},
+  {"offset": 12, "name": "Link Configuration", "target": "port", "bitfields": [
+    {"start_bit": 0, "end_bit": 0, "name": "Enabling Decision (Lane 0)", "access": "RO"},
+    {"start_bit": 1, "end_bit": 1, "name": "Enabling Decision (Lane 1)", "access": "RO"},
+    {"start_bit": 2, "end_bit": 2, "name": "Asymmetric Decision (Tx)", "access": "RO"},
+    {"start_bit": 3, "end_bit": 3, "name": "Asymmetric Decision (Rx)", "access": "RO"},
+    {"start_bit": 8, "end_bit": 8, "name": "Enabling Request (Lane 0)", "access": "RO"},
+    {"start_bit": 9, "end_bit": 9, "name": "Enabling Request (Lane 1)", "access": "RO"},
+    {"start_bit": 12, "end_bit": 12, "name": "Bonding Support", "access": "RO"},
+    {"start_bit": 13, "end_bit": 13, "name": "Gen 3 Support", "access": "RO"},
+    {"start_bit": 14, "end_bit": 14, "name": "RS-FEC Request (Gen 2)", "access": "RO"},
+    {"start_bit": 15, "end_bit": 15, "name": "RS-FEC Request (Gen 3)", "access": "RO"},
+    {"start_bit": 16, "end_bit": 16, "name": "USB4 Sideband Channel Support", "access": "RO"},
+    {"start_bit": 17, "end_bit": 17, "name": "TBT3-Compatible Speeds Support", "access": "RO"},
+    {"start_bit": 18, "end_bit": 18, "name": "Gen 4 Support", "access": "RO"},
+    {"start_bit": 19, "end_bit": 19, "name": "Asymmetric Support 3 Tx", "access": "RO"},
+    {"start_bit": 20, "end_bit": 20, "name": "Asymmetric Support 3 Rx", "access": "RO"},
+    {"start_bit": 21, "end_bit": 21, "name": "Request Asymmetric Tx", "access": "RO"},
+    {"start_bit": 22, "end_bit": 22, "name": "Request Asymmetric Rx", "access": "RO"}
+  ]},
+  {"offset": 13, "name": "Gen 2/3 TxFFE", "bitfields": [
+    {"start_bit": 0, "end_bit": 3, "name": "TxFFE Request (Lane 0)", "access": "RO"},
+    {"start_bit": 4, "end_bit": 4, "name": "Rx Locked (Lane 0)", "access": "RO"},
+    {"start_bit": 5, "end_bit": 5, "name": "Rx Active (Lane 0)", "access": "RO"},
+    {"start_bit": 6, "end_bit": 6, "name": "Clock Switch Done (Lane 0)", "access": "RO"},
+    {"start_bit": 7, "end_bit": 7, "name": "New Request (Lane 0)", "access": "RO"},
+    {"start_bit": 8, "end_bit": 11, "name": "TxFFE Request (Lane 1)", "access": "RO"},
+    {"start_bit": 12, "end_bit": 12, "name": "Rx Locked (Lane 1)", "access": "RO"},
+    {"start_bit": 13, "end_bit": 13, "name": "Rx Active (Lane 1)", "access": "RO"},
+    {"start_bit": 14, "end_bit": 14, "name": "Clock Switch Done (Lane 1)", "access": "RO"},
+    {"start_bit": 15, "end_bit": 15, "name": "New Request (Lane 1)", "access": "RO"},
+    {"start_bit": 16, "end_bit": 19, "name": "TxFFE Setting (Lane 0)", "access": "RO"},
+    {"start_bit": 22, "end_bit": 22, "name": "Request Done (Lane 0)", "access": "RO"},
+    {"start_bit": 23, "end_bit": 23, "name": "Tx Active (Lane 0)", "access": "RO"},
+    {"start_bit": 24, "end_bit": 27, "name": "TxFFE Setting (Lane 1)", "access": "RO"},
+    {"start_bit": 30, "end_bit": 30, "name": "Request Done (Lane 1)", "access": "RO"},
+    {"start_bit": 31, "end_bit": 31, "name": "Tx Active (Lane 1)", "access": "RO"}
+  ]},
+  {"offset": 14, "name": "Gen 4 TxFFE"},
+  {"offset": 15, "name": "Sideband Channel Version", "bitfields": [
+    {"start_bit": 0, "end_bit": 7, "name": "Sub Version", "access": "RO"},
+    {"start_bit": 8, "end_bit": 15, "name": "Minor Version", "access": "RO"},
+    {"start_bit": 16, "end_bit": 23, "name": "Major Version LSB", "access": "RO"},
+    {"start_bit": 24, "end_bit": 31, "name": "Major Version MSB", "access": "RO"}
+  ]},
+  {"offset": 18, "name": "Data"}
+]

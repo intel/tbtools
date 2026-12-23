@@ -13,9 +13,11 @@
 //! written to.
 
 use crate::{
-    device::{ConfigSpace, Device},
+    device::{Address, ConfigSpace, Device},
     drom::Drom,
-    genmask_t, usb4, util,
+    genmask_t,
+    sideband::Sideband,
+    usb4, util,
 };
 use include_dir::{Dir, include_dir};
 use num_traits::Num;
@@ -1646,6 +1648,31 @@ impl Adapter {
         writeln!(&mut writer)?;
 
         writer.flush()
+    }
+
+    /// Reads the sideband registers of the USB4 port.
+    ///
+    /// This must be lane 0 adapter of a USB4 port. The registers are not cached and
+    /// [`write_changed()`](Self::write_changed) does not write them, use the returned [`Sideband`]
+    /// instead.
+    pub fn sideband(&self) -> Result<Sideband> {
+        Sideband::new(&Address::Adapter {
+            domain: self.domain as u8,
+            route: self.route,
+            adapter: self.adapter,
+        })
+    }
+
+    /// Reads the sideband registers of retimer `index` of the USB4 port.
+    ///
+    /// This must be lane 0 adapter of a USB4 port. See also [`sideband()`](Self::sideband).
+    pub fn retimer_sideband(&self, index: u8) -> Result<Sideband> {
+        Sideband::new(&Address::Retimer {
+            domain: self.domain as u8,
+            route: self.route,
+            adapter: self.adapter,
+            index,
+        })
     }
 
     /// Writes all changed registers in all configuration spaces back to the hardware. After this
