@@ -33,6 +33,8 @@ _tbtools_domain_route_adapter()
     adapter=
     path=
     counters=
+    index=
+    sideband=
     for ((i=1; i < ${COMP_CWORD}; i=i+1)); do
         arg="${COMP_WORDS[i]}"
         if [[ $arg == '-d' || $arg == '--domain' ]]; then
@@ -45,6 +47,10 @@ _tbtools_domain_route_adapter()
             path=1
         elif [[ $arg == '-c' || $arg == '--counters' ]]; then
             counters=1
+        elif [[ $arg == '-i' || $arg == '--index' ]]; then
+            index=${COMP_WORDS[i + 1]}
+        elif [[ $arg == '-s' || $arg == '--sideband' ]]; then
+            sideband=1
         fi
     done
 }
@@ -122,6 +128,9 @@ _tbtools_complete_registers()
         # No completion for path or counter registers
         if [[ $path || $counters ]]; then
             return
+        elif [[ $sideband ]]; then
+            registers=$(tbget -d $domain -r $route -a $adapter ${index:+-i $index} -s \
+                -Q "$reg" 2> /dev/null)
         else
             registers=$(tbget -d $domain -r $route -a $adapter -Q "$reg" 2> /dev/null)
         fi
@@ -227,12 +236,12 @@ _tbauth()
 
 _tbdump()
 {
-    local cur prev words cword domain route path counters
+    local cur prev words cword domain route adapter index path counters sideband
     _init_completion || return
 
     if [[ $cur == -* ]]; then
-        COMPREPLY+=($(compgen -W '--domain --route --adapter --path --counters
-            --verbose --cap-id --vs-cap-id --nregs --help --drom' -- "$cur"))
+        COMPREPLY+=($(compgen -W '--domain --route --adapter --index --path --counters
+            --sideband --verbose --cap-id --vs-cap-id --nregs --help --drom' -- "$cur"))
     else
         case $prev in
             --domain | -d)
@@ -249,7 +258,7 @@ _tbdump()
                 _tbtools_complete_all_adapters $route $domain
                 return
                 ;;
-            --cap-id | --vs-cap-id | --nregs | --drom | -[CVND])
+            --cap-id | --vs-cap-id | --nregs | --drom | --index | -[CVNDi])
                 return
                 ;;
         esac
@@ -262,12 +271,12 @@ _tbdump()
 
 _tbget()
 {
-    local cur prev words cword domain route
+    local cur prev words cword domain route adapter index path counters sideband
     _init_completion || return
 
     if [[ $cur == -* ]]; then
-        COMPREPLY+=($(compgen -W '--domain --route --adapter --path --counters
-            --binary --decimal --query --help --verbose --version' -- "$cur"))
+        COMPREPLY+=($(compgen -W '--domain --route --adapter --index --path --counters
+            --sideband --binary --decimal --query --help --verbose --version' -- "$cur"))
     else
         case $prev in
             --domain | -d)
@@ -282,6 +291,9 @@ _tbget()
             --adapter | -a)
                 _tbtools_domain_route_adapter
                 _tbtools_complete_all_adapters $route $domain
+                return
+                ;;
+            --index | -i)
                 return
                 ;;
         esac
@@ -386,12 +398,12 @@ _tbpd()
 
 _tbset()
 {
-    local cur prev words cword domain route adapter
+    local cur prev words cword domain route adapter index path counters sideband
     _init_completion || return
 
     if [[ $cur == -* ]]; then
-        COMPREPLY+=($(compgen -W '--domain --route --adapter --path --counters
-            --help --version' -- "$cur"))
+        COMPREPLY+=($(compgen -W '--domain --route --adapter --index --path --counters
+            --sideband --wait --timeout --help --version' -- "$cur"))
     else
         case $prev in
             --domain | -d)
@@ -406,6 +418,9 @@ _tbset()
             --adapter | -a)
                 _tbtools_domain_route_adapter
                 _tbtools_complete_all_adapters $route $domain
+                return
+                ;;
+            --index | -i | --timeout | -t)
                 return
                 ;;
         esac

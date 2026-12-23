@@ -26,7 +26,8 @@ Following tools are currently available:
 
 `tbset`
 : Write various config spaces. In order to write registers the kernel
-  must have `CONFIG_USB4_DEBUGFS_WRITE=y` set.
+  must have `CONFIG_USB4_DEBUGFS_WRITE=y` set. Can also run port
+  operations through the sideband registers.
 
 `tbmargin`
 : Run receiver lane margining on given USB4 port. This requires that the
@@ -192,6 +193,36 @@ that the USB4 spec does not allow, such as changing vendor defined bits.
 The value is still written.
 
 The currently known registers can be seen in [registers.json](src/data/registers.json).
+
+## Sideband registers
+
+The sideband registers of USB4 ports and retimers can be accessed by
+passing `-s` to `tbdump`, `tbget` and `tbset`. The adapter must be the
+lane 0 adapter of the USB4 port. For example this reads one register of
+the USB4 port and one of the first retimer of the same port:
+```
+  # tbdump -r 0 -a 1 -s -N 1 "Link Configuration" -vv
+  # tbget -r 0 -a 1 -i 1 -s "Firmware Version"
+```
+Port operations are run by writing to the `Opcode` register. The
+registers are written in the order they are in the command line, so any
+metadata and data must come before the opcode. With `--wait` the command
+returns when the operation is complete, and fails if the operation did.
+Below runs `QUERY_LAST_RE-TIMER` on the first retimer and reads back the
+completion metadata:
+```
+  # tbset -r 0 -a 1 -i 1 -s --wait Metadata=0 Opcode=LAST
+  # tbget -r 0 -a 1 -i 1 -s Metadata
+  0x1
+```
+The opcode can be any FourCC or hexadecimal number so vendor specific
+operations work the same way. Note that some of the operations can take
+the link down.
+
+`Data` is 16 double words. Use for example `Data=1,2` to write the first
+two of them, and `Data.1` to access only the second one.
+
+The register names are in [sideband.json](src/data/sideband.json).
 
 ## Vendor defined registers
 
