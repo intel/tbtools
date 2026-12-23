@@ -20,6 +20,7 @@ pub mod drom;
 pub mod kmsg;
 pub mod margining;
 pub mod monitor;
+pub mod operation;
 pub mod sideband;
 pub mod stream;
 pub mod trace;

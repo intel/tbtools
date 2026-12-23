@@ -330,7 +330,7 @@ impl BitField {
         Some(map)
     }
 
-    fn parse_one(value: &Value) -> Option<BitField> {
+    pub(crate) fn parse_one(value: &Value) -> Option<BitField> {
         let range = Self::parse_range(value)?;
         let name = value.get("name")?.as_str().unwrap();
         let value_names = Self::parse_enum(value);

@@ -18,6 +18,7 @@ use std::{
     fmt::{self, Display, Write as _},
     fs::{self, OpenOptions},
     io::{Error, ErrorKind, Result, Write},
+    ops::RangeInclusive,
     path::PathBuf,
     str::FromStr,
     sync::LazyLock,
@@ -44,6 +45,8 @@ pub const OPCODE: u8 = 8;
 pub const METADATA: u8 = 9;
 /// Offset of the `Data` register.
 pub const DATA: u8 = 18;
+
+const DATA_SIZE: usize = 64;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
@@ -259,9 +262,7 @@ impl BitFields<u32> for SidebandRegister {
     }
 
     fn field_value(&self, field: &BitField) -> u32 {
-        field.range().clone().rev().fold(0, |value, bit| {
-            value << 1 | u32::from(self.bytes[usize::from(bit / 8)] >> (bit % 8) & 1)
-        })
+        extract_bits(&self.bytes, field.range()) as u32
     }
 }
 
@@ -355,6 +356,11 @@ impl Sideband {
         Ok(sideband)
     }
 
+    /// Returns `true` if these are registers of a retimer.
+    pub fn is_retimer(&self) -> bool {
+        self.target == "retimer"
+    }
+
     /// Returns `true` if the registers can be written.
     pub fn is_writable(&self) -> bool {
         fs::metadata(&self.path).is_ok_and(|m| !m.permissions().readonly())
@@ -446,6 +452,39 @@ impl Sideband {
             .write_all(format_debugfs(regs).as_bytes())
     }
 
+    /// Runs port operation and waits for it to complete.
+    ///
+    /// The rest of the `Data` register is filled with zeroes as the USB4 spec requires. The
+    /// completion metadata and data can be read from the registers after this.
+    pub fn run(
+        &mut self,
+        opcode: Opcode,
+        metadata: u32,
+        data: &[u32],
+        timeout: Duration,
+    ) -> Result<Completion> {
+        let mut bytes: Vec<_> = data.iter().flat_map(|d| d.to_le_bytes()).collect();
+
+        if bytes.len() > DATA_SIZE {
+            return Err(invalid_input(String::from("too much data")));
+        }
+        bytes.resize(DATA_SIZE, 0);
+
+        self.write(&[
+            (METADATA, metadata.to_le_bytes().to_vec()),
+            (DATA, bytes),
+            (OPCODE, opcode.0.to_le_bytes().to_vec()),
+        ])?;
+
+        let completion = self.wait(opcode, timeout)?;
+        if completion == Completion::Success {
+            // Now that it is complete make sure the registers are from after that.
+            self.read()?;
+        }
+
+        Ok(completion)
+    }
+
     /// Waits for port operation `opcode` to complete.
     ///
     /// Returns [`ErrorKind::TimedOut`] if this takes longer than `timeout`. Call
@@ -483,7 +522,15 @@ impl Sideband {
     }
 }
 
-fn invalid_input(message: String) -> Error {
+/// Returns value of the bits in `range`, counting from the first bit of the first byte.
+pub(crate) fn extract_bits(bytes: &[u8], range: &RangeInclusive<u8>) -> u64 {
+    range.clone().rev().fold(0, |value, bit| {
+        let byte = bytes.get(usize::from(bit / 8)).unwrap_or(&0);
+        value << 1 | u64::from(byte >> (bit % 8) & 1)
+    })
+}
+
+pub(crate) fn invalid_input(message: String) -> Error {
     Error::new(ErrorKind::InvalidInput, message)
 }
 

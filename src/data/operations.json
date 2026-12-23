@@ -1,0 +1,249 @@
+[
+  {"name": "SET_TX_COMPLIANCE", "opcode": "TXCM", "metadata": [
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
+      {"name": "Local", "value": 0},
+      {"name": "Remote", "value": 1}
+    ]},
+    {"start_bit": 6, "end_bit": 8, "name": "Adapter", "required": true, "values": [
+      {"name": "TX0", "value": 0},
+      {"name": "TX1", "value": 1},
+      {"name": "TX2", "value": 2},
+      {"name": "All", "value": 7}
+    ]},
+    {"start_bit": 9, "end_bit": 12, "name": "Pattern", "target": "port", "required": true, "values": [
+      {"name": "PRBS31", "value": 0},
+      {"name": "PRBS15", "value": 1},
+      {"name": "PRBS9", "value": 2},
+      {"name": "PRBS7", "value": 3},
+      {"name": "SQ2", "value": 4},
+      {"name": "SQ4", "value": 5},
+      {"name": "SQ32", "value": 6},
+      {"name": "SQ128", "value": 7},
+      {"name": "PRBS11", "value": 8},
+      {"name": "PRTS7", "value": 9},
+      {"name": "PRTS19", "value": 10},
+      {"name": "STAIRS112", "value": 11},
+      {"name": "SQ224", "value": 12},
+      {"name": "SLOS1", "value": 15}
+    ]},
+    {"start_bit": 9, "end_bit": 12, "name": "Pattern", "target": "retimer", "required": true, "values": [
+      {"name": "PRBS31", "value": 0},
+      {"name": "PRBS15", "value": 1},
+      {"name": "PRBS9", "value": 2},
+      {"name": "PRBS7", "value": 3},
+      {"name": "SQ2", "value": 4},
+      {"name": "SQ4", "value": 5},
+      {"name": "SQ32", "value": 6},
+      {"name": "SQ128", "value": 7},
+      {"name": "PRBS11", "value": 8},
+      {"name": "PRTS7", "value": 9},
+      {"name": "PRTS19", "value": 10},
+      {"name": "STAIRS112", "value": 11},
+      {"name": "SQ224", "value": 12},
+      {"name": "WAKE1.0", "value": 15}
+    ]},
+    {"start_bit": 13, "end_bit": 16, "name": "Preset", "implies": "Set Modifications"},
+    {"start_bit": 17, "end_bit": 17, "name": "Set Modifications"},
+    {"start_bit": 18, "end_bit": 18, "name": "De-emphasis", "implies": "Set Modifications"},
+    {"start_bit": 19, "end_bit": 19, "name": "Pre-shoot", "implies": "Set Modifications"},
+    {"start_bit": 26, "end_bit": 27, "name": "Gen 4 Preset", "implies": "Set Modifications"},
+    {"start_bit": 28, "end_bit": 28, "name": "SSC", "target": "port"},
+    {"start_bit": 28, "end_bit": 28, "name": "Forward", "target": "retimer"}
+  ], "completion_metadata": [], "completion_data": []},
+  {"name": "SET_RX_COMPLIANCE", "opcode": "RXCM", "metadata": [
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
+      {"name": "Local", "value": 0},
+      {"name": "Remote", "value": 1}
+    ]},
+    {"start_bit": 6, "end_bit": 8, "name": "Adapter", "required": true, "values": [
+      {"name": "RX0", "value": 0},
+      {"name": "RX1", "value": 1},
+      {"name": "RX2", "value": 2}
+    ]},
+    {"start_bit": 9, "end_bit": 11, "name": "Transmitter State", "required": true, "values": [
+      {"name": "PAM2", "value": 0},
+      {"name": "PAM2 SSC", "value": 1},
+      {"name": "PAM3", "value": 2},
+      {"name": "PAM3 SSC Pre-Coded", "value": 3}
+    ]},
+    {"start_bit": 12, "end_bit": 12, "name": "Clock Switch", "target": "retimer"}
+  ], "completion_metadata": [], "completion_data": [
+    {"start_bit": 0, "end_bit": 3, "name": "Receiver State", "target": "port", "values": [
+      {"name": "Not ready for PAM3", "value": 0},
+      {"name": "Ready for PAM3", "value": 1},
+      {"name": "Ready for SSC", "value": 2}
+    ]},
+    {"start_bit": 0, "end_bit": 3, "name": "Receiver State", "target": "retimer", "values": [
+      {"name": "Not ready for PAM3", "value": 0},
+      {"name": "Ready for PAM3", "value": 1},
+      {"name": "Ready for Clock Switch", "value": 2}
+    ]}
+  ]},
+  {"name": "START_BER_TEST", "opcode": "SBER", "metadata": [
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
+      {"name": "Local", "value": 0},
+      {"name": "Remote", "value": 1}
+    ]},
+    {"start_bit": 6, "end_bit": 8, "name": "Adapter", "required": true, "values": [
+      {"name": "RX0", "value": 0},
+      {"name": "RX1", "value": 1},
+      {"name": "RX2", "value": 2}
+    ]},
+    {"start_bit": 9, "end_bit": 12, "name": "Pattern", "required": true, "values": [
+      {"name": "PRBS31", "value": 0},
+      {"name": "PRBS15", "value": 1},
+      {"name": "PRBS9", "value": 2},
+      {"name": "PRBS7", "value": 3},
+      {"name": "SQ2", "value": 4},
+      {"name": "SQ4", "value": 5},
+      {"name": "SQ32", "value": 6},
+      {"name": "PRBS11", "value": 8},
+      {"name": "PRTS7", "value": 9},
+      {"name": "PRTS19 Pre-Coded", "value": 10},
+      {"name": "PRTS19 Not Pre-Coded", "value": 11},
+      {"name": "TS2.clksw", "value": 12}
+    ]}
+  ], "completion_metadata": [], "completion_data": []},
+  {"name": "END_BER_TEST", "opcode": "EBER", "metadata": [
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
+      {"name": "Local", "value": 0},
+      {"name": "Remote", "value": 1}
+    ]},
+    {"start_bit": 6, "end_bit": 8, "name": "Adapter", "required": true, "values": [
+      {"name": "RX0", "value": 0},
+      {"name": "RX1", "value": 1},
+      {"name": "RX2", "value": 2}
+    ]}
+  ], "completion_metadata": [], "completion_data": [
+    {"start_bit": 0, "end_bit": 47, "name": "DW/Symbol Count"},
+    {"start_bit": 48, "end_bit": 79, "name": "Bit/Trit Error Count"}
+  ]},
+  {"name": "END_BURST_TEST", "opcode": "BBER", "metadata": [
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
+      {"name": "Local", "value": 0},
+      {"name": "Remote", "value": 1}
+    ]},
+    {"start_bit": 6, "end_bit": 8, "name": "Adapter", "required": true, "values": [
+      {"name": "Lane 0", "value": 0},
+      {"name": "Lane 1", "value": 1}
+    ]}
+  ], "completion_metadata": [], "completion_data": [
+    {"start_bit": 0, "end_bit": 47, "name": "DW Count"},
+    {"start_bit": 48, "end_bit": 63, "name": "Burst Restart Count"},
+    {"start_bit": 64, "end_bit": 95, "name": "Error Capture Count"}
+  ]},
+  {"name": "READ_BURST_TEST", "opcode": "RBER", "metadata": [
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
+      {"name": "Local", "value": 0},
+      {"name": "Remote", "value": 1}
+    ]},
+    {"start_bit": 6, "end_bit": 8, "name": "Adapter", "required": true, "values": [
+      {"name": "Lane 0", "value": 0},
+      {"name": "Lane 1", "value": 1}
+    ]}
+  ], "completion_metadata": [], "completion_data": [
+    {"start_bit": 0, "end_bit": 47, "name": "DW Count"},
+    {"start_bit": 48, "end_bit": 63, "name": "Burst Restart Count"},
+    {"start_bit": 64, "end_bit": 95, "name": "Error Capture Count"}
+  ]},
+  {"name": "ENTER_EI_TEST", "opcode": "EEIT", "metadata": [
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
+      {"name": "Local", "value": 0},
+      {"name": "Remote", "value": 1}
+    ]},
+    {"start_bit": 6, "end_bit": 8, "name": "Adapter", "required": true, "values": [
+      {"name": "TX0", "value": 0},
+      {"name": "TX1", "value": 1},
+      {"name": "TX2", "value": 2}
+    ]}
+  ], "completion_metadata": [], "completion_data": []},
+  {"name": "LFPS_TEST", "opcode": "LFPT", "metadata": [
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
+      {"name": "Local", "value": 0},
+      {"name": "Remote", "value": 1}
+    ]},
+    {"start_bit": 6, "end_bit": 8, "name": "Adapter", "required": true, "values": [
+      {"name": "Lane 0", "value": 0},
+      {"name": "Lane 1", "value": 1},
+      {"name": "Lane 2", "value": 2}
+    ]},
+    {"start_bit": 9, "end_bit": 11, "name": "Mode", "required": true, "values": [
+      {"name": "Continuous", "value": 0},
+      {"name": "100 Cycles", "value": 1},
+      {"name": "Continuous After Detect", "value": 2},
+      {"name": "While Detected", "value": 3}
+    ]}
+  ], "completion_metadata": [], "completion_data": []},
+  {"name": "SET_LINK_TYPE", "opcode": "LNKT", "target": "port", "metadata": [
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
+    {"start_bit": 6, "end_bit": 7, "name": "Link Type", "required": true, "values": [
+      {"name": "Symmetric", "value": 0},
+      {"name": "3 Tx", "value": 1},
+      {"name": "3 Rx", "value": 2}
+    ]},
+    {"start_bit": 8, "end_bit": 8, "name": "Force Lane Reversal"},
+    {"start_bit": 9, "end_bit": 9, "name": "Lane Reversal Value", "implies": "Force Lane Reversal"}
+  ], "completion_metadata": [], "completion_data": []},
+  {"name": "ROUTER_OFFLINE_MODE", "opcode": "LSEN", "target": "port", "metadata": [
+    {"start_bit": 0, "end_bit": 0, "name": "Offline Mode", "required": true, "values": [
+      {"name": "Enter", "value": 0},
+      {"name": "Exit", "value": 1}
+    ]}
+  ], "completion_metadata": [], "completion_data": []},
+  {"name": "ENUMERATE_RE-TIMERS", "opcode": "ENUM", "target": "port", "metadata": [], "completion_metadata": [], "completion_data": []},
+  {"name": "FEC_ERRORS_STAT", "opcode": "FERS", "metadata": [
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
+    {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
+      {"name": "Local", "value": 0},
+      {"name": "Remote", "value": 1}
+    ]},
+    {"start_bit": 6, "end_bit": 7, "name": "Control", "required": true, "values": [
+      {"name": "Clear", "value": 0},
+      {"name": "Start", "value": 1},
+      {"name": "Stop", "value": 2},
+      {"name": "Read", "value": 3}
+    ]}
+  ], "completion_metadata": [], "completion_data": [
+    {"start_bit": 0, "end_bit": 31, "name": "FEC Blocks with 0 Errors"},
+    {"start_bit": 32, "end_bit": 63, "name": "FEC Blocks with 1 Error"},
+    {"start_bit": 64, "end_bit": 87, "name": "FEC Blocks with 2 Errors"},
+    {"start_bit": 96, "end_bit": 119, "name": "FEC Blocks with 3 Errors"},
+    {"start_bit": 128, "end_bit": 143, "name": "FEC Blocks with 4 Errors"},
+    {"start_bit": 144, "end_bit": 159, "name": "FEC Blocks with 5 Errors"},
+    {"start_bit": 160, "end_bit": 175, "name": "FEC Blocks with 6 Errors"},
+    {"start_bit": 176, "end_bit": 191, "name": "FEC Blocks with 7 Errors"},
+    {"start_bit": 192, "end_bit": 207, "name": "FEC Blocks with 8 Errors"},
+    {"start_bit": 208, "end_bit": 215, "name": "FEC Blocks with 9 Errors"},
+    {"start_bit": 216, "end_bit": 223, "name": "FEC Blocks with 10 Errors"},
+    {"start_bit": 224, "end_bit": 231, "name": "FEC Blocks with 11 Errors"},
+    {"start_bit": 232, "end_bit": 235, "name": "FEC Blocks with 12 Errors"},
+    {"start_bit": 236, "end_bit": 239, "name": "FEC Blocks with More Errors"}
+  ]},
+  {"name": "QUERY_LAST_RE-TIMER", "opcode": "LAST", "target": "retimer", "metadata": [], "completion_metadata": [
+    {"start_bit": 0, "end_bit": 0, "name": "Last"}
+  ], "completion_data": []},
+  {"name": "QUERY_CABLE_RE-TIMER", "opcode": "CBLR", "target": "retimer", "metadata": [], "completion_metadata": [
+    {"start_bit": 0, "end_bit": 0, "name": "Cable Re-timer"}
+  ], "completion_data": []},
+  {"name": "SET_INBOUND_SBTX", "opcode": "LSUP", "target": "retimer", "metadata": [], "completion_metadata": [], "completion_data": []},
+  {"name": "UNSET_INBOUND_SBTX", "opcode": "USUP", "target": "retimer", "metadata": [], "completion_metadata": [], "completion_data": []},
+  {"name": "GET_NVM_SECTOR_SIZE", "opcode": "GNSS", "target": "retimer"},
+  {"name": "NVM_SET_OFFSET", "opcode": "BOPS", "target": "retimer"},
+  {"name": "NVM_BLOCK_WRITE", "opcode": "BLKW", "target": "retimer"},
+  {"name": "NVM_AUTH_WRITE", "opcode": "AUTH", "target": "retimer"},
+  {"name": "NVM_READ", "opcode": "AFRR", "target": "retimer"},
+  {"name": "READ_LANE_MARGIN_CAP", "opcode": "RDCP"},
+  {"name": "RUN_HW_LANE_MARGINING", "opcode": "RHMG"},
+  {"name": "RUN_SW_LANE_MARGINING", "opcode": "RSMG"},
+  {"name": "READ_SW_MARGIN_ERR", "opcode": "RDSW"},
+  {"name": "SET_CLX_LATENCY_TOL", "opcode": "SCLT"},
+  {"name": "QUERY_CLX_LATENCY_TOL", "opcode": "QCLT"}
+]
