@@ -16,6 +16,7 @@ use nix::unistd::Uid;
 use tbtools::{
     Address, Device,
     debugfs::{self, BitFields, Name, Register},
+    sideband::Sideband,
     util,
 };
 
@@ -32,12 +33,18 @@ struct Args {
     /// Adapter number if accessing adapters
     #[arg(short, long, value_parser = clap::value_parser!(u8).range(1..64))]
     adapter: Option<u8>,
+    /// Retimer index if accessing sideband registers of a retimer
+    #[arg(short, long, requires = "sideband", value_parser = clap::value_parser!(u8).range(1..=6))]
+    index: Option<u8>,
     /// Select path config space of an adapter
     #[arg(short, long)]
     path: bool,
     /// Select counters config space of an adapter
     #[arg(short, long)]
     counters: bool,
+    /// Select sideband registers of a USB4 port or retimer
+    #[arg(short, long, requires = "adapter", conflicts_with_all = ["path", "counters"])]
+    sideband: bool,
     /// Output in binary instead of hex
     #[arg(short = 'B', long, group = "output")]
     binary: bool,
@@ -54,20 +61,31 @@ struct Args {
     #[arg(short, long)]
     verbose: bool,
     /// One or more registers to read in format offset or name[.field]
+    ///
+    /// Sideband registers can be longer than one double word. All of them are output on the same
+    /// line, or only one if its index is given like in Data.0.
     regs: Vec<String>,
 }
 
-fn dump_value(value: u32, args: &Args) {
+fn format_value(value: u32, args: &Args) -> String {
     if args.binary {
-        println!("{value:#b}");
+        format!("{value:#b}")
     } else if args.decimal {
-        println!("{value}");
+        format!("{value}")
     } else {
-        println!("{value:#x}");
+        format!("{value:#x}")
     }
 }
 
-fn query_register(registers: &[Register], args: &Args) -> io::Result<()> {
+fn dump_value(value: u32, args: &Args) {
+    println!("{}", format_value(value, args));
+}
+
+fn query_register<R: Name + BitFields<u32>>(
+    registers: &[R],
+    offset: impl Fn(&R) -> u16,
+    args: &Args,
+) -> io::Result<()> {
     struct NameInfo {
         name: String,
         offset: Option<u16>,
@@ -82,7 +100,7 @@ fn query_register(registers: &[Register], args: &Args) -> io::Result<()> {
             if let Some(name) = r.name() {
                 names.push(NameInfo {
                     name: name.to_string(),
-                    offset: Some(r.offset()),
+                    offset: Some(offset(r)),
                     field: None,
                     range: None,
                 });
@@ -102,7 +120,7 @@ fn query_register(registers: &[Register], args: &Args) -> io::Result<()> {
                             if query[0].is_empty() && query[1].is_empty() {
                                 names.push(NameInfo {
                                     name: name.to_string(),
-                                    offset: Some(r.offset()),
+                                    offset: Some(offset(r)),
                                     field: None,
                                     range: None,
                                 });
@@ -112,7 +130,7 @@ fn query_register(registers: &[Register], args: &Args) -> io::Result<()> {
                                     if f.name().to_lowercase().contains(&query[1].to_lowercase()) {
                                         names.push(NameInfo {
                                             name: name.to_string(),
-                                            offset: Some(r.offset()),
+                                            offset: Some(offset(r)),
                                             field: Some(f.name().to_string()),
                                             range: Some(f.range().clone()),
                                         });
@@ -123,7 +141,7 @@ fn query_register(registers: &[Register], args: &Args) -> io::Result<()> {
                     } else if name.to_lowercase().contains(&query[0].to_lowercase()) {
                         names.push(NameInfo {
                             name: name.to_string(),
-                            offset: Some(r.offset()),
+                            offset: Some(offset(r)),
                             field: None,
                             range: None,
                         });
@@ -155,8 +173,7 @@ fn query_register(registers: &[Register], args: &Args) -> io::Result<()> {
             } else {
                 record.push(String::new());
             }
-            // TODO: Add index with retimer support.
-            record.push(String::new());
+            record.push(args.index.map(|i| i.to_string()).unwrap_or_default());
             record.push(name.name.clone());
 
             if let Some(field) = &name.field {
@@ -204,7 +221,7 @@ fn query_register(registers: &[Register], args: &Args) -> io::Result<()> {
 
 fn query_router(device: &Device, args: &Args) -> io::Result<()> {
     if let Some(registers) = device.registers() {
-        query_register(registers, args)?;
+        query_register(registers, Register::offset, args)?;
     }
     Ok(())
 }
@@ -256,7 +273,7 @@ fn query_adapter(device: &mut Device, adapter: u8, args: &Args) -> io::Result<()
             adapter.registers()
         }
     {
-        query_register(registers, args)?;
+        query_register(registers, Register::offset, args)?;
     }
 
     Ok(())
@@ -321,7 +338,67 @@ fn read_adapter(device: &mut Device, adapter: u8, args: &Args) -> io::Result<()>
     Ok(())
 }
 
+fn read_sideband(adapter: u8, args: &Args) -> io::Result<()> {
+    let address = if let Some(index) = args.index {
+        Address::Retimer {
+            domain: args.domain,
+            route: args.route,
+            adapter,
+            index,
+        }
+    } else {
+        Address::Adapter {
+            domain: args.domain,
+            route: args.route,
+            adapter,
+        }
+    };
+
+    let sideband = Sideband::new(&address)?;
+
+    if args.query {
+        return query_register(sideband.registers(), |r| r.offset().into(), args);
+    }
+
+    for reg in &args.regs {
+        let (name, field) = match reg.split_once('.') {
+            Some((name, field)) => (name, Some(field)),
+            None => (reg.as_str(), None),
+        };
+        let reg = sideband.find(name)?;
+        let dwords = reg.dwords();
+
+        match field {
+            None => {
+                let values: Vec<_> = dwords.iter().map(|v| format_value(*v, args)).collect();
+                println!("{}", values.join(" "));
+            }
+            Some(field) => {
+                let value = match field.parse::<usize>() {
+                    Ok(index) => dwords.get(index).copied(),
+                    Err(_) => reg.field_by_name(field).map(|f| reg.field_value(f)),
+                };
+                let value = value.ok_or_else(|| {
+                    io::Error::new(
+                        ErrorKind::InvalidInput,
+                        format!("{reg} does not have {field}"),
+                    )
+                })?;
+                dump_value(value, args);
+            }
+        }
+    }
+
+    Ok(())
+}
+
 fn read(args: &Args) -> io::Result<()> {
+    if args.sideband
+        && let Some(adapter) = args.adapter
+    {
+        return read_sideband(adapter, args);
+    }
+
     let address = Address::Router {
         domain: args.domain,
         route: args.route,
