@@ -18,6 +18,7 @@
 # ln -s tbtools-completion.bash tbmargin
 # ln -s tbtools-completion.bash tbmonitor
 # ln -s tbtools-completion.bash tbpd
+# ln -s tbtools-completion.bash tbsb
 # ln -s tbtools-completion.bash tbset
 # ln -s tbtools-completion.bash tbstream
 # ln -s tbtools-completion.bash tbtrace
@@ -395,6 +396,76 @@ _tbpd()
     fi
 } &&
     complete -F _tbpd tbpd
+
+_tbsb()
+{
+    local cur prev words cword domain route adapter index path counters sideband
+    _init_completion -n = || return
+
+    if [[ $cur == -* ]]; then
+        COMPREPLY+=($(compgen -W '--domain --route --adapter --index --list
+            --operations --dry-run --timeout --script --help --version' -- "$cur"))
+        return
+    fi
+
+    case $prev in
+        --domain | -d)
+            _tbtools_complete_domains
+            return
+            ;;
+        --route | -r)
+            _tbtools_domain_route_adapter
+            _tbtools_complete_routers $domain
+            return
+            ;;
+        --adapter | -a)
+            _tbtools_domain_route_adapter
+            _tbtools_complete_lane_adapters $route $domain
+            return
+            ;;
+        --operations | -O)
+            _filedir
+            return
+            ;;
+        --index | -i | --timeout | -t)
+            return
+            ;;
+    esac
+
+    local i operation=
+    local -a files=()
+
+    for ((i = 1; i < cword; i++)); do
+        case ${words[i]} in
+            --operations | -O)
+                files+=(-O "${words[++i]}")
+                ;;
+            --domain | --route | --adapter | --index | --timeout | -[drait])
+                ((i++))
+                ;;
+            -*)
+                ;;
+            *)
+                operation=${words[i]}
+                break
+                ;;
+        esac
+    done
+
+    if [[ ! $operation ]]; then
+        COMPREPLY=($(compgen -W "$(tbsb "${files[@]}" -lS 2> /dev/null |
+            sed 1d | cut -d, -f1)" -- "$cur"))
+    elif [[ $cur == *=* ]]; then
+        COMPREPLY=($(compgen -W "$(tbsb "${files[@]}" -lS "$operation" 2> /dev/null |
+            awk -F, -v name="${cur%%=*}" '$1 == name { print $4 }')" -- "${cur#*=}"))
+        [[ $COMP_WORDBREAKS == *=* ]] || COMPREPLY=("${COMPREPLY[@]/#/${cur%%=*}=}")
+    else
+        COMPREPLY=($(compgen -S = -W "$(tbsb "${files[@]}" -lS "$operation" 2> /dev/null |
+            sed 1d | cut -d, -f1 | sort -u) metadata data" -- "$cur"))
+        compopt -o nospace
+    fi
+} &&
+    complete -F _tbsb tbsb
 
 _tbset()
 {

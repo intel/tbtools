@@ -24,6 +24,10 @@ Following tools are currently available:
 : Read specified registers from various config spaces. This is similar
   to `tbdump` but more suitable for scripting.
 
+`tbsb`
+: Run port operations on USB4 ports and retimers over the sideband. This
+  requires that the kernel has `CONFIG_USB4_DEBUGFS_WRITE=y` set.
+
 `tbset`
 : Write various config spaces. In order to write registers the kernel
   must have `CONFIG_USB4_DEBUGFS_WRITE=y` set. Can also run port
@@ -223,6 +227,54 @@ the link down.
 two of them, and `Data.1` to access only the second one.
 
 The register names are in [sideband.json](src/data/sideband.json).
+
+## Port operations
+
+`tbsb` runs port operations without need to know how the metadata and data
+are laid out. It waits for the operation to complete, shows what was
+returned, and fails if the operation did. For example this makes the port
+transmit PRBS31 on all lanes and then runs a receiver test on the first
+one:
+```
+  # tbsb -r 0 -a 1 SET_TX_COMPLIANCE adapter=all pattern=prbs31 preset=3 ssc=1
+  # tbsb -r 0 -a 1 START_BER_TEST adapter=rx0 pattern=prbs31
+  # tbsb -r 0 -a 1 END_BER_TEST adapter=rx0
+  DW/Symbol Count: 3221225472
+  Bit/Trit Error Count: 0
+```
+Pass `-i` to run the operation on a retimer. The known operations are
+listed with `tbsb --list`, and parameters of one of them with
+`tbsb --list START_BER_TEST`. Use `--dry-run` to see what would be written
+to the hardware. Values are decimal unless they start with `0x`.
+
+These operations typically take the link down or make it unusable, so do
+not run them on a port that is in use. The kernel also runs its own port
+operations when something is connected. The USB4 specification does not
+allow any other operations while a BER test is running, so start it only
+after the kernel has enumerated the retimers.
+
+Any opcode can be used even if it is not known. In that case pass the
+metadata and data as numbers. The completion is shown in the same way:
+```
+  # tbsb -r 0 -a 1 XxYZ metadata=0x1 data=0x10,0x20
+```
+Vendors can describe their own operations in a JSON file that is passed
+with `--operations`, or added as `src/data/VENDOR-operations.json` when
+building. The format is the same as in
+[operations.json](src/data/operations.json) but `vendor_id` is required. It
+is an array of decimal vendor IDs that is matched with the `Vendor ID`
+sideband register. For example:
+```
+[
+  {"name": "VENDOR_TEST", "opcode": "XxYZ", "vendor_id": [4660], "timeout": 10000,
+   "metadata": [
+     {"start_bit": 0, "end_bit": 3, "name": "Level", "required": true}
+   ],
+   "completion_data": [
+     {"start_bit": 0, "end_bit": 47, "name": "Count"}
+   ]}
+]
+```
 
 ## Vendor defined registers
 
