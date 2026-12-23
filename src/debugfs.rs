@@ -14,7 +14,6 @@
 
 use crate::{device::Device, drom::Drom, genmask_t, usb4, util};
 use include_dir::{Dir, include_dir};
-use lazy_static::lazy_static;
 use num_traits::Num;
 use serde_json::Value;
 use std::{
@@ -24,30 +23,34 @@ use std::{
     io::{BufRead, BufReader, BufWriter, Error, ErrorKind, Read, Result, Write},
     ops::RangeInclusive,
     path::PathBuf,
+    sync::LazyLock,
 };
 
 pub(crate) static DATA_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/data");
 
-lazy_static! {
-    // Pull in the register descriptions.
-    static ref NAMES: Value = serde_json::from_str(
+// Pull in the register descriptions.
+static NAMES: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(
         DATA_DIR
             .get_file("registers.json")
             .unwrap()
             .contents_utf8()
-            .unwrap()
+            .unwrap(),
     )
-    .unwrap();
+    .unwrap()
+});
 
-    // Pull in optional vendor specific registers.
-    static ref VENDOR_REGS: Vec<Value> = DATA_DIR
+// Pull in optional vendor specific registers.
+static VENDOR_REGS: LazyLock<Vec<Value>> = LazyLock::new(|| {
+    DATA_DIR
         .find("*-registers.json")
         .unwrap()
         .filter_map(|e| {
-            e.as_file().and_then(|f| serde_json::from_str(f.contents_utf8()?).ok())
+            e.as_file()
+                .and_then(|f| serde_json::from_str(f.contents_utf8()?).ok())
         })
-        .collect();
-}
+        .collect()
+});
 
 const DEBUGFS_ROOT: &str = "/sys/kernel/debug/thunderbolt";
 const DEBUGFS_DROM: &str = "drom";

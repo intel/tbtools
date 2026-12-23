@@ -10,9 +10,9 @@ use std::{
     io::{self, Error, ErrorKind},
     path::Path,
     str::FromStr,
+    sync::LazyLock,
 };
 
-use lazy_static::lazy_static;
 use nix::{
     errno::Errno,
     mount,
@@ -110,9 +110,7 @@ pub fn parse_route(s: &str) -> Result<u64, String> {
 pub fn parse_number<T: Num + FromStr>(s: &str) -> Option<T> {
     // Try to match decimal digits first and if that matches use standard
     // functions to parse it.
-    lazy_static! {
-        static ref RE: Regex = Regex::new(r"^\d+$").unwrap();
-    }
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+$").unwrap());
     if RE.is_match(s) {
         return s.parse::<T>().ok();
     }
@@ -191,9 +189,7 @@ pub fn bytes_to_utf16_ascii(bytes: &[u8]) -> String {
 
 /// Returns system boot time in wall clock time.
 pub fn system_boot_time() -> io::Result<TimeVal> {
-    lazy_static! {
-        static ref RE: Regex = Regex::new(r"^btime\s+(\d+)$").unwrap();
-    }
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^btime\s+(\d+)$").unwrap());
 
     let stat = fs::read_to_string("/proc/stat")?;
     let btime: Vec<_> = stat.split('\n').filter(|s| RE.is_match(s)).collect();

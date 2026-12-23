@@ -7,12 +7,13 @@
 //!
 //! The kernel must be compiled with `CONFIG_USB4_DEBUGFS_MARGINING=y`. for these to work.
 
-use lazy_static::lazy_static;
-
-use std::fmt;
-use std::fs::{OpenOptions, read_to_string};
-use std::io::{BufWriter, Error, ErrorKind, Result, Write};
-use std::path::{Path, PathBuf};
+use std::{
+    fmt,
+    fs::{OpenOptions, read_to_string},
+    io::{BufWriter, Error, ErrorKind, Result, Write},
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 
 use regex::Regex;
 
@@ -21,10 +22,8 @@ use crate::device::{Address, find_device};
 use crate::usb4;
 use crate::util;
 
-lazy_static! {
-    static ref BER_LEVEL_RE: Regex = Regex::new(r".+ \((\d+)\)").unwrap();
-    static ref SELECT_RE: Regex = Regex::new(r"\[(\w+)\]").unwrap();
-}
+static BER_LEVEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r".+ \((\d+)\)").unwrap());
+static SELECT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[(\w+)\]").unwrap());
 
 // Margining directory and the possible attributes.
 const MARGINING_DIR: &str = "margining";

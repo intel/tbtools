@@ -921,7 +921,6 @@ dependencies = [
  "csv",
  "cursive",
  "include_dir",
- "lazy_static",
  "nix",
  "nu-ansi-term",
  "num-traits",

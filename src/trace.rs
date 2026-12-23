@@ -57,7 +57,6 @@ use crate::{
     debugfs::{BitField, BitFields, DATA_DIR, Name},
     genmask_t, util,
 };
-use lazy_static::lazy_static;
 use nix::sys::time::{self, TimeVal};
 use regex::Regex;
 use serde::{Serialize, Serializer};
@@ -68,6 +67,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, BufWriter, Error, ErrorKind, Result, Write},
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 use uuid::Uuid;
 
@@ -277,32 +277,34 @@ fn parse_control_metadata(value: &Value) -> Option<HashMap<u32, Vec<Metadata>>> 
     Some(metadata)
 }
 
-lazy_static! {
-    // Pull in the field descriptions.
-    static ref CONTROL_FIELDS: Value = serde_json::from_str(
+// Pull in the field descriptions.
+static CONTROL_FIELDS: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(
         DATA_DIR
             .get_file("control.json")
             .unwrap()
             .contents_utf8()
-            .unwrap()
+            .unwrap(),
     )
-    .unwrap();
+    .unwrap()
+});
 
-    static ref CONTROL_METADATA: HashMap<u32, Vec<Metadata>> =
-        parse_control_metadata(&CONTROL_FIELDS).unwrap();
+static CONTROL_METADATA: LazyLock<HashMap<u32, Vec<Metadata>>> =
+    LazyLock::new(|| parse_control_metadata(&CONTROL_FIELDS).unwrap());
 
-    static ref XDOMAIN_FIELDS: Value = serde_json::from_str(
+static XDOMAIN_FIELDS: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(
         DATA_DIR
             .get_file("xdomain.json")
             .unwrap()
             .contents_utf8()
-            .unwrap()
+            .unwrap(),
     )
-    .unwrap();
+    .unwrap()
+});
 
-    static ref XDOMAIN_METADATA: HashMap<Uuid, Vec<Metadata>> =
-        parse_xdomain_metadata(&XDOMAIN_FIELDS).unwrap();
-}
+static XDOMAIN_METADATA: LazyLock<HashMap<Uuid, Vec<Metadata>>> =
+    LazyLock::new(|| parse_xdomain_metadata(&XDOMAIN_FIELDS).unwrap());
 
 /// Single double word field inside a [`ControlPacket`].
 ///
@@ -772,33 +774,25 @@ impl Entry {
     }
 
     fn parse_task(s: &str) -> Option<String> {
-        lazy_static! {
-            static ref RE: Regex = Regex::new(r"^([^ ]+)-").unwrap();
-        }
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([^ ]+)-").unwrap());
         let caps = RE.captures(s)?;
         Some(String::from(&caps[1]))
     }
 
     fn parse_pid(s: &str) -> Option<u32> {
-        lazy_static! {
-            static ref RE: Regex = Regex::new(r"^([^ ]+)-(\d+)").unwrap();
-        }
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([^ ]+)-(\d+)").unwrap());
         let caps = RE.captures(s)?;
         caps[2].parse::<u32>().ok()
     }
 
     fn parse_cpu(s: &str) -> Option<u16> {
-        lazy_static! {
-            static ref RE: Regex = Regex::new(r"\[(\d\d\d)\]").unwrap();
-        }
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[(\d\d\d)\]").unwrap());
         let caps = RE.captures(s)?;
         caps[1].parse::<u16>().ok()
     }
 
     fn parse_timestamp(s: &str) -> Option<TimeVal> {
-        lazy_static! {
-            static ref RE: Regex = Regex::new(r"(\d+)\.(\d+):\s+").unwrap();
-        }
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+)\.(\d+):\s+").unwrap());
         let caps = RE.captures(s)?;
         let seconds = caps[1].parse::<time::time_t>().ok()?;
         let useconds = caps[2].parse::<time::suseconds_t>().ok()?;
@@ -806,17 +800,13 @@ impl Entry {
     }
 
     fn parse_function(s: &str) -> Option<String> {
-        lazy_static! {
-            static ref RE: Regex = Regex::new(r":\s+(\w+)$").unwrap();
-        }
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":\s+(\w+)$").unwrap());
         let caps = RE.captures(s)?;
         Some(String::from(&caps[1]))
     }
 
     fn parse_kv(s: &str) -> Option<HashMap<String, String>> {
-        lazy_static! {
-            static ref RE: Regex = Regex::new(r"\w+=(\w+|\[[^\]]+\])").unwrap();
-        }
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+=(\w+|\[[^\]]+\])").unwrap());
         let fields: Vec<_> = RE.find_iter(s).collect();
         let mut kv = HashMap::new();
 
@@ -829,9 +819,7 @@ impl Entry {
     }
 
     fn parse_data(s: &str) -> Option<Vec<u32>> {
-        lazy_static! {
-            static ref RE: Regex = Regex::new(r"\[([^\]]+)\]").unwrap();
-        }
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[([^\]]+)\]").unwrap());
         let caps = RE.captures(s)?;
         let data: Vec<u32> = caps[1]
             .split(", ")

@@ -3,14 +3,15 @@
 // Copyright (C) 2023, Intel Corporation
 // Author: Mika Westerberg <mika.westerberg@linux.intel.com>
 
-use lazy_static::lazy_static;
-
 use serde::{Serialize, Serializer};
-use std::cmp::Ordering;
-use std::ffi::OsStr;
-use std::fmt::{self, Display};
-use std::io::{self, Error, ErrorKind};
-use std::path::PathBuf;
+use std::{
+    cmp::Ordering,
+    ffi::OsStr,
+    fmt::{self, Display},
+    io::{self, Error, ErrorKind},
+    path::PathBuf,
+    sync::LazyLock,
+};
 
 use regex::Regex;
 
@@ -20,15 +21,16 @@ use crate::{
     usb4, util,
 };
 
-lazy_static! {
-    static ref USB4_VERSION_RE: Regex = Regex::new(r"^(\d+)\.(\d+)").unwrap();
-    static ref NVM_VERSION_RE: Regex = Regex::new(r"^([[:xdigit:]]+)\.([[:xdigit:]]+)").unwrap();
-    static ref DOMAIN_RE: Regex = Regex::new(r"^domain(\d+)").unwrap();
-    static ref RETIMER_RE: Regex = Regex::new(r"^(\d+)-(\d+):(\d+).(\d+)").unwrap();
-    static ref ROUTER_RE: Regex = Regex::new(r"^(\d+)-(\d+)").unwrap();
-    pub(crate) static ref SERVICE_RE: Regex = Regex::new(r"^(\d+)-(\d+)\.(\d+)").unwrap();
-    static ref SPEED_RE: Regex = Regex::new(r"(\d+).0 Gb/s").unwrap();
-}
+static USB4_VERSION_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+)\.(\d+)").unwrap());
+static NVM_VERSION_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([[:xdigit:]]+)\.([[:xdigit:]]+)").unwrap());
+static DOMAIN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^domain(\d+)").unwrap());
+static RETIMER_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\d+)-(\d+):(\d+).(\d+)").unwrap());
+static ROUTER_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+)-(\d+)").unwrap());
+pub(crate) static SERVICE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\d+)-(\d+)\.(\d+)").unwrap());
+static SPEED_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+).0 Gb/s").unwrap());
 
 /// Describes type of the device.
 #[derive(Clone, Debug, Eq, PartialEq, PartialOrd)]
