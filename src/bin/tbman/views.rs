@@ -10,7 +10,8 @@ use cursive::{
     event::{Callback, Event, EventResult, Key},
     theme::Style,
     utils::span::SpannedString,
-    view::{CannotFocus, View},
+    view::{CannotFocus, View, ViewWrapper},
+    wrap_impl,
 };
 use std::sync::Arc;
 use tbtools::debugfs::{Adapter, BitFields, State, Type};
@@ -448,5 +449,28 @@ impl View for NumberEditView {
         }
 
         Vec2::new(size, 1)
+    }
+}
+
+/// Limits height of a dialog so that it does not cover the footer.
+pub struct FitView<V> {
+    view: V,
+    footer: usize,
+}
+
+impl<V> FitView<V> {
+    /// Creates a new FitView for dialog that has `footer` rows below it.
+    pub fn new(view: V, footer: usize) -> Self {
+        Self { view, footer }
+    }
+}
+
+impl<V: View> ViewWrapper for FitView<V> {
+    wrap_impl!(self.view: V);
+
+    fn wrap_required_size(&mut self, req: Vec2) -> Vec2 {
+        // The dialogs are centered so the same space needs to be left above too.
+        self.view
+            .required_size(req.saturating_sub((0, 2 * self.footer)))
     }
 }

@@ -5,10 +5,10 @@
 
 use crate::{
     theme,
-    views::{AdapterView, NumberEditView},
+    views::{AdapterView, FitView, NumberEditView},
 };
 use cursive::{
-    Cursive, View,
+    Cursive, View, With,
     align::HAlign,
     direction::Orientation,
     event::{Callback, Event, EventResult, Key},
@@ -332,25 +332,33 @@ impl<T: Send + Sync + 'static> SelectList for NamedView<SelectView<T>> {
     }
 }
 
-/// Makes the list to understand the vi movement keys.
-fn vi_keys<V: SelectList>(list: V) -> OnEventView<V> {
-    // Most of the lists show 20 rows, or less if the terminal is small.
-    const PAGE: usize = 15;
-    const HALF_PAGE: usize = 8;
-
-    fn moved(cb: Callback) -> Option<EventResult> {
-        Some(EventResult::Consumed(Some(cb)))
+/// Makes the list scrollable and to understand the vi movement keys.
+fn scroll_list<V: SelectList>(list: V) -> OnEventView<ScrollView<V>> {
+    fn moved<V: SelectList>(
+        list: &mut ScrollView<V>,
+        select: impl Fn(&mut V, usize) -> Callback,
+    ) -> Option<EventResult> {
+        let page = list.content_viewport().height().max(1);
+        let cb = select(list.get_inner_mut(), page);
+        let scrolled = list.scroll_to_important_area();
+        Some(EventResult::Consumed(Some(cb)).and(scrolled))
     }
 
-    OnEventView::new(list)
-        .on_pre_event_inner('k', |l, _| moved(l.up(1)))
-        .on_pre_event_inner('j', |l, _| moved(l.down(1)))
-        .on_pre_event_inner(Event::CtrlChar('b'), |l, _| moved(l.up(PAGE)))
-        .on_pre_event_inner(Event::CtrlChar('f'), |l, _| moved(l.down(PAGE)))
-        .on_pre_event_inner(Event::CtrlChar('u'), |l, _| moved(l.up(HALF_PAGE)))
-        .on_pre_event_inner(Event::CtrlChar('d'), |l, _| moved(l.down(HALF_PAGE)))
-        .on_pre_event_inner('g', |l, _| moved(l.first()))
-        .on_pre_event_inner('G', |l, _| moved(l.last()))
+    OnEventView::new(ScrollView::new(list))
+        .on_pre_event_inner('k', |l, _| moved(l, |l, _| l.up(1)))
+        .on_pre_event_inner('j', |l, _| moved(l, |l, _| l.down(1)))
+        .on_pre_event_inner(Event::CtrlChar('b'), |l, _| moved(l, |l, page| l.up(page)))
+        .on_pre_event_inner(Event::CtrlChar('f'), |l, _| {
+            moved(l, |l, page| l.down(page))
+        })
+        .on_pre_event_inner(Event::CtrlChar('u'), |l, _| {
+            moved(l, |l, page| l.up(page.div_ceil(2)))
+        })
+        .on_pre_event_inner(Event::CtrlChar('d'), |l, _| {
+            moved(l, |l, page| l.down(page.div_ceil(2)))
+        })
+        .on_pre_event_inner('g', |l, _| moved(l, |l, _| l.first()))
+        .on_pre_event_inner('G', |l, _| moved(l, |l, _| l.last()))
 }
 
 fn state(siv: &mut Cursive) -> &mut State {
@@ -602,15 +610,13 @@ fn build_adapters(siv: &mut Cursive) {
         theme::dialog(),
         Layer::new(
             OnEventView::new(
-                Dialog::around(
-                    ScrollView::new(AdapterView::new().with_name(VIEW_ADAPTERS)).max_height(25),
-                )
-                .button("Close", |s| {
-                    close_dialog(s, DIALOG_ADAPTERS);
-                })
-                .title("Adapters")
-                .title_position(HAlign::Left)
-                .with_name(DIALOG_ADAPTERS),
+                Dialog::around(ScrollView::new(AdapterView::new().with_name(VIEW_ADAPTERS)))
+                    .button("Close", |s| {
+                        close_dialog(s, DIALOG_ADAPTERS);
+                    })
+                    .title("Adapters")
+                    .title_position(HAlign::Left)
+                    .with_name(DIALOG_ADAPTERS),
             )
             .on_event(Key::F1, |s| {
                 build_help(s, "Show adapters and their current states", &COMMANDS);
@@ -622,7 +628,8 @@ fn build_adapters(siv: &mut Cursive) {
             .on_event(Key::Esc, |s| {
                 close_dialog(s, DIALOG_ADAPTERS);
             }),
-        ),
+        )
+        .wrap_with(|v| FitView::new(v, footer_rows(&COMMANDS).len())),
     ));
 
     set_footer(siv, &COMMANDS);
@@ -887,7 +894,7 @@ fn build_paths(siv: &mut Cursive) {
     );
     let headers = TextView::new(header);
 
-    let paths = vi_keys(
+    let paths = scroll_list(
         SelectView::<PathEntry>::new()
             .on_submit(view_path)
             .with_name(VIEW_PATHS),
@@ -897,17 +904,13 @@ fn build_paths(siv: &mut Cursive) {
         theme::dialog(),
         Layer::new(
             OnEventView::new(
-                Dialog::around(
-                    LinearLayout::vertical()
-                        .child(headers)
-                        .child(ScrollView::new(paths).max_height(20)),
-                )
-                .button("Close", |s| {
-                    close_dialog(s, DIALOG_PATHS);
-                })
-                .title("Paths")
-                .title_position(HAlign::Left)
-                .with_name(DIALOG_PATHS),
+                Dialog::around(LinearLayout::vertical().child(headers).child(paths))
+                    .button("Close", |s| {
+                        close_dialog(s, DIALOG_PATHS);
+                    })
+                    .title("Paths")
+                    .title_position(HAlign::Left)
+                    .with_name(DIALOG_PATHS),
             )
             .on_event(Key::F1, |s| {
                 build_help(s, "Show paths through this device", &COMMANDS);
@@ -919,7 +922,8 @@ fn build_paths(siv: &mut Cursive) {
             .on_event(Key::Esc, |s| {
                 close_dialog(s, DIALOG_PATHS);
             }),
-        ),
+        )
+        .wrap_with(|v| FitView::new(v, footer_rows(&COMMANDS).len())),
     ));
 
     set_footer(siv, &COMMANDS);
@@ -1115,7 +1119,7 @@ fn view_tunnel(siv: &mut Cursive, tunnel: &Arc<TunnelEntry>) {
                         .child(details)
                         .child(DummyView)
                         .child(TextView::new(header))
-                        .child(ScrollView::new(vi_keys(hops)).max_height(12)),
+                        .child(scroll_list(hops).max_height(12)),
                 )
                 .button("Close", |s| {
                     s.pop_layer();
@@ -1254,7 +1258,7 @@ fn build_tunnels(siv: &mut Cursive) {
         theme::dialog_label(),
     );
 
-    let tunnels = vi_keys(
+    let tunnels = scroll_list(
         SelectView::<Arc<TunnelEntry>>::new()
             .on_submit(view_tunnel)
             .with_name(VIEW_TUNNELS),
@@ -1267,7 +1271,7 @@ fn build_tunnels(siv: &mut Cursive) {
                 Dialog::around(
                     LinearLayout::vertical()
                         .child(TextView::new(header))
-                        .child(ScrollView::new(tunnels).max_height(20))
+                        .child(tunnels)
                         .child(TextView::new("").with_name(VIEW_TUNNELS_STATUS))
                         .min_width(70),
                 )
@@ -1288,7 +1292,8 @@ fn build_tunnels(siv: &mut Cursive) {
             .on_event(Key::Esc, |s| {
                 close_dialog(s, DIALOG_TUNNELS);
             }),
-        ),
+        )
+        .wrap_with(|v| FitView::new(v, footer_rows(&COMMANDS).len())),
     ));
 
     set_footer(siv, &COMMANDS);
@@ -1926,7 +1931,7 @@ fn build_registers(siv: &mut Cursive) {
 
     let headers = TextView::new("").with_name("headers");
 
-    let registers = vi_keys(
+    let registers = scroll_list(
         SelectView::<Register>::new()
             .on_submit(move |s, r| {
                 view_register(s, r, writable);
@@ -1936,6 +1941,7 @@ fn build_registers(siv: &mut Cursive) {
 
     set_footer(siv, &commands);
 
+    let footer = footer_rows(&commands).len();
     siv.add_layer(ThemedView::new(
         theme::dialog(),
         Layer::new(
@@ -1959,7 +1965,7 @@ fn build_registers(siv: &mut Cursive) {
                             )
                             .child(DummyView)
                             .child(headers)
-                            .child(ScrollView::new(registers).max_height(15)),
+                            .child(registers),
                     )
                     .button("Close", |s| {
                         close_dialog(s, DIALOG_REGISTERS);
@@ -1982,8 +1988,10 @@ fn build_registers(siv: &mut Cursive) {
                 close_dialog(s, DIALOG_REGISTERS);
             }),
         )
-        .fixed_height(22)
-        .min_width(60),
+        // Keep the size same when the configuration space changes.
+        .full_height()
+        .min_width(60)
+        .wrap_with(|v| FitView::new(v, footer)),
     ));
 }
 
@@ -3246,7 +3254,7 @@ fn build_trace(siv: &mut Cursive) {
     );
     let headers = TextView::new(header);
 
-    let entries = vi_keys(
+    let entries = scroll_list(
         SelectView::<usize>::new()
             .on_submit(view_record)
             .with_name(VIEW_ENTRIES),
@@ -3259,7 +3267,7 @@ fn build_trace(siv: &mut Cursive) {
                 Dialog::around(
                     LinearLayout::vertical()
                         .child(headers)
-                        .child(ScrollView::new(entries).max_height(20))
+                        .child(entries)
                         .with_name(VIEW_TRACE),
                 )
                 .button("Close", |s| {
@@ -3286,7 +3294,8 @@ fn build_trace(siv: &mut Cursive) {
             .on_event(Key::Esc, |s| {
                 close_dialog(s, DIALOG_TRACE);
             }),
-        ),
+        )
+        .wrap_with(|v| FitView::new(v, footer_rows(&COMMANDS).len())),
     ));
 
     read_entries(siv);
@@ -3871,7 +3880,7 @@ fn build_drom(siv: &mut Cursive) {
                         .child(header)
                         .child(DummyView)
                         .child(headers)
-                        .child(ScrollView::new(vi_keys(drom_entries)).max_height(20)),
+                        .child(scroll_list(drom_entries)),
                 )
                 .button("Close", |s| {
                     close_dialog(s, DIALOG_DROM);
@@ -3890,7 +3899,8 @@ fn build_drom(siv: &mut Cursive) {
                 close_dialog(s, DIALOG_DROM);
             })
             .min_width(60),
-        ),
+        )
+        .wrap_with(|v| FitView::new(v, footer_rows(&COMMANDS).len())),
     ));
 
     set_footer(siv, &COMMANDS);
@@ -3980,7 +3990,7 @@ fn build_events(siv: &mut Cursive) {
     let mut header = SpannedString::new();
     header.append_styled("Timestamp     Event  Device", theme::dialog_label());
 
-    let entries = vi_keys(
+    let entries = scroll_list(
         SelectView::<EventEntry>::new()
             .on_submit(view_event)
             .with_name(VIEW_EVENTS),
@@ -3993,7 +4003,7 @@ fn build_events(siv: &mut Cursive) {
                 Dialog::around(
                     LinearLayout::vertical()
                         .child(TextView::new(header))
-                        .child(ScrollView::new(entries).max_height(20)),
+                        .child(entries),
                 )
                 .title("Events")
                 .title_position(HAlign::Left)
@@ -4013,7 +4023,8 @@ fn build_events(siv: &mut Cursive) {
                 close_dialog(s, DIALOG_EVENTS);
             })
             .min_width(60),
-        ),
+        )
+        .wrap_with(|v| FitView::new(v, footer_rows(&COMMANDS).len())),
     ));
 
     set_footer(siv, &COMMANDS);
@@ -4271,7 +4282,7 @@ fn build_devices() -> impl View {
     let mut devices: SelectView<Device> = SelectView::new();
 
     devices.set_on_select(build_details);
-    let event = vi_keys(NamedView::new(DEVICES, devices))
+    scroll_list(NamedView::new(DEVICES, devices))
         .on_event(Key::F2, authorize_device)
         .on_event(Key::F3, enable_trace)
         .on_event(Key::F4, build_trace)
@@ -4282,9 +4293,7 @@ fn build_devices() -> impl View {
         .on_event(Key::F9, build_tmu)
         .on_event(Key::F10, build_drom)
         .on_event(Key::F11, build_events)
-        .on_event(Key::F12, build_tunnels);
-
-    ScrollView::new(event)
+        .on_event(Key::F12, build_tunnels)
 }
 
 fn build_device_list(siv: &mut Cursive) {
