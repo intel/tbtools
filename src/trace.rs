@@ -82,20 +82,26 @@ use regex::Regex;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    borrow::Borrow,
+    collections::{HashMap, VecDeque},
     fmt::{self, Display},
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, BufWriter, Error, ErrorKind, Result, Write},
+    iter,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
 use uuid::Uuid;
 
 mod analysis;
+mod device;
+mod html;
 mod registers;
 mod text;
 
 pub use analysis::Analysis;
+pub use device::{RegisterInfo, adapter_type, find_device, register_info};
+pub use html::{HtmlInfo, HtmlPage};
 pub use registers::{PreviousValue, Registers};
 pub use text::RecordedRegister;
 
@@ -1288,6 +1294,55 @@ impl Iterator for Buffer {
     }
 }
 
+fn is_received_too<R: Borrow<Record>>(
+    event: &Entry,
+    ahead: &mut VecDeque<R>,
+    records: &mut impl Iterator<Item = R>,
+) -> bool {
+    // Both are recorded by the same worker but other CPUs can record something in between.
+    const MAX_AHEAD: usize = 64;
+
+    for i in 0..MAX_AHEAD {
+        if i == ahead.len() {
+            let Some(record) = records.next() else {
+                return false;
+            };
+            ahead.push_back(record);
+        }
+        if let Record::Control(entry) = Borrow::<Record>::borrow(&ahead[i])
+            && entry.pid() == event.pid()
+        {
+            return entry.function() == "tb_rx" && entry.data() == event.data();
+        }
+    }
+
+    false
+}
+
+/// Skips events that are in the trace twice.
+///
+/// If the event handler does not consume the packet the kernel records it as received too.
+pub fn skip_duplicates<R: Borrow<Record>>(
+    mut records: impl Iterator<Item = R>,
+) -> impl Iterator<Item = R> {
+    let mut ahead = VecDeque::new();
+
+    iter::from_fn(move || {
+        loop {
+            let record = ahead.pop_front().or_else(|| records.next())?;
+
+            if let Record::Control(entry) = Borrow::<Record>::borrow(&record)
+                && matches!(entry.pdf(), Pdf::XdomainRequest | Pdf::XdomainResponse)
+                && entry.function() == "tb_event"
+                && is_received_too(entry, &mut ahead, &mut records)
+            {
+                continue;
+            }
+            return Some(record);
+        }
+    })
+}
+
 /// Takes the current buffer from `tracefs` and returns parsed [`Buffer`].
 pub fn live_buffer() -> Result<Buffer> {
     let mut path_buf = path_buf()?;
@@ -1796,5 +1851,45 @@ mod test {
         assert!(fields[20].name().is_none());
         assert!(fields[21].name().is_none());
         assert!(fields[22].name().is_none());
+    }
+
+    #[test]
+    fn duplicates() {
+        let record = |cpu: u32, pid: u32, function: &str, data: &str| {
+            let data = format!("[0x80000000, 0x00000001, {data}]");
+            Record::Control(
+                Entry::parse(&format!(
+                    "     kworker/{cpu}:1-{pid}      [{cpu:03}] .....    59.259648: {function}: type=TB_CFG_PKG_XDOMAIN_REQ, dropped=0, size=3, domain=1, route=1, data={data}"
+                ))
+                .unwrap(),
+            )
+        };
+        let functions = |records: &[Record]| {
+            skip_duplicates(records.iter())
+                .map(|r| match r {
+                    Record::Control(entry) => (entry.pid(), entry.function().to_string()),
+                    _ => unreachable!(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let event = |pid| (pid, "tb_event".to_string());
+        let rx = |pid| (pid, "tb_rx".to_string());
+
+        // Other CPU can record something in between and that needs to be kept.
+        let records = [
+            record(0, 10, "tb_event", "0x1"),
+            record(1, 20, "tb_rx", "0x2"),
+            record(0, 10, "tb_rx", "0x1"),
+        ];
+        assert_eq!(functions(&records), [rx(20), rx(10)]);
+
+        // The event handler consumed the first one.
+        let records = [
+            record(0, 10, "tb_event", "0x1"),
+            record(0, 10, "tb_event", "0x3"),
+            record(0, 10, "tb_rx", "0x3"),
+        ];
+        assert_eq!(functions(&records), [event(10), rx(10)]);
+        assert_eq!(functions(&records[..1]), [event(10)]);
     }
 }

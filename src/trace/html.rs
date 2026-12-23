@@ -1,0 +1,257 @@
+// Thunderbolt/USB4 debug tools.
+//
+// Copyright (C) 2026, Intel Corporation
+// Author: Mika Westerberg <westeri@kernel.org>
+
+//! Interactive HTML page of the trace.
+
+use super::{Entry, OtherEntry, Record, Registers, adapter_type, find_device, register_info};
+use crate::{
+    Device, Pdf,
+    debugfs::{BitFields, Name},
+    kmsg::Message,
+};
+use nix::sys::time::TimeVal;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::{self, Write},
+    path::Path,
+};
+
+const HTML_TEMPLATE: &str = include_str!("../html/trace.html");
+const HTML_DATA: &str = "{{DATA}}";
+
+/// Where the contents of the page come from.
+#[derive(Debug, Default)]
+pub struct HtmlInfo<'a> {
+    /// Name of the trace file, or `live`.
+    pub source: &'a str,
+    /// Name of the kernel log file, or `live`.
+    pub log: Option<&'a str>,
+    /// When the system was booted, in seconds since the epoch.
+    pub boot: Option<i64>,
+    /// Show wall clock time by default.
+    pub wall: bool,
+    /// See [`Buffer::written()`](super::Buffer::written).
+    pub written: Option<(u64, u64)>,
+}
+
+/// Collects the rows for the HTML page.
+///
+/// Strings and register descriptions are stored only once and referenced by their index. This keeps
+/// the page size reasonable with large traces.
+#[derive(Default)]
+pub struct HtmlPage {
+    registers: Registers,
+    strs: Vec<String>,
+    str_index: HashMap<String, usize>,
+    regs: Vec<String>,
+    reg_index: HashMap<String, usize>,
+    rows: Vec<(i64, String)>,
+}
+
+impl HtmlPage {
+    fn string(&mut self, s: &str) -> usize {
+        if let Some(index) = self.str_index.get(s) {
+            return *index;
+        }
+        self.strs.push(s.to_string());
+        self.str_index.insert(s.to_string(), self.strs.len() - 1);
+        self.strs.len() - 1
+    }
+
+    fn register<T: BitFields<u32> + Name>(&mut self, register: &T) -> usize {
+        let fields: Vec<_> = register
+            .fields()
+            .into_iter()
+            .flatten()
+            .map(|f| {
+                // Sort to keep the output same between runs.
+                let values = f
+                    .value_names()
+                    .map(|v| v.iter().collect::<BTreeMap<_, _>>());
+                json!([
+                    f.range().start(),
+                    f.range().end(),
+                    f.name(),
+                    f.short_name(),
+                    values
+                ])
+            })
+            .collect();
+        let register = json!([register.name(), fields]).to_string();
+
+        if let Some(index) = self.reg_index.get(&register) {
+            return *index;
+        }
+        self.regs.push(register.clone());
+        self.reg_index.insert(register, self.regs.len() - 1);
+        self.regs.len() - 1
+    }
+
+    fn add_row(&mut self, timestamp: &TimeVal, row: Value) {
+        self.rows.push((usecs(timestamp), row.to_string()));
+    }
+
+    /// Adds one entry.
+    ///
+    /// The `devices` are used to get names of the registers. It can be empty if the trace is not from
+    /// this system.
+    pub fn add(&mut self, record: &Record, devices: &mut [Device]) -> io::Result<()> {
+        match record {
+            Record::Control(entry) => {
+                self.registers.update(entry);
+                self.add_control(entry, find_device(devices, entry)?);
+            }
+            Record::Other(entry) => self.add_other(entry),
+            Record::Log(message) => self.add_message(message),
+        }
+        Ok(())
+    }
+
+    /// Adds kernel log message. These can be in any order.
+    pub fn add_message(&mut self, message: &Message) {
+        let ts = message.timestamp();
+        self.add_row(ts, json!([0, usecs(ts), message.level(), message.text()]));
+    }
+
+    fn add_control(&mut self, entry: &Entry, device: Option<&Device>) {
+        let packet = entry.packet();
+        let packet = packet.as_ref();
+        let data_address = packet.and_then(|p| p.data_address());
+        let data_start = packet
+            .filter(|p| p.data().is_some())
+            .and_then(|p| p.data_start());
+
+        let mut words = Vec::new();
+        for (i, f) in packet.iter().flat_map(|p| p.fields()).enumerate() {
+            let register = data_start
+                .filter(|start| i as u16 >= *start)
+                .and_then(|start| {
+                    let address = data_address?.checked_add(i as u16 - start)?;
+                    register_info(entry, device, &self.registers, i as u16, address, f.value())
+                });
+            words.push(f.value() as usize);
+            words.push(match register {
+                Some(register) => self.register(&register),
+                None => self.register(f),
+            });
+        }
+
+        let adapter = entry
+            .adapter_num()
+            .or_else(|| packet.and_then(|p| p.adapter_num()))
+            .map(
+                |num| match adapter_type(entry, device, &self.registers, num) {
+                    Some(adapter_type) => format!("{num} / {adapter_type}"),
+                    None => num.to_string(),
+                },
+            );
+        let packet_type = packet
+            .filter(|p| p.is_xdomain())
+            .and_then(|p| p.field_by_bitfield_name("Packet Type"))
+            .and_then(|f| {
+                let bitfield = f.field_by_name("Packet Type")?;
+                bitfield.value_name(f.field_value(bitfield))
+            });
+
+        let ts = entry.timestamp();
+        let previous = packet
+            .filter(|_| entry.pdf() == Pdf::WriteRequest)
+            .and_then(|p| Some((p.data_address()?, p.data()?.len())))
+            .map(|(address, len)| {
+                (0..len)
+                    .map(|i| {
+                        let previous = self.registers.previous(address.checked_add(i as u16)?)?;
+                        Some((previous.value(), usecs(ts) - usecs(previous.timestamp())))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|previous| previous.iter().any(Option::is_some));
+        let row = json!([
+            1,
+            usecs(ts),
+            self.string(entry.task()),
+            entry.pid(),
+            entry.cpu(),
+            self.string(entry.function()),
+            self.string(&entry.pdf().to_string()),
+            entry.dropped() as u8,
+            entry.domain_index(),
+            self.string(&format!("{:x}", entry.route())),
+            adapter.map(|a| self.string(&a)),
+            entry.cs().map(|cs| self.string(&cs.to_string())),
+            data_address,
+            packet.and_then(|p| p.data_size()),
+            entry.event().map(|e| self.string(&e.to_string())),
+            // Only the hotplug event has this.
+            entry
+                .unplug()
+                .filter(|_| entry.pdf() == Pdf::HotPlugEvent)
+                .map(|u| u as u8),
+            packet_type.map(|t| self.string(t)),
+            data_start,
+            words,
+            entry.pdf().to_num(),
+            previous,
+        ]);
+        self.add_row(ts, row);
+    }
+
+    fn add_other(&mut self, entry: &OtherEntry) {
+        let ts = entry.timestamp();
+        let row = json!([
+            2,
+            usecs(ts),
+            self.string(entry.task()),
+            entry.pid(),
+            entry.cpu(),
+            self.string(entry.function()),
+            entry.message(),
+        ]);
+        self.add_row(ts, row);
+    }
+
+    /// Writes the page to `out`.
+    pub fn write<W: Write>(mut self, info: &HtmlInfo, out: &mut W) -> io::Result<()> {
+        let meta = json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            // The pages are shared with others so leave the directories out.
+            "source": file_name(info.source),
+            "log": info.log.map(file_name),
+            "boot": info.boot,
+            "wall": info.wall,
+            "written": info.written,
+        });
+        // The data is inside a script element so do not let it end that.
+        let escape = |s: &str| s.replace('<', "\\u003c");
+        let (header, footer) = HTML_TEMPLATE
+            .split_once(HTML_DATA)
+            .expect("no data in the HTML template");
+
+        // This is stable so entries with the same timestamp stay in order.
+        self.rows.sort_by_key(|(usecs, _)| *usecs);
+
+        write!(out, "{header}{{\"meta\":{},", escape(&meta.to_string()))?;
+        writeln!(out, "\"strs\":{},", escape(&json!(self.strs).to_string()))?;
+        writeln!(out, "\"regs\":[{}],", escape(&self.regs.join(",\n")))?;
+        writeln!(out, "\"rows\":[")?;
+        for (i, (_, row)) in self.rows.iter().enumerate() {
+            let comma = if i + 1 < self.rows.len() { "," } else { "" };
+            writeln!(out, "{}{comma}", escape(row))?;
+        }
+        write!(out, "]}}{footer}")
+    }
+}
+
+fn file_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map_or(path.into(), |name| name.to_string_lossy())
+        .into_owned()
+}
+
+fn usecs(ts: &TimeVal) -> i64 {
+    ts.tv_sec() * 1_000_000 + ts.tv_usec()
+}
