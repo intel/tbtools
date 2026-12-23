@@ -1484,7 +1484,11 @@ fn write_registers(siv: &mut Cursive) {
     }
 }
 
-fn build_field_detail(bitfields: &dyn BitFields<u32>, field: &BitField) -> impl View {
+fn build_field_detail(
+    bitfields: &dyn BitFields<u32>,
+    field: &BitField,
+    previous: Option<&dyn BitFields<u32>>,
+) -> impl View {
     let mut line = SpannedString::new();
 
     line.append(" ");
@@ -1510,6 +1514,12 @@ fn build_field_detail(bitfields: &dyn BitFields<u32>, field: &BitField) -> impl 
         line.append_styled(value_name.to_string(), theme::field_value());
     }
 
+    if let Some(previous) = previous.map(|p| p.field(field.name()))
+        && previous != value
+    {
+        line.append_styled(format!(" (was {previous:#x})"), theme::register_changed());
+    }
+
     TextView::new(line)
 }
 
@@ -1527,7 +1537,7 @@ fn populate_fields(siv: &mut Cursive, reg: &Register) {
             let mut v = LinearLayout::vertical();
 
             for field in fields {
-                v.add_child(build_field_detail(reg, field));
+                v.add_child(build_field_detail(reg, field, None));
             }
 
             let p = Panel::new(v).title("Fields").title_position(HAlign::Left);
@@ -2349,6 +2359,18 @@ fn trace_registers(trace: &Trace, index: usize) -> Registers {
     registers
 }
 
+/// Tells what the register had before the write, if known.
+fn append_previous(line: &mut SpannedString<Style>, value: u32, previous: Option<u32>) {
+    match previous {
+        Some(previous) if previous == value => line.append(" (unchanged)"),
+        Some(previous) => line.append_styled(
+            format!(" (was {previous:#010x})"),
+            theme::register_changed(),
+        ),
+        None => (),
+    }
+}
+
 fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
 
@@ -2459,7 +2481,9 @@ fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
             line.append(util::bytes_to_ascii(&d.to_be_bytes()));
             line.append(" ");
 
+            let mut previous = None;
             if packet.data().is_some() && i >= data_start {
+                previous = registers.previous(data_address).map(|p| p.value());
                 if let Some(reg) = device
                     .as_ref()
                     .and_then(|device| fetch_device_register(entry, device, data_address, d))
@@ -2468,12 +2492,23 @@ fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
                     if let Some(name) = reg.name() {
                         line.append(name);
                     }
+                    append_previous(&mut line, d, previous);
 
                     data.add_child(TextView::new(line));
 
+                    let previous = previous.map(|previous| {
+                        let mut reg = reg.clone();
+                        reg.set_value(previous);
+                        reg
+                    });
+
                     if let Some(bitfields) = reg.fields() {
                         for bf in bitfields {
-                            data.add_child(build_field_detail(&reg, bf));
+                            data.add_child(build_field_detail(
+                                &reg,
+                                bf,
+                                previous.as_ref().map(|p| p as &dyn BitFields<u32>),
+                            ));
                         }
                     }
 
@@ -2487,12 +2522,13 @@ fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
             if let Some(name) = f.name() {
                 line.append(name);
             }
+            append_previous(&mut line, d, previous);
 
             data.add_child(TextView::new(line));
 
             if let Some(bitfields) = f.fields() {
                 for bf in bitfields {
-                    data.add_child(build_field_detail(f, bf));
+                    data.add_child(build_field_detail(f, bf, None));
                 }
             }
         }

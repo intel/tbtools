@@ -96,7 +96,7 @@ mod registers;
 mod text;
 
 pub use analysis::Analysis;
-pub use registers::Registers;
+pub use registers::{PreviousValue, Registers};
 pub use text::RecordedRegister;
 
 const TRACEFS_ROOT: &str = "/sys/kernel/tracing";

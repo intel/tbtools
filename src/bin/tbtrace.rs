@@ -594,6 +594,18 @@ impl HtmlPage {
             });
 
         let ts = entry.timestamp();
+        let previous = packet
+            .filter(|_| entry.pdf() == Pdf::WriteRequest)
+            .and_then(|p| Some((p.data_address()?, p.data()?.len())))
+            .map(|(address, len)| {
+                (0..len)
+                    .map(|i| {
+                        let previous = registers.previous(address.checked_add(i as u16)?)?;
+                        Some((previous.value(), usecs(ts) - usecs(previous.timestamp())))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|previous| previous.iter().any(Option::is_some));
         let row = json!([
             1,
             usecs(ts),
@@ -619,6 +631,7 @@ impl HtmlPage {
             data_start,
             words,
             entry.pdf().to_num(),
+            previous,
         ]);
         self.add(ts, row);
     }

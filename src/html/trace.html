@@ -151,6 +151,7 @@ tr.word td { border-top: 1px solid var(--line); padding-top: 4px; }
 tr.word td:nth-child(4) { font-weight: 600; }
 tr.field td { color: var(--ink2); }
 tr.field td:last-child { color: var(--ink); white-space: normal; }
+tr.changed td:nth-child(3) { color: var(--accent); font-weight: 600; }
 @media (max-width: 1000px) {
     main { flex-direction: column; }
     #left { flex: 3; min-height: 0; }
@@ -257,6 +258,10 @@ const adapterType = r => r[10] !== null && strs[r[11]] !== "Router" ? strs[r[10]
 const longest = label => rows.reduce((max, r) => r[0] === CTL && r[11] !== null ? Math.max(max, label(r).length) : max, 0);
 const typeWidth = longest(adapterType), csWidth = longest(r => strs[r[11]]);
 
+// What the register had before the write as [value, age], if known.
+const previous = (r, w) => r[20] && w >= r[17] ? r[20][w - r[17]] : null;
+const changed = (r, w) => previous(r, w) && previous(r, w)[0] !== r[18][w * 2];
+
 function summary(r, csW = csWidth, typeW = typeWidth) {
     switch (r[0]) {
     case LOG: return r[3];
@@ -275,7 +280,8 @@ function summary(r, csW = csWidth, typeW = typeWidth) {
         if (r[17] !== null) {
             for (let i = r[17] * 2; i < words.length; i += 2) {
                 const name = regs[words[i + 1]][0];
-                s.push((name ? name + "=" : "") + hex(words[i], 8));
+                const old = changed(r, i / 2) ? hex(previous(r, i / 2)[0], 8) + "→" : "";
+                s.push((name ? name + "=" : "") + old + hex(words[i], 8));
             }
         }
         return s.join("  ").trimEnd();
@@ -585,7 +591,10 @@ function rowText(i) {
         let s = eventName(r) + " " + (r[0] === LOG ? "" : fn(r) + " " + strs[r[2]] + " ") + target(r) + " " + summary(r);
         if (r[0] === CTL) {
             for (let j = 1; j < r[18].length; j += 2) {
-                if (regs[r[18][j]][0]) s += " " + regs[r[18][j]][0];
+                const name = regs[r[18][j]][0];
+                if (name) s += " " + name;
+                // The summary has the previous value in the middle.
+                if (name && changed(r, (j - 1) / 2)) s += "=" + hex(r[18][j - 1], 8);
             }
         }
         searchText[i] = s;
@@ -738,9 +747,13 @@ function el(tag, text, cls) {
     return e;
 }
 
-function fieldText(v, [start, stop, name, short, values]) {
-    const value = Math.floor(v / 2 ** start) % 2 ** (stop - start + 1), known = values && values[value];
-    return [`[${String(start).padStart(2, "0")}:${String(stop).padStart(2, "0")}]`, hex(value),
+const fieldValue = (v, [start, stop]) => Math.floor(v / 2 ** start) % 2 ** (stop - start + 1);
+const fieldChanged = (v, old, field) => old && fieldValue(v, field) !== fieldValue(old[0], field);
+
+function fieldText(v, old, field) {
+    const [start, stop, name, short, values] = field, value = fieldValue(v, field), known = values && values[value];
+    const before = fieldChanged(v, old, field) ? hex(fieldValue(old[0], field)) + " → " : "";
+    return [`[${String(start).padStart(2, "0")}:${String(stop).padStart(2, "0")}]`, before + hex(value),
         name + (short ? ` (${short})` : "") + (known ? ` → ${known}` : "")];
 }
 
@@ -798,13 +811,20 @@ function showDetails(i) {
             const v = words[w * 2], [name, fields] = regs[words[w * 2 + 1]], tr = el("tr", undefined, "word");
             const bytes = [24, 16, 8, 0].map(s => (v >>> s) & 0xff);
             const isData = r[17] !== null && w >= r[17] && r[12] !== null;
-            tr.append(el("td", hex(w, 2)), el("td", isData ? hex(r[12] + w - r[17], 4) : ""), el("td", hex(v, 8)),
+            const old = previous(r, w), value = el("td", (changed(r, w) ? hex(old[0], 8) + " → " : "") + hex(v, 8));
+            if (old) {
+                value.title = `${changed(r, w) ? "Changed" : "Not changed"}, the previous value was seen ${duration(old[1])} earlier`;
+                if (changed(r, w)) tr.classList.add("changed");
+                else value.append(el("span", " unchanged", "muted"));
+            }
+            tr.append(el("td", hex(w, 2)), el("td", isData ? hex(r[12] + w - r[17], 4) : ""), value,
                 el("td", name ?? ""), el("td", bytes.map(b => b.toString(2).padStart(8, "0")).join(" ")),
                 el("td", bytes.map(b => b >= 32 && b < 127 ? String.fromCharCode(b) : ".").join("")));
             table.append(tr);
             for (const field of fields) {
-                const [bits, value, text] = fieldText(v, field), f = el("tr", undefined, "field"), desc = el("td", text);
+                const [bits, value, text] = fieldText(v, old, field), f = el("tr", undefined, "field"), desc = el("td", text);
                 desc.colSpan = 3;
+                if (fieldChanged(v, old, field)) f.classList.add("changed");
                 f.append(el("td"), el("td", bits), el("td", value), desc);
                 table.append(f);
             }
@@ -988,9 +1008,10 @@ function packetText(r) {
     for (let w = 0; w < words.length / 2; w++) {
         const v = words[w * 2], [name, fields] = regs[words[w * 2 + 1]];
         const isData = r[17] !== null && w >= r[17] && r[12] !== null;
-        lines.push(`    ${hex(w, 2)}/${isData ? (r[12] + w - r[17]).toString(16).padStart(4, "0") : "----"} ${hex(v, 8)} ${name ?? ""}`);
+        const old = previous(r, w), before = changed(r, w) ? hex(old[0], 8) + " → " : "";
+        lines.push(`    ${hex(w, 2)}/${isData ? (r[12] + w - r[17]).toString(16).padStart(4, "0") : "----"} ${before}${hex(v, 8)} ${name ?? ""}`);
         for (const field of fields) {
-            const [bits, value, desc] = fieldText(v, field);
+            const [bits, value, desc] = fieldText(v, old, field);
             lines.push(`      ${bits} ${value.padStart(10)} ${desc}`);
         }
     }
