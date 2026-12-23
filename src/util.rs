@@ -8,6 +8,7 @@
 use std::{
     char, fs,
     io::{self, Error, ErrorKind},
+    mem::MaybeUninit,
     path::Path,
     str::FromStr,
     sync::LazyLock,
@@ -15,7 +16,7 @@ use std::{
 
 use nix::{
     errno::Errno,
-    mount,
+    libc, mount,
     sys::time::{self, TimeVal},
     time::{ClockId, clock_gettime},
 };
@@ -213,6 +214,30 @@ pub fn system_current_timestamp() -> TimeVal {
         current_timestamp.tv_sec(),
         current_timestamp.tv_nsec() / 1000,
     )
+}
+
+/// Returns current local time in a format that can be used in file names (`YYYYMMDD-HHMMSS`).
+pub fn local_time_for_file_name() -> io::Result<String> {
+    let now = clock_gettime(ClockId::CLOCK_REALTIME)?.tv_sec();
+    let mut tm = MaybeUninit::<libc::tm>::uninit();
+
+    // SAFETY: Both pointers are valid, and `tm` is only used if it was filled in.
+    let tm = unsafe {
+        if libc::localtime_r(&now, tm.as_mut_ptr()).is_null() {
+            return Err(Error::last_os_error());
+        }
+        tm.assume_init()
+    };
+
+    Ok(format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    ))
 }
 
 /// Define a single bit within a register

@@ -23,7 +23,9 @@ use cursive::{
 use nix::sys::time::{TimeVal, TimeValLike};
 use std::{
     collections::BTreeSet,
-    fs, io,
+    fs::{self, File},
+    io::{self, BufWriter, Write},
+    path::Path,
     sync::{Arc, OnceLock},
     thread,
 };
@@ -33,7 +35,7 @@ use tbtools::{
     drom::{DromEntry, RankType, SingleDataPathPreference, TmuMode, TmuRate},
     kmsg::{self, Message},
     monitor::{self, ChangeEvent},
-    trace::{self, Analysis, Entry, OtherEntry, Record, Registers},
+    trace::{self, Analysis, Entry, HtmlInfo, HtmlPage, OtherEntry, Record, Registers},
     tunnel::{self, Details, Tunnel},
     util, {self, ConfigSpace},
 };
@@ -197,6 +199,8 @@ const MAIN_COMMANDS: [Command; 18] = [
 #[derive(Default)]
 struct Trace {
     records: Vec<Record>,
+    // Number of entries in the buffer and how many were written to it.
+    written: Option<(u64, u64)>,
     analysis: Analysis,
     // Register names of each record in lower case, filled in when searching the first time.
     names: OnceLock<Vec<String>>,
@@ -2837,9 +2841,11 @@ fn trace_entry(entry: &Entry, problem: bool) -> SpannedString<Style> {
 
 fn read_entries(siv: &mut Cursive) {
     let mut records = Vec::new();
+    let mut written = None;
 
     if let Ok(mut trace_buf) = trace::live_buffer() {
         records.extend(trace_buf.records());
+        written = trace_buf.written();
 
         // The kernel log typically starts from boot so only take the part that the trace covers.
         if let Some(start) = records.first().map(|r| *r.timestamp()) {
@@ -2855,13 +2861,14 @@ fn read_entries(siv: &mut Cursive) {
         }
     }
 
-    set_records(siv, records);
+    set_records(siv, records, written);
 }
 
-fn set_records(siv: &mut Cursive, records: Vec<Record>) {
+fn set_records(siv: &mut Cursive, records: Vec<Record>, written: Option<(u64, u64)>) {
     trace_state(siv).trace = Arc::new(Trace {
         analysis: Analysis::new(&records),
         records,
+        written,
         names: OnceLock::new(),
     });
     update_entries(siv, 0);
@@ -2908,7 +2915,7 @@ fn update_entries(siv: &mut Cursive, selected: usize) {
 
 fn clear_trace(siv: &mut Cursive) {
     if trace::clear().is_ok() {
-        set_records(siv, Vec::new());
+        set_records(siv, Vec::new(), None);
     }
 }
 
@@ -3179,12 +3186,107 @@ fn search_trace(siv: &mut Cursive) {
     ));
 }
 
+/// Writes the same page as `tbtrace dump --html`.
+fn write_page(trace: &Trace, path: &Path) -> io::Result<()> {
+    // The trace view only has part of the log but the page needs all of it for the device names.
+    // Read this first because reading the registers below can add more messages.
+    let log = kmsg::live().ok();
+    let mut devices = tbtools::find_devices(None)?;
+    devices.retain(|d| d.is_router());
+
+    let mut page = HtmlPage::default();
+    for record in trace::skip_duplicates(trace.records.iter()) {
+        if log.is_none() || !matches!(record, Record::Log(_)) {
+            page.add(record, &mut devices)?;
+        }
+    }
+    for message in log.iter().flatten() {
+        page.add_message(message);
+    }
+
+    let info = HtmlInfo {
+        source: "live",
+        log: log.as_ref().map(|_| "live"),
+        boot: util::system_boot_time().ok().map(|t| t.tv_sec()),
+        wall: false,
+        written: trace.written,
+    };
+
+    // We are running as root so be careful not to overwrite anything.
+    let mut out = BufWriter::new(File::create_new(path)?);
+    page.write(&info, &mut out)?;
+    out.flush()
+}
+
+fn save_trace(siv: &mut Cursive) {
+    fn save(siv: &mut Cursive, name: &str) {
+        if name.is_empty() {
+            return;
+        }
+        siv.pop_layer();
+
+        let trace = current_trace(siv);
+        let sink = siv.cb_sink().clone();
+        let name = name.to_string();
+
+        // Reading the registers takes a while.
+        thread::spawn(move || {
+            let text = match write_page(&trace, Path::new(&name)) {
+                Ok(()) => format!("Trace saved to {name}"),
+                Err(err) => format!("Failed to save trace to {name}: {err}"),
+            };
+            // Fails only if we are exiting.
+            let _ = sink.send(Box::new(move |s: &mut Cursive| show_info(s, &text)));
+        });
+    }
+
+    if current_trace(siv).records.is_empty() {
+        show_info(siv, "Nothing to save");
+        return;
+    }
+
+    let name = match util::local_time_for_file_name() {
+        Ok(time) => format!("trace-{time}.html"),
+        Err(_) => "trace.html".to_string(),
+    };
+
+    siv.add_layer(ThemedView::new(
+        theme::dialog(),
+        Layer::new(
+            OnEventView::new(
+                Dialog::new()
+                    .title("Save as HTML page")
+                    .content(
+                        EditView::new()
+                            .content(name)
+                            .on_submit(save)
+                            .with_name("filename")
+                            .fixed_width(40),
+                    )
+                    .button("Save", |s| {
+                        if let Some(name) =
+                            s.call_on_name("filename", |ev: &mut EditView| ev.get_content())
+                        {
+                            save(s, &name);
+                        }
+                    })
+                    .button("Cancel", |s| {
+                        s.pop_layer();
+                    }),
+            )
+            .on_event(Key::Esc, |s| {
+                s.pop_layer();
+            }),
+        ),
+    ));
+}
+
 fn build_trace(siv: &mut Cursive) {
     if !trace_supported(siv) {
         return;
     }
 
-    const COMMANDS: [Command; 10] = [
+    const COMMANDS: [Command; 11] = [
         Command {
             key: "q/ESC",
             desc: "Close",
@@ -3225,6 +3327,12 @@ fn build_trace(siv: &mut Cursive) {
             key: "F7",
             desc: "Filter",
             help: "Select what is shown",
+            menu: true,
+        },
+        Command {
+            key: "F8",
+            desc: "Save",
+            help: "Save everything as HTML page, regardless of the filter",
             menu: true,
         },
         Command {
@@ -3287,6 +3395,7 @@ fn build_trace(siv: &mut Cursive) {
             })
             .on_event(Key::F6, jump_trace)
             .on_event(Key::F7, filter_trace)
+            .on_event(Key::F8, save_trace)
             .on_event('/', search_trace)
             .on_event('n', |s| find_record(s, true))
             .on_event('N', |s| find_record(s, false))

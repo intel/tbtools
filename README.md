@@ -348,7 +348,8 @@ over them (or press <kbd>v</kbd> and move) and then press <kbd>y</kbd>. With
 
 `tbman` supports tracing too. You can press <kbd>&lt;F3&gt;</kbd> to enable and disable tracing and <kbd>&lt;F4&gt;</kbd> to view
 the current trace buffer merged with the kernel log. In the trace view <kbd>&lt;F7&gt;</kbd> selects what is shown,
-<kbd>/</kbd> searches and <kbd>p</kbd> jumps between request and response. The packet view shows what a
+<kbd>/</kbd> searches and <kbd>p</kbd> jumps between request and response. <kbd>&lt;F8&gt;</kbd> saves everything as the
+HTML page described above. The packet view shows what a
 write changes too. Rows that look like a problem are marked
 with `!`.
 
