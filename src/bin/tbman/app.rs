@@ -50,7 +50,6 @@ const DEVICES: &str = "main.devices";
 const DETAILS: &str = "main.details";
 const FOOTER: &str = "main.footer";
 
-const DIALOG_DEVICES: &str = "dialog.devices";
 const DIALOG_NO_DEVICES: &str = "dialog.no_devices";
 const DIALOG_ADAPTERS: &str = "dialog.adapters";
 const DIALOG_PATHS: &str = "dialog.paths";
@@ -79,6 +78,9 @@ const VIEW_FILTER_CONTROL: &str = "view.filter.control";
 const VIEW_FILTER_OTHER: &str = "view.filter.other";
 const VIEW_FILTER_PROBLEMS: &str = "view.filter.problems";
 const VIEW_FILTER_ROUTE: &str = "view.filter.route";
+
+// The footer has an indicator next to this command when tracing is enabled.
+const TRACE: &str = "Trace";
 
 const MAIN_COMMANDS: [Command; 18] = [
     Command {
@@ -131,7 +133,7 @@ const MAIN_COMMANDS: [Command; 18] = [
     },
     Command {
         key: "F3",
-        desc: "Trace",
+        desc: TRACE,
         help: "Enables and disables kernel driver tracing",
         menu: true,
     },
@@ -392,11 +394,21 @@ fn set_footer(siv: &mut Cursive, commands: &[Command]) {
 
         for (column, command) in row.iter().enumerate() {
             let key = width(column, 3, |c| c.key.chars().count());
-            let desc = width(column, 5, |c| c.desc.chars().count());
+            // Reserve space for the indicator so that nothing moves when tracing is toggled.
+            let desc = width(column, 5, |c| {
+                c.desc.chars().count() + if c.desc == TRACE { 2 } else { 0 }
+            });
 
             if let Some(command) = command {
                 footer.append_styled(format!("{:>key$}", command.key), theme::footer_key());
-                footer.append_styled(format!("{:<desc$} ", command.desc), theme::footer_desc());
+                if command.desc == TRACE && trace::enabled() {
+                    footer.append_styled(format!("{} ", command.desc), theme::footer_desc());
+                    footer.append_styled("●", theme::footer_indicator());
+                    let pad = desc - command.desc.chars().count() - 1;
+                    footer.append_styled(" ".repeat(pad), theme::footer_desc());
+                } else {
+                    footer.append_styled(format!("{:<desc$} ", command.desc), theme::footer_desc());
+                }
             } else {
                 footer.append_styled(" ".repeat(key + desc + 1), theme::footer_key());
             }
@@ -2201,18 +2213,6 @@ fn build_tmu(siv: &mut Cursive) {
     set_footer(siv, &COMMANDS);
 }
 
-fn update_title(siv: &mut Cursive) {
-    siv.call_on_name(DIALOG_DEVICES, |d: &mut Dialog| {
-        let mut title = SpannedString::new();
-        title.append("⚡ Devices");
-        if trace::enabled() {
-            title.append(" ");
-            title.append_styled("●", theme::trace_indicator());
-        }
-        d.set_title(title)
-    });
-}
-
 fn trace_supported(siv: &mut Cursive) -> bool {
     if let Err(err) = trace::mount() {
         siv.add_layer(ThemedView::new(
@@ -2245,7 +2245,7 @@ fn enable_trace(siv: &mut Cursive) {
                 Layer::new(Dialog::info(format!("Failed to disable tracing: {err}"))),
             ));
         } else {
-            update_title(siv);
+            set_footer(siv, &MAIN_COMMANDS);
         }
     } else if let Err(err) = trace::enable() {
         siv.add_layer(ThemedView::new(
@@ -2253,7 +2253,7 @@ fn enable_trace(siv: &mut Cursive) {
             Layer::new(Dialog::info(format!("Failed to enable tracing: {err}"))),
         ));
     } else {
-        update_title(siv);
+        set_footer(siv, &MAIN_COMMANDS);
     }
 }
 
@@ -2876,15 +2876,20 @@ fn update_entries(siv: &mut Cursive, selected: usize) {
     });
 
     siv.call_on_name(DIALOG_TRACE, |dialog: &mut Dialog| {
-        if filter == TraceFilter::default() {
-            dialog.set_title("Trace");
-        } else {
-            dialog.set_title(format!(
-                "Trace ({} of {} shown)",
+        let mut title = SpannedString::new();
+        title.append("Trace");
+        if trace::enabled() {
+            title.append(" ");
+            title.append_styled("●", theme::dialog_indicator());
+        }
+        if filter != TraceFilter::default() {
+            title.append(format!(
+                " ({} of {} shown)",
                 shown.len(),
                 trace.records.len()
             ));
         }
+        dialog.set_title(title);
     });
 
     let row = shown.partition_point(|index| *index < selected);
@@ -4295,7 +4300,7 @@ fn build_device_list(siv: &mut Cursive) {
             LinearLayout::new(Orientation::Vertical)
                 .child(
                     Dialog::around(LinearLayout::new(Orientation::Vertical).child(devices))
-                        .with_name(DIALOG_DEVICES)
+                        .title("⚡ Devices")
                         .full_width()
                         .min_height(10),
                 )
@@ -4312,7 +4317,6 @@ fn build_device_list(siv: &mut Cursive) {
         ),
     ));
 
-    update_title(siv);
     set_footer(siv, &MAIN_COMMANDS);
 }
 

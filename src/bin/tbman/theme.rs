@@ -131,8 +131,12 @@ pub fn register_changed() -> Style {
     Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White))
 }
 
-pub fn trace_indicator() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Red, BaseColor::Blue)).combine(Effect::Blink)
+pub fn footer_indicator() -> Style {
+    Style::from(ColorStyle::new(BaseColor::Red, BaseColor::Cyan)).combine(Effect::Blink)
+}
+
+pub fn dialog_indicator() -> Style {
+    Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White)).combine(Effect::Blink)
 }
 
 pub fn trace_dropped() -> Style {
