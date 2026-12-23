@@ -5,6 +5,7 @@
 
 use std::io::{self, ErrorKind};
 use std::process;
+use std::time::Duration;
 
 use clap::Parser;
 use nix::unistd::Uid;
@@ -12,6 +13,7 @@ use nix::unistd::Uid;
 use tbtools::{
     Address, Device,
     debugfs::{self, BitFields, Name, Register},
+    sideband::{self, Completion, Opcode, Sideband},
     util,
 };
 
@@ -28,13 +30,29 @@ struct Args {
     /// Adapter number if accessing adapters
     #[arg(short, long, value_parser = clap::value_parser!(u8).range(1..64))]
     adapter: Option<u8>,
+    /// Retimer index if accessing sideband registers of a retimer
+    #[arg(short, long, requires = "sideband", value_parser = clap::value_parser!(u8).range(1..=6))]
+    index: Option<u8>,
     /// Select path config space of an adapter
     #[arg(short, long)]
     path: bool,
     /// Select counters config space of an adapter
     #[arg(short, long)]
     counters: bool,
+    /// Select sideband registers of a USB4 port or retimer
+    #[arg(short, long, requires = "adapter", conflicts_with_all = ["path", "counters"])]
+    sideband: bool,
+    /// Wait for the port operation to complete after writing the sideband Opcode register
+    #[arg(short, long, requires = "sideband")]
+    wait: bool,
+    /// Timeout in ms for --wait
+    #[arg(short, long, requires = "wait", default_value_t = 5000)]
+    timeout: u64,
     /// One or more values to write in format offset=value or name[.field]=value
+    ///
+    /// Sideband registers are written in the given order. Several double words can be written as
+    /// Data=value,value... or a single one as Data.index=value. Opcode accepts also the name of
+    /// the operation in FourCC format such as Opcode=LAST.
     values: Vec<String>,
 }
 
@@ -231,7 +249,88 @@ fn parse_one_value(s: &str) -> (String, u32) {
     (String::from(values[0]), value)
 }
 
+fn invalid_input(message: String) -> io::Error {
+    io::Error::new(ErrorKind::InvalidInput, message)
+}
+
+fn write_sideband(adapter: u8, args: &Args) -> io::Result<()> {
+    let address = if let Some(index) = args.index {
+        Address::Retimer {
+            domain: args.domain,
+            route: args.route,
+            adapter,
+            index,
+        }
+    } else {
+        Address::Adapter {
+            domain: args.domain,
+            route: args.route,
+            adapter,
+        }
+    };
+
+    let mut sideband = Sideband::new(&address)?;
+
+    if !sideband.is_writable() {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "sideband registers are not writeable, is CONFIG_USB4_DEBUGFS_WRITE=y set?",
+        ));
+    }
+
+    let writes = sideband.parse_values(&args.values)?;
+    let opcode = writes
+        .iter()
+        .rfind(|(offset, _)| *offset == sideband::OPCODE)
+        .and_then(|(_, bytes)| <[u8; 4]>::try_from(bytes.as_slice()).ok())
+        .map(|bytes| Opcode(u32::from_le_bytes(bytes)));
+
+    if args.wait && opcode.is_none() {
+        return Err(invalid_input(String::from(
+            "--wait needs Opcode to be written",
+        )));
+    }
+
+    for (offset, bytes) in &writes {
+        if let Some(reg) = sideband.register_by_offset(*offset) {
+            let changed = |bit: u8| {
+                let byte = usize::from(bit / 8);
+                bytes
+                    .get(byte)
+                    .is_some_and(|b| (b ^ reg.bytes()[byte]) >> (bit % 8) & 1 != 0)
+            };
+            warn_read_only(&reg.to_string(), &read_only_fields(reg, changed));
+        }
+    }
+
+    sideband.write(&writes)?;
+
+    if args.wait
+        && let Some(opcode) = opcode
+    {
+        match sideband.wait(opcode, Duration::from_millis(args.timeout))? {
+            Completion::Success => (),
+            Completion::Failed => {
+                return Err(io::Error::other(format!("operation {opcode} failed")));
+            }
+            Completion::NotSupported => {
+                return Err(io::Error::other(format!(
+                    "operation {opcode} is not supported"
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
 fn write(args: &Args) -> io::Result<()> {
+    if args.sideband
+        && let Some(adapter) = args.adapter
+    {
+        return write_sideband(adapter, args);
+    }
+
     let address = Address::Router {
         domain: args.domain,
         route: args.route,
