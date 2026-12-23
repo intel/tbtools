@@ -131,15 +131,15 @@ const MAIN_COMMANDS: [Command; 18] = [
     },
     Command {
         key: "F3",
-        desc: "Trace enable/disable",
+        desc: "Trace",
         help: "Enables and disables kernel driver tracing",
-        menu: false,
+        menu: true,
     },
     Command {
         key: "F4",
-        desc: "View trace",
+        desc: "Entries",
         help: "View kernel driver trace entries",
-        menu: false,
+        menu: true,
     },
     Command {
         key: "F5",
@@ -175,19 +175,19 @@ const MAIN_COMMANDS: [Command; 18] = [
         key: "F10",
         desc: "DROM",
         help: "Show device DROM",
-        menu: false,
+        menu: true,
     },
     Command {
         key: "F11",
         desc: "Events",
         help: "Show device and tunneling events",
-        menu: false,
+        menu: true,
     },
     Command {
         key: "F12",
         desc: "Tunnels",
         help: "Show tunnels of all domains",
-        menu: false,
+        menu: true,
     },
 ];
 
@@ -358,12 +358,49 @@ fn state(siv: &mut Cursive) -> &mut State {
     siv.user_data().unwrap()
 }
 
+/// Lays out the commands in one row, or in two if there are too many of them to fit in 80 columns.
+fn footer_rows<'a, 'b>(commands: &'b [Command<'a>]) -> Vec<Vec<Option<&'b Command<'a>>>> {
+    const MAX_COMMANDS: usize = 8;
+
+    let mut first: Vec<_> = commands.iter().filter(|c| c.menu).map(Some).collect();
+    if first.len() <= MAX_COMMANDS {
+        return vec![first];
+    }
+
+    // Keep the first column only for closing the view.
+    let mut second = vec![None];
+    second.extend(first.split_off(1 + first.len() / 2));
+    second.resize(first.len(), None);
+
+    vec![first, second]
+}
+
 fn set_footer(siv: &mut Cursive, commands: &[Command]) {
+    let rows = footer_rows(commands);
+    let width = |column: usize, min: usize, text: fn(&Command) -> usize| {
+        rows.iter()
+            .filter_map(|row| row[column])
+            .map(text)
+            .fold(min, usize::max)
+    };
     let mut footer = SpannedString::new();
 
-    for command in commands.iter().filter(|c| c.menu) {
-        footer.append_styled(format!("{:>3}", command.key), theme::footer_key());
-        footer.append_styled(format!("{:<5} ", command.desc), theme::footer_desc());
+    for (i, row) in rows.iter().enumerate() {
+        if i > 0 {
+            footer.append("\n");
+        }
+
+        for (column, command) in row.iter().enumerate() {
+            let key = width(column, 3, |c| c.key.chars().count());
+            let desc = width(column, 5, |c| c.desc.chars().count());
+
+            if let Some(command) = command {
+                footer.append_styled(format!("{:>key$}", command.key), theme::footer_key());
+                footer.append_styled(format!("{:<desc$} ", command.desc), theme::footer_desc());
+            } else {
+                footer.append_styled(" ".repeat(key + desc + 1), theme::footer_key());
+            }
+        }
     }
 
     siv.call_on_name(FOOTER, |tv: &mut TextView| {
@@ -3181,19 +3218,19 @@ fn build_trace(siv: &mut Cursive) {
             key: "/",
             desc: "Search",
             help: "Search the rows and the register names",
-            menu: false,
+            menu: true,
         },
         Command {
             key: "n/N",
             desc: "Next",
             help: "Next or previous match, or problem (!) if nothing is searched",
-            menu: false,
+            menu: true,
         },
         Command {
             key: "p",
             desc: "Pair",
             help: "Jump between request and response",
-            menu: false,
+            menu: true,
         },
     ];
 
