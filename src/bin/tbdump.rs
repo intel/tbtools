@@ -13,8 +13,9 @@ use std::{
 
 use tbtools::{
     self, Address, Device, Version,
-    debugfs::{self, BitFields, Name, Register},
+    debugfs::{self, BitField, BitFields, Name, Register},
     drom::{Drom, DromEntry, RankType, SingleDataPathPreference, TmuMode, TmuRate},
+    sideband::Sideband,
     usb4, util,
 };
 
@@ -30,12 +31,18 @@ struct Args {
     /// Adapter number if accessing adapters
     #[arg(short, long, value_parser = clap::value_parser!(u8).range(1..64))]
     adapter: Option<u8>,
+    /// Retimer index if accessing sideband registers of a retimer
+    #[arg(short, long, requires = "sideband", value_parser = clap::value_parser!(u8).range(1..=6))]
+    index: Option<u8>,
     /// Select path config space of an adapter
     #[arg(short, long)]
     path: bool,
     /// Select counters config space of an adapter
     #[arg(short, long)]
     counters: bool,
+    /// Select sideband registers of a USB4 port or retimer
+    #[arg(short, long, requires = "adapter", conflicts_with_all = ["path", "counters", "cap", "drom"])]
+    sideband: bool,
     /// Verbose output (use multiple times to get more detailed output)
     #[arg(short, long, action = clap::ArgAction::Count)]
     verbose: u8,
@@ -51,7 +58,7 @@ struct Args {
     /// Number of double words to read
     #[arg(short = 'N', long)]
     nregs: Option<usize>,
-    /// Double word offset or name of a register
+    /// Double word offset (sideband register number with --sideband) or name of a register
     offset: Option<String>,
 }
 
@@ -79,8 +86,7 @@ fn offset(regs: &[Register], args: &Args) -> u16 {
     }
 }
 
-fn dump_value(reg: &Register, args: &Args) {
-    let value = reg.value();
+fn dump_value(value: u32, ascii: &[u8], args: &Args) {
     print!("0x{value:08x}");
 
     if args.verbose > 1 {
@@ -89,7 +95,7 @@ fn dump_value(reg: &Register, args: &Args) {
         print!(" {:08b}", (value >> 8) & 0xff);
         print!(" {:08b} ", value & 0xff);
 
-        print!("{}", util::bytes_to_ascii(&value.to_be_bytes()));
+        print!("{}", util::bytes_to_ascii(ascii));
     }
 }
 
@@ -161,6 +167,29 @@ fn color_adapter_num(adapter_num: u8) -> String {
     }
 }
 
+fn dump_field(field: &BitField, v: u32) {
+    let value = color_field_value(&format!("{v:#x}"));
+    let value_name = if let Some(value_name) = field.value_name(v) {
+        format!(" → {}", color_field_value_name(value_name))
+    } else {
+        String::from("")
+    };
+    let short_name = if let Some(short_name) = field.short_name() {
+        format!(" ({})", color_field_short_name(short_name))
+    } else {
+        String::from("")
+    };
+    println!(
+        "  [{:>02}:{:>02}] {} {}{}{}",
+        field.range().start(),
+        field.range().end(),
+        value,
+        field.name(),
+        short_name,
+        value_name,
+    );
+}
+
 fn dump_regs(regs: &Vec<Register>, args: &Args) {
     let offset = offset(regs, args);
     let mut i = 0;
@@ -199,7 +228,8 @@ fn dump_regs(regs: &Vec<Register>, args: &Args) {
             print!("0x{:04x} ", reg.offset());
         }
 
-        dump_value(reg, args);
+        let value = reg.value();
+        dump_value(value, &value.to_be_bytes(), args);
 
         if args.verbose > 0
             && let Some(name) = reg.name()
@@ -213,27 +243,7 @@ fn dump_regs(regs: &Vec<Register>, args: &Args) {
             && let Some(fields) = reg.fields()
         {
             for field in fields {
-                let v = reg.field(field.name());
-                let value = color_field_value(&format!("{v:#x}"));
-                let value_name = if let Some(value_name) = field.value_name(v) {
-                    format!(" → {}", color_field_value_name(value_name))
-                } else {
-                    String::from("")
-                };
-                let short_name = if let Some(short_name) = field.short_name() {
-                    format!(" ({})", color_field_short_name(short_name))
-                } else {
-                    String::from("")
-                };
-                println!(
-                    "  [{:>02}:{:>02}] {} {}{}{}",
-                    field.range().start(),
-                    field.range().end(),
-                    value,
-                    field.name(),
-                    short_name,
-                    value_name,
-                );
+                dump_field(field, reg.field_value(field));
             }
         }
     }
@@ -571,7 +581,79 @@ fn dump_adapter(device: &mut Device, adapter: u8, args: &Args) -> io::Result<()>
     Ok(())
 }
 
+fn dump_sideband(adapter: u8, args: &Args) -> io::Result<()> {
+    let address = if let Some(index) = args.index {
+        Address::Retimer {
+            domain: args.domain,
+            route: args.route,
+            adapter,
+            index,
+        }
+    } else {
+        Address::Adapter {
+            domain: args.domain,
+            route: args.route,
+            adapter,
+        }
+    };
+
+    let sideband = Sideband::new(&address)?;
+    let offset = match &args.offset {
+        Some(offset) => sideband.find(offset)?.offset(),
+        None => 0,
+    };
+    let mut nregs = args.nregs.unwrap_or(usize::MAX);
+
+    for reg in sideband.registers().iter().filter(|r| r.offset() >= offset) {
+        let dwords = reg.dwords();
+
+        for (i, value) in dwords.iter().enumerate() {
+            if nregs == 0 {
+                return Ok(());
+            }
+            nregs -= 1;
+
+            if args.verbose > 0 {
+                print!("0x{:02x} ", reg.offset());
+            }
+
+            // The registers are arrays of bytes so show the ASCII in the same order.
+            dump_value(*value, &value.to_le_bytes(), args);
+
+            if args.verbose > 0
+                && let Some(name) = reg.name()
+            {
+                if dwords.len() > 1 {
+                    print!(" {name}.{i}");
+                } else {
+                    print!(" {name}");
+                }
+            }
+
+            println!();
+
+            if args.verbose > 1
+                && let Some(fields) = reg.fields()
+            {
+                for field in fields {
+                    if usize::from(*field.range().start()) / 32 == i {
+                        dump_field(field, reg.field_value(field));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
 fn dump(args: &Args) -> io::Result<()> {
+    if args.sideband
+        && let Some(adapter) = args.adapter
+    {
+        return dump_sideband(adapter, args);
+    }
+
     let address = Address::Router {
         domain: args.domain,
         route: args.route,
