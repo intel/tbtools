@@ -420,7 +420,7 @@ _tbsb()
 
     if [[ $cur == -* ]]; then
         COMPREPLY+=($(compgen -W '--domain --route --adapter --index --list
-            --operations --dry-run --timeout --script --help --version' -- "$cur"))
+            --operations --dry-run --timeout --script --release --help --version' -- "$cur"))
         return
     fi
 

@@ -4,6 +4,9 @@
 #
 # The link must be up, and the other end must transmit the same pattern.
 #
+# With older kernels, and with upstream ports, the router can suspend in the
+# middle if this takes long. Write "on" to its power/control first in that case.
+#
 
 usage() {
 	cat <<EOF
@@ -57,8 +60,6 @@ done
 [[ $burst && $rx == rx2 ]] && die "burst test is only for rx0 and rx1"
 
 port=(-d "$domain" -r "$route" -a "$adapter")
-control=/sys/bus/thunderbolt/devices/$domain-$route/power/control
-saved_control=
 running=
 
 end_test() {
@@ -72,7 +73,6 @@ end_burst_test() {
 cleanup() {
 	# No other port operations are allowed until the test is stopped.
 	[[ $running ]] && end_test > /dev/null
-	[[ $saved_control ]] && echo "$saved_control" > "$control"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -101,14 +101,8 @@ esac
 # The receiver cannot lock on the pattern in low power state.
 for cl in CL0s CL1 CL2; do
 	enabled=$(tbget "${port[@]}" "LANE_ADP_CS_1.$cl Enable") || exit 1
-	[[ $enabled == 0x0 ]] || die "$cl is enabled, disable CL states first (thunderbolt.clx=0)"
+	[[ $enabled == 0x0 ]] || die "$cl is enabled, run for example SET_TX_COMPLIANCE on the port first, or use thunderbolt.clx=0"
 done
-
-# Nothing accesses the router during the test so keep it from suspending.
-if [[ -w $control ]]; then
-	saved_control=$(< "$control")
-	echo on > "$control"
-fi
 
 echo "Running $pattern on $rx for $seconds s"
 

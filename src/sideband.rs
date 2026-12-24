@@ -632,6 +632,19 @@ impl Sideband {
         read_managed(&self.port)
     }
 
+    /// Tells the kernel connection manager if it can use the USB4 port.
+    ///
+    /// This resets the port, and disconnects everything behind it. The link comes back up a bit
+    /// later, also when the port is not managed. Retimers must be opened again after this. Fails
+    /// if [`is_managed()`](Self::is_managed) returns `None`.
+    pub fn set_managed(&self, managed: bool) -> Result<()> {
+        self.check_access()?;
+        OpenOptions::new()
+            .write(true)
+            .open(self.port.join(DEBUGFS_MANAGED))?
+            .write_all(if managed { b"1" } else { b"0" })
+    }
+
     /// Reads all the registers again from the hardware.
     ///
     /// If they are part of a saved state this keeps what was saved.

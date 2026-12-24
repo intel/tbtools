@@ -279,12 +279,21 @@ listed with `tbsb --list`, and parameters of one of them with
 to the hardware. Values are decimal unless they start with `0x`.
 
 These operations typically take the link down or make it unusable, so do
-not run them on a port that is in use. The kernel also runs its own port
-operations when something is connected. The USB4 specification does not
-allow any other operations while a BER test is running, so start it only
-after the kernel has enumerated the retimers. The receiver needs to have a
-signal all the time so the CL states must be disabled as well, for example
-with `thunderbolt.clx=0` in the kernel command line.
+not run them on a port that is in use. The compliance operations, such as
+the ones above, reserve the port first if the kernel supports it. This
+disconnects everything behind the port and keeps the kernel from using it.
+Return the port back to normal when all the testing is done:
+```
+  # tbsb -r 0 -a 1 --release
+```
+Reserving resets the link. If two ports are connected together run
+`SET_TX_COMPLIANCE` on the first one again after the second one is reserved.
+
+The USB4 specification does not allow any other operations while a BER test
+is running. The receiver also needs to have a signal all the time, so the CL
+states must be disabled. Reserving the port takes care of these. With older
+kernels start the test only after the retimers have been enumerated, and
+disable CL states with `thunderbolt.clx=0` in the kernel command line.
 
 There are two example scripts. [ber-test.sh](scripts/ber-test.sh) runs the
 receiver test and calculates the error rate, and
@@ -311,7 +320,8 @@ with `--operations`, or added as `src/data/VENDOR-operations.json` when
 building. The format is the same as in
 [operations.json](src/data/operations.json) but `vendor_id` is required. It
 is an array of decimal vendor IDs that is matched with the `Vendor ID`
-sideband register. For example:
+sideband register. Set `exclusive` to `true` if the operation needs to
+reserve the port. For example:
 ```
 [
   {"name": "VENDOR_TEST", "opcode": "XxYZ", "vendor_id": [4660], "timeout": 10000,

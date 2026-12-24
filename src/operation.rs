@@ -148,6 +148,7 @@ pub struct Operation {
     target: Option<String>,
     vendor_ids: Vec<u16>,
     timeout: Option<Duration>,
+    exclusive: bool,
     metadata: Vec<Field>,
     completion_metadata: Option<Vec<Field>>,
     completion_data: Option<Vec<Field>>,
@@ -215,6 +216,10 @@ impl Operation {
                 .map(|t| t.as_u64().ok_or_else(|| error("invalid timeout")))
                 .transpose()?
                 .map(Duration::from_millis),
+            exclusive: match value.get("exclusive") {
+                None => false,
+                Some(e) => e.as_bool().ok_or_else(|| error("invalid exclusive"))?,
+            },
             metadata,
             completion_metadata: fields("completion_metadata", 32)?,
             completion_data: fields("completion_data", 256)?,
@@ -244,6 +249,13 @@ impl Operation {
     /// Returns how long to wait for the completion if something else than the default is needed.
     pub fn timeout(&self) -> Option<Duration> {
         self.timeout
+    }
+
+    /// Returns `true` if nothing else should use the port once the operation is started.
+    ///
+    /// This lasts until all the testing is done, not just until the operation completes.
+    pub fn is_exclusive(&self) -> bool {
+        self.exclusive
     }
 
     /// Returns fields of the operation metadata.
@@ -690,5 +702,20 @@ mod test {
                 "{to}"
             );
         }
+    }
+
+    #[test]
+    fn exclusive() {
+        let operations = Operations::new().unwrap();
+        let exclusive: Vec<_> = operations
+            .all()
+            .iter()
+            .filter(|o| o.is_exclusive() && o.vendor_ids().is_empty())
+            .map(|o| o.opcode().to_string())
+            .collect();
+        assert_eq!(exclusive, ["TXCM", "RXCM", "SBER", "EEIT", "LFPT"]);
+
+        let invalid = r#"[{"name": "A", "opcode": "AaAA", "exclusive": 1}]"#;
+        assert!(parse_operations(invalid).is_err());
     }
 }

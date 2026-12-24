@@ -3,8 +3,11 @@
 # Goes through transmitter presets for measuring them with a scope.
 #
 # This must be started when the test equipment is connected but the lane
-# initialization is not done yet. The port leaves the compliance mode when
-# the equipment is disconnected.
+# initialization is not done yet. The port is returned back to normal when
+# this exits.
+#
+# With older kernels, and with upstream ports, the router can suspend in the
+# middle if this takes long. Write "on" to its power/control first in that case.
 #
 
 usage() {
@@ -54,20 +57,14 @@ done
 [[ $route && $adapter ]] || usage
 
 port=(-d "$domain" -r "$route" -a "$adapter" $dry_run)
-control=/sys/bus/thunderbolt/devices/$domain-$route/power/control
-saved_control=
 
 cleanup() {
-	[[ $saved_control ]] && echo "$saved_control" > "$control"
+	# Fails with older kernels. There the port leaves the compliance mode when
+	# the equipment is disconnected.
+	[[ $dry_run ]] || tbsb "${port[@]}" --release 2> /dev/null
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-
-# Measuring can take long and nothing accesses the router during that.
-if [[ ! $dry_run && -w $control ]]; then
-	saved_control=$(< "$control")
-	echo on > "$control"
-fi
 
 for preset in $presets; do
 	# Presets from 16 are only for Gen 4 and there the number is in two fields.

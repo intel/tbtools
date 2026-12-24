@@ -5,8 +5,8 @@
 use std::{
     io::{self, Error, ErrorKind},
     path::PathBuf,
-    process,
-    time::Duration,
+    process, thread,
+    time::{Duration, Instant},
 };
 
 use clap::Parser;
@@ -14,13 +14,22 @@ use csv::Writer;
 use nix::unistd::Uid;
 
 use tbtools::{
-    Address, debugfs,
+    Address,
+    debugfs::{self, State},
     operation::{self, Operation, Operations, Target},
     sideband::{self, Completion, Opcode, Sideband},
     util,
 };
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long to wait for the link after the port is reset.
+const LINK_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the link must stay up before it is used.
+const LINK_STABLE: Duration = Duration::from_secs(1);
+const LINK_POLL_INTERVAL: Duration = Duration::from_millis(200);
+
+const START_BER_TEST: Opcode = Opcode(u32::from_le_bytes(*b"SBER"));
 
 #[derive(Parser, Debug)]
 #[command(version)]
@@ -58,8 +67,11 @@ struct Args {
     /// Output suitable for scripting
     #[arg(short = 'S', long)]
     script: bool,
+    /// Return the port back to normal when all the operations are done
+    #[arg(long, conflicts_with_all = ["list", "index", "dry_run", "operation"])]
+    release: bool,
     /// Name or opcode of the operation
-    #[arg(required_unless_present = "list")]
+    #[arg(required_unless_present_any = ["list", "release"])]
     operation: Option<String>,
     /// Parameters of the operation in format name=value
     ///
@@ -329,6 +341,123 @@ fn run(
         ));
     }
 
+    let reserve =
+        operation.is_some_and(|o| o.is_exclusive()) && sideband.is_managed() == Some(true);
+    if !reserve {
+        return execute(
+            &mut sideband,
+            operation,
+            opcode,
+            metadata,
+            &data,
+            target,
+            args,
+        );
+    }
+
+    eprintln!("Reserving port {adapter}, run with --release when done");
+    sideband.set_managed(false)?;
+
+    let result = reopen(&address, route, adapter, opcode, args).and_then(|mut sideband| {
+        execute(
+            &mut sideband,
+            operation,
+            opcode,
+            metadata,
+            &data,
+            target,
+            args,
+        )
+    });
+    if result.is_err() {
+        eprintln!("Releasing port {adapter}");
+        sideband.set_managed(true)?;
+    }
+    result
+}
+
+/// Waits for the link after the port is reset, and opens the registers again.
+fn reopen(
+    address: &Address,
+    route: u64,
+    adapter: u8,
+    opcode: Opcode,
+    args: &Args,
+) -> io::Result<Sideband> {
+    let mut device = tbtools::find_device(&Address::Router {
+        domain: args.domain,
+        route,
+    })?
+    .ok_or_else(|| Error::new(ErrorKind::NotFound, "no such device found"))?;
+    device.read_adapters()?;
+
+    let start = Instant::now();
+    let mut up_since = None;
+    let link_up = loop {
+        let mut up = true;
+        for lane in [adapter, adapter + 1] {
+            up &= match device.adapter_mut(lane) {
+                Some(lane) => {
+                    lane.read_registers()?;
+                    lane.state() == State::Cl0
+                }
+                None => false,
+            };
+        }
+
+        // It can go down again when it is still being initialized.
+        if !up {
+            up_since = None;
+        } else if up_since.get_or_insert_with(Instant::now).elapsed() >= LINK_STABLE {
+            break true;
+        }
+        if !up && start.elapsed() >= LINK_TIMEOUT {
+            break false;
+        }
+        thread::sleep(LINK_POLL_INTERVAL);
+    };
+
+    // The result is not valid if nothing is received. For the others it is fine because test
+    // equipment does not necessarily bring the link up.
+    if opcode == START_BER_TEST && !link_up {
+        return Err(Error::other("link is not up"));
+    }
+
+    // Retimers respond only when the sideband of the other end is up.
+    loop {
+        match Sideband::new(address) {
+            Err(_) if start.elapsed() < LINK_TIMEOUT => thread::sleep(LINK_POLL_INTERVAL),
+            result => return result,
+        }
+    }
+}
+
+fn release(route: u64, adapter: u8, args: &Args) -> io::Result<()> {
+    let sideband = Sideband::new(&Address::Adapter {
+        domain: args.domain,
+        route,
+        adapter,
+    })?;
+
+    match sideband.is_managed() {
+        Some(true) => Ok(()),
+        Some(false) => sideband.set_managed(true),
+        None => Err(Error::new(
+            ErrorKind::Unsupported,
+            "the kernel does not support reserving this port",
+        )),
+    }
+}
+
+fn execute(
+    sideband: &mut Sideband,
+    operation: Option<&Operation>,
+    opcode: Opcode,
+    metadata: u32,
+    data: &[u32],
+    target: Target,
+    args: &Args,
+) -> io::Result<()> {
     let timeout = args
         .timeout
         .map(Duration::from_millis)
@@ -337,8 +466,8 @@ fn run(
     let opcode_name = opcode.to_string();
     let name = operation.map_or(opcode_name.as_str(), |o| o.name());
 
-    match sideband.run(opcode, metadata, &data, timeout)? {
-        Completion::Success => output(&sideband, operation, name, target, args),
+    match sideband.run(opcode, metadata, data, timeout)? {
+        Completion::Success => output(sideband, operation, name, target, args),
         Completion::Failed => Err(Error::other(format!("{name} failed"))),
         Completion::NotSupported => Err(Error::other(format!("{name} is not supported"))),
     }
@@ -359,8 +488,7 @@ fn tbsb(args: &Args) -> io::Result<()> {
     }
 
     // These are always there without --list.
-    let (Some(route), Some(adapter), Some(name)) = (args.route, args.adapter, &args.operation)
-    else {
+    let (Some(route), Some(adapter)) = (args.route, args.adapter) else {
         return Err(invalid_input(String::from("missing parameters")));
     };
 
@@ -372,7 +500,11 @@ fn tbsb(args: &Args) -> io::Result<()> {
     }
     debugfs::mount()?;
 
-    run(&operations, route, adapter, name, args)
+    match &args.operation {
+        Some(name) => run(&operations, route, adapter, name, args),
+        // Only possible with --release.
+        None => release(route, adapter, args),
+    }
 }
 
 fn main() {

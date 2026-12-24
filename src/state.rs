@@ -1080,6 +1080,7 @@ mod test {
         let timeout = std::time::Duration::ZERO;
         assert!(!sideband.is_writable());
         assert!(sideband.is_managed().is_none());
+        assert!(sideband.set_managed(true).is_err());
         assert!(sideband.write(&[(8, vec![0; 4])]).is_err());
         assert!(sideband.run(opcode, 0, &[], timeout).is_err());
         let err = sideband.wait(opcode, timeout).unwrap_err();
