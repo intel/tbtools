@@ -1778,6 +1778,17 @@ fn populate_targets(siv: &mut Cursive) {
         return;
     };
 
+    // The kernel does not know the retimers of an unmanaged port so allow selecting any of them.
+    if device
+        .adapter(*adapter)
+        .is_some_and(|a| a.is_managed() == Some(false))
+    {
+        for index in 1..=6 {
+            targets.add_item(format!("Retimer {index}"), Some(index));
+        }
+        return;
+    }
+
     let mut retimers: Vec<_> = devices
         .iter()
         .map(|(_, d)| d)

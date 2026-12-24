@@ -16,7 +16,7 @@ use crate::{
     device::{Address, ConfigSpace, Device, saved_error},
     drom::Drom,
     genmask_t,
-    sideband::Sideband,
+    sideband::{self, Sideband},
     usb4, util, vendor,
 };
 use include_dir::{Dir, include_dir};
@@ -1748,6 +1748,14 @@ impl Adapter {
         writeln!(&mut writer)?;
 
         writer.flush()
+    }
+
+    /// Returns `true` if the kernel manages the USB4 port.
+    ///
+    /// Returns `None` if this is not lane 0 adapter of a USB4 port or the kernel does not support
+    /// this.
+    pub fn is_managed(&self) -> Option<bool> {
+        sideband::read_managed(&self.port_path()?)
     }
 
     /// Returns `true` if this is an adapter whose [`sideband()`](Self::sideband) can be accessed.

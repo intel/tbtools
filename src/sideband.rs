@@ -20,7 +20,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{Error, ErrorKind, Result, Write},
     ops::RangeInclusive,
-    path::PathBuf,
+    path::{Path, PathBuf},
     str::FromStr,
     sync::LazyLock,
     thread,
@@ -39,6 +39,8 @@ static REGISTERS: LazyLock<Value> = LazyLock::new(|| {
 });
 
 const DEBUGFS_SB_REGS: &str = "sb_regs";
+const DEBUGFS_REGS: &str = "regs";
+const DEBUGFS_MANAGED: &str = "managed";
 
 /// Offset of the `Opcode` register.
 pub const OPCODE: u8 = 8;
@@ -50,6 +52,35 @@ pub const DATA: u8 = 18;
 const DATA_SIZE: usize = 64;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Registers of a retimer and their sizes. This is the same list the kernel uses.
+const RETIMER_REGS: &[(u8, u8)] = &[
+    (0, 4),
+    (1, 4),
+    (2, 4),
+    (7, 4),
+    (OPCODE, 4),
+    (METADATA, 4),
+    (13, 4),
+    (14, 4),
+    (15, 4),
+    (DATA, DATA_SIZE as u8),
+];
+
+const USB4_PORT_CAP_ID: u16 = 0x06;
+
+const PORT_CS_1: usize = 1;
+const PORT_CS_1_LENGTH_SHIFT: u32 = 8;
+const PORT_CS_1_TARGET_RETIMER: u32 = 2 << 16;
+const PORT_CS_1_RETIMER_INDEX_SHIFT: u32 = 20;
+const PORT_CS_1_WNR: u32 = 1 << 24;
+const PORT_CS_1_NR: u32 = 1 << 25;
+const PORT_CS_1_RC: u32 = 1 << 26;
+const PORT_CS_1_PND: u32 = 1 << 31;
+const PORT_CS_2: usize = 2;
+
+/// How long single register access can take.
+const ACCESS_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Port operation opcode.
 ///
@@ -200,14 +231,7 @@ impl SidebandRegister {
     ///
     /// The last one is padded with zeroes if the register size is not multiple of 4.
     pub fn dwords(&self) -> Vec<u32> {
-        self.bytes
-            .chunks(4)
-            .map(|chunk| {
-                let mut dword = [0; 4];
-                dword[..chunk.len()].copy_from_slice(chunk);
-                u32::from_le_bytes(dword)
-            })
-            .collect()
+        to_dwords(&self.bytes)
     }
 
     /// Sets double word `index` of the register.
@@ -281,7 +305,178 @@ impl BitFields<u32> for SidebandRegister {
     }
 }
 
+/// Registers of the USB4 Port Capability.
+#[derive(Debug, PartialEq)]
+struct PortCap {
+    /// Offset of the first register in the adapter config space.
+    base: u16,
+    values: Vec<u32>,
+}
+
+impl PortCap {
+    fn parse_debugfs(regs: &str) -> Option<Self> {
+        let mut base = None;
+        let mut values = Vec::new();
+
+        for line in regs.lines() {
+            // Offset, relative offset, capability ID, vendor specific capability ID and value.
+            let columns: Vec<_> = line.split_ascii_whitespace().collect();
+            let [offset, relative, cap_id, _, value] = columns[..] else {
+                continue;
+            };
+
+            if util::parse_hex(cap_id) != Some(USB4_PORT_CAP_ID) {
+                continue;
+            }
+            // All of them need to be there.
+            if relative.parse() != Ok(values.len()) {
+                return None;
+            }
+            if values.is_empty() {
+                base = util::parse_hex(offset);
+            }
+            values.push(util::parse_hex(value)?);
+        }
+
+        if values.len() < PORT_CS_2 + DATA_SIZE / 4 {
+            return None;
+        }
+
+        Some(Self {
+            base: base?,
+            values,
+        })
+    }
+
+    fn read(path: &Path) -> Result<Self> {
+        Self::parse_debugfs(&fs::read_to_string(path)?)
+            .ok_or_else(|| Error::other("USB4 port registers are not accessible"))
+    }
+
+    /// Waits until the hardware has completed the previous sideband access.
+    fn wait(path: &Path) -> Result<Self> {
+        let start = Instant::now();
+
+        loop {
+            let cap = Self::read(path)?;
+
+            if cap.values[PORT_CS_1] & PORT_CS_1_PND == 0 {
+                return Ok(cap);
+            }
+            if start.elapsed() >= ACCESS_TIMEOUT {
+                return Err(Error::new(
+                    ErrorKind::TimedOut,
+                    "sideband register access timed out",
+                ));
+            }
+        }
+    }
+}
+
+/// Accesses sideband registers of a retimer through the USB4 port it is connected to.
+#[derive(Clone, Debug)]
+struct PortAccess {
+    path: PathBuf,
+    base: u16,
+    index: u8,
+}
+
+impl PortAccess {
+    fn new(path: PathBuf, index: u8) -> Result<Self> {
+        let base = PortCap::wait(&path)?.base;
+        Ok(Self { path, base, index })
+    }
+
+    /// Runs single access and returns the USB4 port registers after it.
+    ///
+    /// Returns `None` if the retimer did not respond.
+    fn run(&self, access: &str) -> Result<Option<PortCap>> {
+        // The kernel writes all the lines without anything else in the middle.
+        OpenOptions::new()
+            .write(true)
+            .open(&self.path)?
+            .write_all(access.as_bytes())?;
+
+        let cap = PortCap::wait(&self.path)?;
+        let failed = cap.values[PORT_CS_1] & (PORT_CS_1_NR | PORT_CS_1_RC) != 0;
+
+        Ok((!failed).then_some(cap))
+    }
+
+    fn read(&self, offset: u8, size: u8) -> Result<Option<Vec<u8>>> {
+        let cap = self.run(&format_port_access(
+            self.base, self.index, offset, size, None,
+        ))?;
+
+        Ok(cap.map(|cap| {
+            cap.values[PORT_CS_2..]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .take(size.into())
+                .collect()
+        }))
+    }
+
+    fn write(&self, offset: u8, bytes: &[u8]) -> Result<()> {
+        let size = bytes.len() as u8;
+        let access = format_port_access(self.base, self.index, offset, size, Some(bytes));
+
+        match self.run(&access)? {
+            Some(_) => Ok(()),
+            None => Err(Error::other("retimer does not respond")),
+        }
+    }
+}
+
+fn format_port_access(base: u16, index: u8, offset: u8, size: u8, bytes: Option<&[u8]>) -> String {
+    let mut s = String::new();
+    let mut line = |reg: usize, value: u32| {
+        writeln!(s, "{:#06x} {value:#010x}", usize::from(base) + reg).unwrap();
+    };
+
+    for (i, value) in to_dwords(bytes.unwrap_or_default()).into_iter().enumerate() {
+        line(PORT_CS_2 + i, value);
+    }
+
+    // This starts the access so it must be the last.
+    let mut value = PORT_CS_1_PND
+        | u32::from(index) << PORT_CS_1_RETIMER_INDEX_SHIFT
+        | PORT_CS_1_TARGET_RETIMER
+        | u32::from(size) << PORT_CS_1_LENGTH_SHIFT
+        | u32::from(offset);
+    if bytes.is_some() {
+        value |= PORT_CS_1_WNR;
+    }
+    line(PORT_CS_1, value);
+
+    s
+}
+
+#[derive(Clone, Debug)]
+enum Access {
+    /// Through `sb_regs` of the port or retimer.
+    Kernel(PathBuf),
+    /// Through the USB4 port because the kernel does not know about the retimer.
+    Port(PortAccess),
+    /// Part of a saved state so there is no access to the hardware.
+    Saved,
+}
+
+/// Returns `true` if the kernel connection manager uses the USB4 port, `false` if it was told not
+/// to, and `None` if the kernel does not support this for the port.
+pub(crate) fn read_managed(port: &Path) -> Option<bool> {
+    match fs::read_to_string(port.join(DEBUGFS_MANAGED)).ok()?.trim() {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    }
+}
+
 /// Sideband registers of a USB4 port or a retimer.
+///
+/// The kernel does not add retimers of a port that is not managed by its connection manager. These
+/// are accessed directly through the USB4 port. In that case nothing else should access the
+/// sideband of the port at the same time.
 ///
 /// # Examples
 /// Check if a retimer is the last one before the Type-C connector.
@@ -316,8 +511,8 @@ impl BitFields<u32> for SidebandRegister {
 /// ```
 #[derive(Clone, Debug)]
 pub struct Sideband {
-    // Not set if this is part of a saved state.
-    path: Option<PathBuf>,
+    access: Access,
+    port: PathBuf,
     target: &'static str,
     regs: Vec<SidebandRegister>,
 }
@@ -327,20 +522,24 @@ impl Sideband {
     ///
     /// This must be either lane 0 adapter of a USB4 port, or a retimer.
     pub fn new(address: &Address) -> Result<Self> {
-        let mut path = debugfs::path_buf()?;
+        let root = debugfs::path_buf()?;
 
-        let (target, missing) = match address {
+        let (target, port, access) = match address {
             Address::Adapter {
                 domain,
                 route,
                 adapter,
             } => {
-                path.push(format!("{domain}-{route:x}"));
-                path.push(format!("port{adapter}"));
-                (
-                    "port",
-                    format!("adapter {adapter} is not lane 0 adapter of a USB4 port"),
-                )
+                let port = root.join(format!("{domain}-{route:x}/port{adapter}"));
+                let path = port.join(DEBUGFS_SB_REGS);
+
+                if !path.exists() {
+                    return Err(Error::new(
+                        ErrorKind::NotFound,
+                        format!("adapter {adapter} is not lane 0 adapter of a USB4 port"),
+                    ));
+                }
+                ("port", port, Access::Kernel(path))
             }
             Address::Retimer {
                 domain,
@@ -348,22 +547,34 @@ impl Sideband {
                 adapter,
                 index,
             } => {
-                path.push(format!("{domain}-{route:x}:{adapter}.{index}"));
-                ("retimer", String::from("no such retimer found"))
+                let port = root.join(format!("{domain}-{route:x}/port{adapter}"));
+                let path = root
+                    .join(format!("{domain}-{route:x}:{adapter}.{index}"))
+                    .join(DEBUGFS_SB_REGS);
+
+                // The kernel removes the retimers in the background so check this first.
+                let access = if read_managed(&port) == Some(false) {
+                    let access = PortAccess::new(port.join(DEBUGFS_REGS), *index)?;
+                    // Only way to find out if there is one.
+                    if access.read(0, 4)?.is_none() {
+                        return Err(no_retimer());
+                    }
+                    Access::Port(access)
+                } else if path.exists() {
+                    Access::Kernel(path)
+                } else {
+                    return Err(no_retimer());
+                };
+                ("retimer", port, access)
             }
             _ => {
                 return Err(invalid_input(String::from("USB4 port or retimer expected")));
             }
         };
 
-        path.push(DEBUGFS_SB_REGS);
-
-        if !path.exists() {
-            return Err(Error::new(ErrorKind::NotFound, missing));
-        }
-
         let mut sideband = Self {
-            path: Some(path),
+            access,
+            port,
             target,
             regs: Vec::new(),
         };
@@ -376,7 +587,8 @@ impl Sideband {
         let target = if retimer { "retimer" } else { "port" };
 
         Self {
-            path: None,
+            access: Access::Saved,
+            port: PathBuf::new(),
             target,
             regs: regs
                 .into_iter()
@@ -386,7 +598,14 @@ impl Sideband {
     }
 
     pub(crate) fn set_saved(&mut self) {
-        self.path = None;
+        self.access = Access::Saved;
+    }
+
+    fn check_access(&self) -> Result<()> {
+        match self.access {
+            Access::Saved => Err(saved_error()),
+            _ => Ok(()),
+        }
     }
 
     /// Returns `true` if these are registers of a retimer.
@@ -396,25 +615,59 @@ impl Sideband {
 
     /// Returns `true` if the registers can be written.
     pub fn is_writable(&self) -> bool {
-        self.path
-            .as_ref()
-            .and_then(|path| fs::metadata(path).ok())
-            .is_some_and(|m| !m.permissions().readonly())
+        let path = match &self.access {
+            Access::Kernel(path) => path,
+            Access::Port(access) => &access.path,
+            Access::Saved => return false,
+        };
+        fs::metadata(path).is_ok_and(|m| !m.permissions().readonly())
+    }
+
+    /// Returns `true` if the kernel connection manager uses the USB4 port, and `false` if it was
+    /// told not to.
+    ///
+    /// Returns `None` if the kernel does not support this, or it does not apply to the port.
+    pub fn is_managed(&self) -> Option<bool> {
+        self.check_access().ok()?;
+        read_managed(&self.port)
     }
 
     /// Reads all the registers again from the hardware.
     ///
     /// If they are part of a saved state this keeps what was saved.
     pub fn read(&mut self) -> Result<()> {
-        let Some(path) = &self.path else {
-            return Ok(());
+        self.regs = match &self.access {
+            Access::Kernel(path) => fs::read_to_string(path)?
+                .lines()
+                .filter_map(|line| SidebandRegister::parse_debugfs(line, self.target))
+                .collect(),
+            Access::Port(access) => {
+                let mut regs = Vec::new();
+                for (offset, size) in RETIMER_REGS {
+                    if let Some(bytes) = access.read(*offset, *size)? {
+                        regs.push(SidebandRegister::new(*offset, bytes, self.target));
+                    }
+                }
+                regs
+            }
+            Access::Saved => return Ok(()),
         };
-
-        self.regs = fs::read_to_string(path)?
-            .lines()
-            .filter_map(|line| SidebandRegister::parse_debugfs(line, self.target))
-            .collect();
         Ok(())
+    }
+
+    /// Reads current opcode from the hardware. Returns `None` if it is not accessible.
+    fn read_opcode(&mut self) -> Result<Option<Opcode>> {
+        if let Access::Port(access) = &self.access {
+            // Reading all of them one by one takes long.
+            return Ok(access
+                .read(OPCODE, 4)?
+                .map(|bytes| Opcode(to_dwords(&bytes)[0])));
+        }
+
+        self.read()?;
+        Ok(self
+            .register_by_offset(OPCODE)
+            .map(|reg| Opcode(reg.dwords()[0])))
     }
 
     /// Returns all registers that are accessible.
@@ -486,12 +739,19 @@ impl Sideband {
     ///
     /// Each entry is register offset and the bytes to write starting from the beginning of the
     /// register. Everything is passed to the kernel at once so that it does not run its own port
-    /// operations in the middle.
+    /// operations in the middle. This is not possible with retimers of a port that is not managed
+    /// by the kernel, but there it does not run any.
     pub fn write(&self, regs: &[(u8, Vec<u8>)]) -> Result<()> {
-        OpenOptions::new()
-            .write(true)
-            .open(self.path.as_ref().ok_or_else(saved_error)?)?
-            .write_all(format_debugfs(regs).as_bytes())
+        match &self.access {
+            Access::Kernel(path) => OpenOptions::new()
+                .write(true)
+                .open(path)?
+                .write_all(format_debugfs(regs).as_bytes()),
+            Access::Port(access) => regs
+                .iter()
+                .try_for_each(|(offset, bytes)| access.write(*offset, bytes)),
+            Access::Saved => Err(saved_error()),
+        }
     }
 
     /// Runs port operation and waits for it to complete.
@@ -532,16 +792,13 @@ impl Sideband {
     /// Returns [`ErrorKind::TimedOut`] if this takes longer than `timeout`. Call
     /// [`read()`](Self::read) after this to get the completion metadata and data.
     pub fn wait(&mut self, opcode: Opcode, timeout: Duration) -> Result<Completion> {
-        self.path.as_ref().ok_or_else(saved_error)?;
-
+        self.check_access()?;
         let start = Instant::now();
 
         loop {
-            self.read()?;
-
             // It may not be accessible all the time when the operation affects the link.
-            if let Some(reg) = self.register_by_offset(OPCODE) {
-                match Opcode(reg.dwords()[0]) {
+            if let Some(current) = self.read_opcode()? {
+                match current {
                     Opcode::DONE => return Ok(Completion::Success),
                     Opcode::ERR => return Ok(Completion::Failed),
                     Opcode::ONS => return Ok(Completion::NotSupported),
@@ -613,6 +870,22 @@ fn set_value(reg: &mut SidebandRegister, field: Option<&str>, value: &str) -> Re
 
     // Write the short ones always completely.
     Ok(if size <= 4 { size } else { len.min(size) })
+}
+
+fn no_retimer() -> Error {
+    Error::new(ErrorKind::NotFound, "no such retimer found")
+}
+
+/// Converts to double words. The last one is padded with zeroes if needed.
+fn to_dwords(bytes: &[u8]) -> Vec<u32> {
+    bytes
+        .chunks(4)
+        .map(|chunk| {
+            let mut dword = [0; 4];
+            dword[..chunk.len()].copy_from_slice(chunk);
+            u32::from_le_bytes(dword)
+        })
+        .collect()
 }
 
 fn format_debugfs(regs: &[(u8, Vec<u8>)]) -> String {
@@ -713,9 +986,49 @@ mod test {
         );
     }
 
+    #[test]
+    fn port_access() {
+        assert_eq!(
+            format_port_access(0x9c, 1, OPCODE, 4, None),
+            "0x009d 0x80120408\n"
+        );
+        assert_eq!(
+            format_port_access(0x9c, 2, DATA, 6, Some(&[1, 2, 3, 4, 5, 6])),
+            "0x009e 0x04030201\n0x009f 0x00000605\n0x009d 0x81220612\n"
+        );
+    }
+
+    #[test]
+    fn port_cap() {
+        let cap = |count: usize| {
+            let mut s = String::from("# offset relative_offset cap_id vs_cap_id value\n");
+            s += "0x0000    0 0x00 0x00 0x15ef8087\n0x0036    0 0x01 0x00 0x00000100\n";
+            for i in 0..count {
+                writeln!(s, "{:#06x} {i:4} 0x06 0x00 {:#010x}", 0x9c + i, i * 2).unwrap();
+            }
+            s
+        };
+
+        let parsed = PortCap::parse_debugfs(&cap(20)).unwrap();
+        assert_eq!(parsed.base, 0x9c);
+        assert_eq!(parsed.values.len(), 20);
+        assert_eq!(parsed.values[PORT_CS_2], 4);
+
+        // Not a USB4 port, or something could not be read.
+        assert_eq!(PortCap::parse_debugfs(&cap(0)), None);
+        assert_eq!(PortCap::parse_debugfs(&cap(10)), None);
+        assert_eq!(
+            PortCap::parse_debugfs(
+                &cap(20).replace("   2 0x06 0x00 0x00000004", "<not accessible>")
+            ),
+            None
+        );
+    }
+
     fn parse_values(values: &[&str]) -> Result<Vec<(u8, Vec<u8>)>> {
         let sideband = Sideband {
-            path: None,
+            access: Access::Kernel(PathBuf::new()),
+            port: PathBuf::new(),
             target: "port",
             regs: vec![
                 parse("0x05 0x05 0x00 0x00 0x00"),
