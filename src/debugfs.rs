@@ -17,7 +17,7 @@ use crate::{
     drom::Drom,
     genmask_t,
     margining::{self, MARGINING_DIR, Margining},
-    sideband::Sideband,
+    sideband::{self, Sideband},
     usb4, util, vendor,
 };
 use include_dir::{Dir, include_dir};
@@ -2126,6 +2126,14 @@ impl Adapter {
     /// support this.
     pub fn credits(&self) -> Option<&Credits> {
         self.credits.as_ref()
+    }
+
+    /// Returns `true` if the kernel manages the USB4 port.
+    ///
+    /// Returns `None` if this is not lane 0 adapter of a USB4 port or the kernel does not support
+    /// this.
+    pub fn is_managed(&self) -> Option<bool> {
+        sideband::read_managed(&self.port_path()?)
     }
 
     /// Returns `true` if this is an adapter whose [`sideband()`](Self::sideband) can be accessed.
