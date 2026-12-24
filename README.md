@@ -295,7 +295,18 @@ states must be disabled. Reserving the port takes care of these. With older
 kernels start the test only after the retimers have been enumerated, and
 disable CL states with `thunderbolt.clx=0` in the kernel command line.
 
-There are two example scripts. [ber-test.sh](scripts/ber-test.sh) runs the
+The receivers can be tested without test equipment by connecting two USB4
+ports of the same router with a cable. For example the ports with lane 0
+adapters 1 and 3 of the host router:
+```
+  # scripts/ber-selftest.sh -a 1 -b 3
+```
+This tells the kernel to leave the ports alone, makes both transmit PRBS31,
+runs the BER test on each lane and finally returns the ports back to normal.
+If there is a loopback dongle connected instead of a cable leave out `-b`.
+Only Gen 2 and Gen 3 links are supported.
+
+There are two more example scripts. [ber-test.sh](scripts/ber-test.sh) runs the
 receiver test and calculates the error rate, and
 [tx-compliance.sh](scripts/tx-compliance.sh) goes through the transmitter
 presets.
