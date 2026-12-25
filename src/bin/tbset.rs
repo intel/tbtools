@@ -81,25 +81,30 @@ fn access_problems(vendor_defined: u32, reserved_zero: u32, old: u32, new: u32) 
 }
 
 /// Sets value of the register or its field, and warns if the USB4 spec does not allow that.
-fn set_register(reg: &mut Register, field: Option<&str>, value: u32, is_usb4: bool) {
+fn set_register(
+    reg: &mut Register,
+    field: Option<&str>,
+    value: u32,
+    is_usb4: bool,
+) -> io::Result<()> {
     let old = reg.value();
 
     match field {
         Some(field) if !reg.has_field(field) => {
             eprintln!("Warning: field name {field} not found!");
-            return;
+            return Ok(());
         }
-        Some(field) => reg.set_field(field, value),
+        Some(field) => reg.set_field(field, value)?,
         None => reg.set_value(value),
     }
 
     // The access types are not valid for Thunderbolt 3 routers.
     if !is_usb4 {
-        return;
+        return Ok(());
     }
 
     let Some(name) = reg.name() else {
-        return;
+        return Ok(());
     };
     let new = reg.value();
 
@@ -117,6 +122,8 @@ fn set_register(reg: &mut Register, field: Option<&str>, value: u32, is_usb4: bo
     for problem in access_problems(reg.access().vendor_defined(), reserved_zero, old, new) {
         eprintln!("Warning: writing {name} {problem}");
     }
+
+    Ok(())
 }
 
 fn write_router(device: &mut Device, values: &Vec<(String, u32)>) -> io::Result<()> {
@@ -127,7 +134,7 @@ fn write_router(device: &mut Device, values: &Vec<(String, u32)>) -> io::Result<
         match util::parse_hex::<u16>(&value.0) {
             Some(offset) => {
                 if let Some(reg) = device.register_by_offset_mut(offset) {
-                    set_register(reg, None, value.1, is_usb4);
+                    set_register(reg, None, value.1, is_usb4)?;
                 } else {
                     eprintln!("Warning: invalid offset {offset}!");
                 }
@@ -136,7 +143,7 @@ fn write_router(device: &mut Device, values: &Vec<(String, u32)>) -> io::Result<
                 let name: Vec<_> = value.0.split('.').collect();
 
                 if let Some(reg) = device.register_by_name_mut(name[0]) {
-                    set_register(reg, name.get(1).copied(), value.1, is_usb4);
+                    set_register(reg, name.get(1).copied(), value.1, is_usb4)?;
                 } else {
                     eprintln!("Warning: register name {} not found!", name[0]);
                 }
@@ -176,7 +183,7 @@ fn write_adapter(
                         };
 
                         if let Some(reg) = reg {
-                            set_register(reg, None, value.1, is_usb4);
+                            set_register(reg, None, value.1, is_usb4)?;
                         } else {
                             eprintln!("Warning: invalid offset {offset}!");
                         }
@@ -189,7 +196,7 @@ fn write_adapter(
                             let name: Vec<_> = value.0.split('.').collect();
 
                             if let Some(reg) = adapter.register_by_name_mut(name[0]) {
-                                set_register(reg, name.get(1).copied(), value.1, is_usb4);
+                                set_register(reg, name.get(1).copied(), value.1, is_usb4)?;
                             } else {
                                 eprintln!("Warning: register name {} not found!", name[0]);
                             }

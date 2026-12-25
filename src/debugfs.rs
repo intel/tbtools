@@ -778,22 +778,28 @@ impl Register {
         }
     }
 
-    /// Sets field value.
+    /// Sets field value by name or short name.
     ///
-    /// # Panics
-    /// Panics if field with given name (or short name) does not exist.
-    pub fn set_field(&mut self, name: &str, value: u32) {
-        if let Some(field) = self.field_by_name(name) {
-            let mask = genmask_t!(u32, *field.range.end() as u32, *field.range.start() as u32);
-            let shift = *field.range.start();
+    /// Fails if there is no such field or if the value does not fit into it.
+    pub fn set_field(&mut self, name: &str, value: u32) -> Result<()> {
+        let field = self
+            .field_by_name(name)
+            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, format!("no such field {name}")))?;
+        let mask = genmask_t!(u32, *field.range.end() as u32, *field.range.start() as u32);
+        let shift = *field.range.start();
 
-            self.value &= !mask;
-            self.value |= value << shift;
-
-            self.changed = true;
-            return;
+        if value > mask >> shift {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!("value {value:#x} does not fit into {name}"),
+            ));
         }
-        panic!("Bit Field {name} does not exit\n");
+
+        self.value &= !mask;
+        self.value |= value << shift;
+        self.changed = true;
+
+        Ok(())
     }
 
     /// Returns how the bits of this register can be accessed.
@@ -1995,6 +2001,33 @@ mod test {
                 }
             }
         }
+    }
+
+    #[test]
+    fn set_field() {
+        let mut metadata =
+            Metadata::with_adapter_type_and_offset("adapter", Type::PcieDown, 0).unwrap();
+        metadata.retain(|m| m.name == "ADP_PCIE_CS_0");
+        let mut reg = Register {
+            offset: 0,
+            relative_offset: 0,
+            cap_id: 0,
+            vs_cap_id: 0,
+            value: 0x2186_043a,
+            changed: false,
+            metadata: metadata.pop(),
+        };
+
+        assert!(reg.set_field("Capability ID", 0x100).is_err());
+        assert!(reg.set_field("PE", 2).is_err());
+        assert!(reg.set_field("Nope", 0).is_err());
+        assert_eq!(reg.value(), 0x2186_043a);
+        assert!(!reg.is_changed());
+
+        reg.set_field("PE", 1).unwrap();
+        reg.set_field("Capability ID", 0xff).unwrap();
+        assert_eq!(reg.value(), 0xa186_ff3a);
+        assert!(reg.is_changed());
     }
 
     #[test]
