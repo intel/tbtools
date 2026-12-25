@@ -685,6 +685,7 @@ mod test {
             path: PathBuf::new(),
             target: "port",
             regs: vec![
+                parse("0x05 0x05 0x00 0x00 0x00"),
                 parse("0x06 0x00 0xaa 0x00 0x00 0x00 0x00"),
                 parse("0x08 0x00 0x00 0x00 0x00"),
                 parse("0x09 0x00 0x00 0x00 0x00"),
@@ -732,6 +733,10 @@ mod test {
             ])
             .unwrap(),
             [(12, vec![0x03, 0xe3, 0x07]), (6, vec![1])]
+        );
+        assert_eq!(
+            parse_values(&["Debug Configuration.ESRS23=1", "Debug.ID=1"]).unwrap(),
+            [(5, vec![0x15, 0, 0, 0]), (6, vec![1])]
         );
         assert_eq!(
             parse_values(&["Data.1=1"]).unwrap(),

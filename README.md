@@ -226,6 +226,22 @@ the link down.
 `Data` is 16 double words. Use for example `Data=1,2` to write the first
 two of them, and `Data.1` to access only the second one.
 
+Debug capabilities are used through the `Debug Configuration` and `Debug`
+registers. For example Scrambler Re-Sync helps an oscilloscope to decode
+the captured high-speed data. Below checks if the USB4 port supports it and
+then enables it for the transmitters at Gen 2 or Gen 3 speed. Do not enable
+it if it is not supported:
+```
+  # tbdump -r 0 -a 1 -s -N 1 "Debug Configuration" -vv
+  # tbset -r 0 -a 1 -s "Debug Configuration.ESRS23=1"
+```
+The port then sends the scrambler state to the `Debug` register of the link
+partner. What is in the register depends on the capability, and that can be
+selected by writing the ID:
+```
+  # tbset -r 0 -a 1 -s Debug.ID=1
+```
+
 The register names are in [sideband.json](src/data/sideband.json).
 
 `tbman` shows the same registers in the register view when `Sideband` is

@@ -11,29 +11,32 @@
     {"start_bit": 16, "end_bit": 23, "name": "Major Firmware Version", "access": "RO"}
   ]},
   {"offset": 5, "name": "Debug Configuration", "target": "port", "bitfields": [
-    {"start_bit": 0, "end_bit": 1, "name": "Scrambler Re-Sync Support Gen 2 or Gen 3", "access": "RO", "values": [
+    {"start_bit": 0, "end_bit": 1, "name": "Scrambler Re-Sync Support Gen 2 or Gen 3", "short_name": "SRS23", "access": "RO", "values": [
       {"name": "Scrambler Re-Sync not supported", "value": 0},
       {"name": "Scrambler Re-Sync supports Tx only", "value": 1},
       {"name": "Scrambler Re-Sync supports Tx and Rx", "value": 2}
     ]},
-    {"start_bit": 2, "end_bit": 3, "name": "Scrambler Re-Sync Support Gen 4", "access": "RO", "values": [
+    {"start_bit": 2, "end_bit": 3, "name": "Scrambler Re-Sync Support Gen 4", "short_name": "SRS4", "access": "RO", "values": [
       {"name": "Scrambler Re-Sync not supported", "value": 0},
       {"name": "Scrambler Re-Sync supports Tx only", "value": 1},
       {"name": "Scrambler Re-Sync supports Tx and Rx", "value": 2}
     ]},
-    {"start_bit": 4, "end_bit": 5, "name": "Enable Scrambler Re-Sync (ESRS) Gen 2 or Gen 3", "access": "R/W", "values": [
+    {"start_bit": 4, "end_bit": 5, "name": "Enable Scrambler Re-Sync (ESRS) Gen 2 or Gen 3", "short_name": "ESRS23", "access": "R/W", "values": [
       {"name": "Disable Scrambler Re-Sync", "value": 0},
       {"name": "Enable Scrambler Re-Sync for Tx only", "value": 1},
       {"name": "Enable Scrambler Re-Sync for Tx and Rx", "value": 2}
     ]},
-    {"start_bit": 6, "end_bit": 7, "name": "Enable Scrambler Re-Sync (ESRS) Gen 4", "access": "R/W", "values": [
+    {"start_bit": 6, "end_bit": 7, "name": "Enable Scrambler Re-Sync (ESRS) Gen 4", "short_name": "ESRS4", "access": "R/W", "values": [
       {"name": "Disable Scrambler Re-Sync", "value": 0},
       {"name": "Enable Scrambler Re-Sync for Tx only", "value": 1},
       {"name": "Enable Scrambler Re-Sync for Tx and Rx", "value": 2}
     ]}
   ]},
   {"offset": 6, "name": "Debug", "target": "port", "bitfields": [
-    {"start_bit": 0, "end_bit": 7, "name": "Debug Capability ID", "access": "R/W"}
+    {"start_bit": 0, "end_bit": 7, "name": "Debug Capability ID", "short_name": "ID", "access": "R/W", "values": [
+      {"name": "None", "value": 0},
+      {"name": "Scrambler Re-Sync", "value": 1}
+    ]}
   ]},
   {"offset": 7, "name": "LRD Tuning", "bitfields": [
     {"start_bit": 0, "end_bit": 0, "name": "Response Request", "access": "R/W SC"},
