@@ -3,12 +3,122 @@
 // Copyright (C) 2023, Intel Corporation
 // Author: Mika Westerberg <mika.westerberg@linux.intel.com>
 
+use clap::ValueEnum;
 use cursive::{
     With,
-    theme::{BaseColor, BorderStyle, ColorStyle, Effect, Palette, PaletteColor, Style, Theme},
+    theme::{
+        BaseColor, BorderStyle, Color, ColorStyle, Effect, Palette, PaletteColor, PaletteStyle,
+        Style, Theme,
+    },
+    utils::span::SpannedString,
 };
+use std::{env, sync::OnceLock};
+
+// These are mostly the same as in the dark theme of the HTML page.
+const PAGE: Color = Color::Rgb(0x07, 0x15, 0x25);
+const SURFACE: Color = Color::Rgb(0x0d, 0x1f, 0x33);
+const INK: Color = Color::Rgb(0xe6, 0xef, 0xf9);
+const MUTED: Color = Color::Rgb(0x93, 0xab, 0xc5);
+const DISABLED: Color = Color::Rgb(0x6b, 0x84, 0xa0);
+const DIMMED: Color = Color::Rgb(0x46, 0x5c, 0x76);
+const BORDER: Color = Color::Rgb(0x64, 0x8a, 0xb5);
+const SELECTED: Color = Color::Rgb(0x1a, 0x4a, 0x7d);
+const INACTIVE: Color = Color::Rgb(0x14, 0x2b, 0x45);
+const ACCENT: Color = Color::Rgb(0x62, 0xb0, 0xf5);
+const GREEN: Color = Color::Rgb(0x2f, 0xcc, 0xa8);
+const YELLOW: Color = Color::Rgb(0xf0, 0xb4, 0x3c);
+const RED: Color = Color::Rgb(0xf0, 0x7a, 0x7b);
+
+/// Selects how everything looks like.
+#[derive(Clone, Copy, Debug, PartialEq, ValueEnum)]
+pub enum Look {
+    /// Dark colors, needs a terminal with 24-bit colors
+    Dark,
+    /// Works with any terminal
+    Classic,
+}
+
+static LOOK: OnceLock<Look> = OnceLock::new();
+
+// Terminals and consoles that are known to have only the basic colors.
+fn is_basic_terminal(term: &str) -> bool {
+    matches!(term, "" | "ansi" | "dumb" | "linux") || term.starts_with("vt")
+}
+
+/// Sets the look. If [`None`] uses what the terminal supports.
+pub fn init(look: Option<Look>) {
+    let _ = LOOK.set(look.unwrap_or_else(|| {
+        // Do not use COLORTERM because it is not passed over ssh.
+        if is_basic_terminal(&env::var("TERM").unwrap_or_default()) {
+            Look::Classic
+        } else {
+            Look::Dark
+        }
+    }));
+}
+
+fn is_dark() -> bool {
+    LOOK.get() == Some(&Look::Dark)
+}
+
+fn pick(dark: impl Into<Style>, classic: impl Into<Style>) -> Style {
+    if is_dark() {
+        dark.into()
+    } else {
+        classic.into()
+    }
+}
+
+// Background comes from the view so that the selected row is highlighted as a whole.
+fn text(color: Color) -> ColorStyle {
+    ColorStyle::front(color)
+}
+
+fn bold(color: Color) -> Style {
+    Style::from(text(color)).combine(Effect::Bold)
+}
+
+fn dark(background: Color) -> Theme {
+    Theme {
+        shadow: false,
+        borders: BorderStyle::Simple,
+        palette: Palette::default().with(|palette| {
+            palette[PaletteColor::Background] = PAGE;
+            palette[PaletteColor::View] = background;
+            palette[PaletteColor::Primary] = INK;
+            palette[PaletteColor::Secondary] = DIMMED;
+            palette[PaletteColor::Tertiary] = MUTED;
+            palette[PaletteColor::TitlePrimary] = ACCENT;
+            palette[PaletteColor::TitleSecondary] = ACCENT;
+            palette[PaletteColor::Highlight] = SELECTED;
+            palette[PaletteColor::HighlightInactive] = INACTIVE;
+            palette[PaletteColor::HighlightText] = INK;
+            // Text uses the view style so this is only for the borders and unselected buttons.
+            palette[PaletteStyle::Primary] = text(BORDER).into();
+            // By default some of these are in reverse video which does not work with colored text.
+            palette[PaletteStyle::Highlight] = ColorStyle::highlight().into();
+            palette[PaletteStyle::EditableText] = ColorStyle::new(INK, SELECTED).into();
+            palette[PaletteStyle::EditableTextCursor] = ColorStyle::new(PAGE, ACCENT).into();
+            palette[PaletteStyle::EditableTextInactive] = ColorStyle::new(MUTED, INACTIVE).into();
+            palette[PaletteStyle::HighlightInactive] = ColorStyle::highlight_inactive().into();
+        }),
+    }
+}
+
+/// Theme for what is outside of the other themes, like shadows of the dialogs.
+pub fn screen() -> Theme {
+    if is_dark() {
+        dark(PAGE)
+    } else {
+        Theme::default()
+    }
+}
 
 pub fn device_list() -> Theme {
+    if is_dark() {
+        return dark(PAGE);
+    }
+
     Theme {
         shadow: false,
         borders: BorderStyle::Simple,
@@ -28,6 +138,10 @@ pub fn device_list() -> Theme {
 }
 
 pub fn footer() -> Theme {
+    if is_dark() {
+        return dark(PAGE);
+    }
+
     Theme {
         shadow: false,
         borders: BorderStyle::Simple,
@@ -47,6 +161,10 @@ pub fn footer() -> Theme {
 }
 
 pub fn dialog() -> Theme {
+    if is_dark() {
+        return dark(SURFACE);
+    }
+
     Theme {
         shadow: true,
         borders: BorderStyle::Simple,
@@ -66,26 +184,48 @@ pub fn dialog() -> Theme {
 }
 
 pub fn footer_key() -> Style {
-    Style::from(ColorStyle::new(BaseColor::White, BaseColor::Black))
+    pick(
+        bold(ACCENT),
+        Style::from(ColorStyle::new(BaseColor::White, BaseColor::Black)),
+    )
 }
 
 pub fn footer_desc() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Black, BaseColor::Cyan))
+    pick(
+        text(MUTED),
+        Style::from(ColorStyle::new(BaseColor::Black, BaseColor::Cyan)),
+    )
 }
 
 pub fn label() -> Style {
-    Style::from(ColorStyle::new(BaseColor::White, BaseColor::Blue)).combine(Effect::Bold)
+    pick(
+        text(MUTED),
+        Style::from(ColorStyle::new(BaseColor::White, BaseColor::Blue)).combine(Effect::Bold),
+    )
 }
 
 pub fn authorized() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Green, BaseColor::Blue)).combine(Effect::Bold)
+    pick(
+        bold(GREEN),
+        Style::from(ColorStyle::new(BaseColor::Green, BaseColor::Blue)).combine(Effect::Bold),
+    )
 }
 
 pub fn dialog_label() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Black, BaseColor::White)).combine(Effect::Bold)
+    pick(
+        text(MUTED),
+        Style::from(ColorStyle::new(BaseColor::Black, BaseColor::White)).combine(Effect::Bold),
+    )
 }
 
 pub fn edit_active() -> (Style, Style) {
+    if is_dark() {
+        return (
+            ColorStyle::new(INK, SELECTED).into(),
+            ColorStyle::new(PAGE, ACCENT).into(),
+        );
+    }
+
     (
         Style::from(ColorStyle::new(BaseColor::Black, BaseColor::Cyan)),
         Style::from(ColorStyle::new(BaseColor::Cyan, BaseColor::Black)),
@@ -93,6 +233,11 @@ pub fn edit_active() -> (Style, Style) {
 }
 
 pub fn edit_inactive() -> (Style, Style) {
+    if is_dark() {
+        let style = Style::from(ColorStyle::new(MUTED, INACTIVE));
+        return (style, style);
+    }
+
     (
         Style::from(ColorStyle::new(BaseColor::Black.light(), BaseColor::Cyan)),
         Style::from(ColorStyle::new(BaseColor::Black.light(), BaseColor::Cyan)),
@@ -100,73 +245,134 @@ pub fn edit_inactive() -> (Style, Style) {
 }
 
 pub fn adapter_not_implemented() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Black.light(), BaseColor::White))
+    pick(
+        text(DISABLED),
+        Style::from(ColorStyle::new(BaseColor::Black.light(), BaseColor::White)),
+    )
 }
 
-pub fn adapter_disabled() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Black, BaseColor::Black.light()))
+/// State of an adapter.
+#[derive(Clone, Copy)]
+pub enum AdapterState {
+    Active,
+    LowPower,
+    Training,
+    Disabled,
+    Inactive,
 }
 
-pub fn adapter_enabled() -> Style {
-    Style::from(ColorStyle::new(BaseColor::White, BaseColor::Green))
-}
+impl AdapterState {
+    /// Returns `label` formatted according to the state.
+    pub fn format(self, label: &str) -> SpannedString<Style> {
+        if is_dark() {
+            let color = match self {
+                Self::Active | Self::LowPower => GREEN,
+                Self::Training => YELLOW,
+                Self::Disabled => DISABLED,
+                Self::Inactive => RED,
+            };
+            return SpannedString::styled(format!("● {label:<16}"), text(color));
+        }
 
-pub fn adapter_training() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Black, BaseColor::Yellow))
-}
-
-pub fn adapter_pm() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Black, BaseColor::Green.light()))
-}
-
-pub fn adapter_active() -> Style {
-    Style::from(ColorStyle::new(BaseColor::White, BaseColor::Green))
-}
-
-pub fn adapter_inactive() -> Style {
-    Style::from(ColorStyle::new(BaseColor::White, BaseColor::Red))
+        let style = match self {
+            Self::Active => ColorStyle::new(BaseColor::White, BaseColor::Green),
+            Self::LowPower => ColorStyle::new(BaseColor::Black, BaseColor::Green.light()),
+            Self::Training => ColorStyle::new(BaseColor::Black, BaseColor::Yellow),
+            Self::Disabled => ColorStyle::new(BaseColor::Black, BaseColor::Black.light()),
+            Self::Inactive => ColorStyle::new(BaseColor::White, BaseColor::Red),
+        };
+        SpannedString::styled(format!("{label:^18}"), style)
+    }
 }
 
 pub fn register_changed() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White))
+    pick(
+        bold(YELLOW),
+        Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White)),
+    )
 }
 
 pub fn footer_indicator() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Red, BaseColor::Cyan)).combine(Effect::Blink)
+    pick(
+        bold(RED).combine(Effect::Blink),
+        Style::from(ColorStyle::new(BaseColor::Red, BaseColor::Cyan)).combine(Effect::Blink),
+    )
 }
 
 pub fn dialog_indicator() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White)).combine(Effect::Blink)
+    pick(
+        bold(RED).combine(Effect::Blink),
+        Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White)).combine(Effect::Blink),
+    )
 }
 
 pub fn trace_dropped() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White)).combine(Effect::Bold)
+    pick(
+        bold(RED),
+        Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White)).combine(Effect::Bold),
+    )
 }
 
 pub fn trace_log() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Blue, BaseColor::White))
+    pick(
+        text(MUTED),
+        Style::from(ColorStyle::new(BaseColor::Blue, BaseColor::White)),
+    )
 }
 
 pub fn trace_log_error() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White))
+    pick(
+        text(RED),
+        Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White)),
+    )
 }
 
 pub fn field_offset() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Magenta, BaseColor::White)).combine(Effect::Bold)
+    pick(
+        text(MUTED),
+        Style::from(ColorStyle::new(BaseColor::Magenta, BaseColor::White)).combine(Effect::Bold),
+    )
 }
 
 pub fn field_value() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Cyan, BaseColor::White)).combine(Effect::Bold)
+    pick(
+        bold(ACCENT),
+        Style::from(ColorStyle::new(BaseColor::Cyan, BaseColor::White)).combine(Effect::Bold),
+    )
 }
 
 pub fn field_shortname() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Yellow, BaseColor::White)).combine(Effect::Bold)
+    pick(
+        text(YELLOW),
+        Style::from(ColorStyle::new(BaseColor::Yellow, BaseColor::White)).combine(Effect::Bold),
+    )
 }
 
 pub fn drom_crc_ok() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Green, BaseColor::White)).combine(Effect::Bold)
+    pick(
+        bold(GREEN),
+        Style::from(ColorStyle::new(BaseColor::Green, BaseColor::White)).combine(Effect::Bold),
+    )
 }
 
 pub fn drom_crc_bad() -> Style {
-    Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White)).combine(Effect::Bold)
+    pick(
+        bold(RED),
+        Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White)).combine(Effect::Bold),
+    )
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn basic_terminals() {
+        for term in ["", "ansi", "dumb", "linux", "vt100", "vt220"] {
+            assert!(is_basic_terminal(term), "{term}");
+        }
+        for term in ["xterm-256color", "tmux-256color", "screen", "xterm-kitty"] {
+            assert!(!is_basic_terminal(term), "{term}");
+        }
+    }
 }

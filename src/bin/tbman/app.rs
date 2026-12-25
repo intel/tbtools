@@ -5308,6 +5308,7 @@ fn start_monitor(siv: &mut Cursive) {
 
 pub fn run() {
     let mut siv = cursive::default();
+    siv.set_theme(theme::screen());
 
     build_device_list(&mut siv);
     add_keys(&mut siv);

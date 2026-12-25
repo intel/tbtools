@@ -3,6 +3,7 @@
 // Copyright (C) 2023, Intel Corporation
 // Author: Mika Westerberg <mika.westerberg@linux.intel.com>
 
+use clap::{self, Parser};
 use nix::unistd::Uid;
 use std::process;
 use tbtools::debugfs;
@@ -11,7 +12,18 @@ mod app;
 mod theme;
 mod views;
 
+#[derive(Parser, Debug)]
+#[command(version)]
+#[command(about = "Live Thunderbolt/USB4 device manager", long_about = None)]
+struct Args {
+    /// Colors to use. The default is dark except on basic terminals like the Linux console
+    #[arg(short, long)]
+    theme: Option<theme::Look>,
+}
+
 fn main() {
+    let args = Args::parse();
+
     if !Uid::current().is_root() {
         eprintln!("Error: debugfs access requires root permissions");
         process::exit(1);
@@ -22,5 +34,6 @@ fn main() {
         process::exit(1);
     }
 
+    theme::init(args.theme);
     app::run();
 }

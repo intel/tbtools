@@ -68,6 +68,10 @@ command (tbstream auto).
   privileges). Press <kbd>&lt;F1&gt;</kbd> to see all the keys, for example
   <kbd>&lt;F12&gt;</kbd> shows the tunnels and the paths they consist of.
 
+  The default dark theme needs a terminal with 24-bit colors. If the colors
+  look wrong use `--theme classic`. This is the default on basic terminals such
+  as the Linux console (`TERM=linux`) and serial consoles (`TERM=vt220`).
+
 ![tbman in action](src/bin/tbman/tbman.png)
 
 ## Building

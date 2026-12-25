@@ -3,7 +3,7 @@
 // Copyright (C) 2023, Intel Corporation
 // Author: Mika Westerberg <mika.westerberg@linux.intel.com>
 
-use crate::theme;
+use crate::theme::{self, AdapterState};
 use cursive::{
     Cursive, Printer, Vec2, With, XY,
     direction::Direction,
@@ -40,30 +40,23 @@ impl AdapterView {
                     let v = reg.field_value(field);
                     match field.value_name(v) {
                         Some("L0 state") => {
-                            line.append_styled(format!("{:^18}", "L0"), theme::adapter_active());
+                            line.append(AdapterState::Active.format("L0"));
                         }
                         Some("L1 state") => {
-                            line.append_styled(format!("{:^18}", "L1"), theme::adapter_pm());
+                            line.append(AdapterState::LowPower.format("L1"));
                         }
                         Some("L2 state") => {
-                            line.append_styled(format!("{:^18}", "L2"), theme::adapter_pm());
+                            line.append(AdapterState::LowPower.format("L2"));
                         }
                         Some("Disabled state") => {
-                            line.append_styled(
-                                format!("{:^18}", "Disabled"),
-                                theme::adapter_disabled(),
-                            );
+                            line.append(AdapterState::Disabled.format("Disabled"));
                         }
                         Some("Hot Reset state") => {
-                            line.append_styled(
-                                format!("{:^18}", "Hot Reset"),
-                                theme::adapter_disabled(),
-                            );
+                            line.append(AdapterState::Disabled.format("Hot Reset"));
                         }
                         Some(state) => {
-                            line.append_styled(
-                                format!("{:^18}", state.trim_end_matches(" state")),
-                                theme::adapter_training(),
+                            line.append(
+                                AdapterState::Training.format(state.trim_end_matches(" state")),
                             );
                         }
                         None => (),
@@ -78,30 +71,23 @@ impl AdapterView {
                     let v = reg.field_value(field);
                     match field.value_name(v) {
                         Some("U0 state") => {
-                            line.append_styled(format!("{:^18}", "U0"), theme::adapter_active());
+                            line.append(AdapterState::Active.format("U0"));
                         }
                         Some("U2 state") => {
-                            line.append_styled(format!("{:^18}", "U2"), theme::adapter_pm());
+                            line.append(AdapterState::LowPower.format("U2"));
                         }
                         Some("U3 state") => {
-                            line.append_styled(format!("{:^18}", "U3"), theme::adapter_pm());
+                            line.append(AdapterState::LowPower.format("U3"));
                         }
                         Some("Disabled state") => {
-                            line.append_styled(
-                                format!("{:^15}", "Disabled"),
-                                theme::adapter_disabled(),
-                            );
+                            line.append(AdapterState::Disabled.format("Disabled"));
                         }
                         Some("Hot Reset state") => {
-                            line.append_styled(
-                                format!("{:^18}", "Hot Reset"),
-                                theme::adapter_disabled(),
-                            );
+                            line.append(AdapterState::Disabled.format("Hot Reset"));
                         }
                         Some(state) => {
-                            line.append_styled(
-                                format!("{:^18}", state.trim_end_matches(" state")),
-                                theme::adapter_training(),
+                            line.append(
+                                AdapterState::Training.format(state.trim_end_matches(" state")),
                             );
                         }
                         None => (),
@@ -109,7 +95,7 @@ impl AdapterView {
                 }
             }
 
-            _ => line.append_styled(format!("{:^18}", "Enabled"), theme::adapter_enabled()),
+            _ => line.append(AdapterState::Active.format("Enabled")),
         }
     }
 
@@ -135,35 +121,32 @@ impl AdapterView {
 
             match adapter.state() {
                 State::Disabled => {
-                    line.append_styled(format!("{:^18}", "Disabled"), theme::adapter_disabled());
+                    line.append(AdapterState::Disabled.format("Disabled"));
                 }
                 State::Enabled => {
                     self.protocol_state(adapter, &mut line);
                 }
-                State::Training => line.append_styled(
-                    format!("{:^18}", "Training/Bonding"),
-                    theme::adapter_training(),
-                ),
+                State::Training => line.append(AdapterState::Training.format("Training/Bonding")),
                 State::Cl0 => {
-                    line.append_styled(format!("{:^18}", "CL0"), theme::adapter_active());
+                    line.append(AdapterState::Active.format("CL0"));
                 }
                 State::Cl0sTx => {
-                    line.append_styled(format!("{:^18}", "CL0s Tx"), theme::adapter_pm());
+                    line.append(AdapterState::LowPower.format("CL0s Tx"));
                 }
                 State::Cl0sRx => {
-                    line.append_styled(format!("{:^18}", "CL0s Rx"), theme::adapter_pm());
+                    line.append(AdapterState::LowPower.format("CL0s Rx"));
                 }
                 State::Cl1 => {
-                    line.append_styled(format!("{:^18}", "CL1"), theme::adapter_pm());
+                    line.append(AdapterState::LowPower.format("CL1"));
                 }
                 State::Cl2 => {
-                    line.append_styled(format!("{:^18}", "CL2"), theme::adapter_pm());
+                    line.append(AdapterState::LowPower.format("CL2"));
                 }
                 State::Cld => {
-                    line.append_styled(format!("{:^18}", "CLd"), theme::adapter_inactive());
+                    line.append(AdapterState::Inactive.format("CLd"));
                 }
                 _ => {
-                    line.append_styled(format!("{:^18}", "Unknown"), theme::adapter_disabled());
+                    line.append(AdapterState::Disabled.format("Unknown"));
                 }
             }
         } else {
