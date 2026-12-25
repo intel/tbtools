@@ -80,6 +80,16 @@ impl Opcode {
     pub fn is_vendor_specific(&self) -> bool {
         self.0.to_le_bytes()[1].is_ascii_lowercase()
     }
+
+    /// Converts what is in the `Opcode` register when the operation is not running anymore.
+    pub(crate) fn completion(&self) -> Option<Completion> {
+        match *self {
+            Self::DONE => Some(Completion::Success),
+            Self::ERR => Some(Completion::Failed),
+            Self::ONS => Some(Completion::NotSupported),
+            _ => None,
+        }
+    }
 }
 
 impl FromStr for Opcode {
@@ -154,6 +164,14 @@ pub struct SidebandRegister {
 }
 
 impl SidebandRegister {
+    pub(crate) fn new(offset: u8, bytes: Vec<u8>, target: &str) -> Self {
+        Self {
+            offset,
+            bytes,
+            metadata: Metadata::lookup(target, offset),
+        }
+    }
+
     fn parse_debugfs(line: &str, target: &str) -> Option<Self> {
         let mut values = line.split_ascii_whitespace();
         let offset = util::parse_hex(values.next()?)?;
@@ -164,11 +182,7 @@ impl SidebandRegister {
             return None;
         }
 
-        Some(Self {
-            offset,
-            bytes,
-            metadata: Metadata::lookup(target, offset),
-        })
+        Some(Self::new(offset, bytes, target))
     }
 
     /// Returns register offset in the sideband register space.

@@ -97,6 +97,7 @@ mod analysis;
 mod device;
 mod html;
 mod registers;
+mod sideband;
 mod text;
 
 pub use analysis::Analysis;
@@ -106,6 +107,9 @@ pub use device::{
 };
 pub use html::{HtmlInfo, HtmlPage};
 pub use registers::{PreviousValue, Registers};
+pub use sideband::{
+    PortOperation, SidebandAccess, SidebandDecoder, SidebandStatus, SidebandTarget,
+};
 pub use text::RecordedRegister;
 
 const TRACEFS_ROOT: &str = "/sys/kernel/tracing";

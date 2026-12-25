@@ -263,18 +263,25 @@ impl Operation {
         metadata: &[u8],
         data: &[u8],
     ) -> Vec<(&'a Field, u64)> {
-        let decode = |fields: &'a Option<Vec<Field>>, bytes: &[u8]| {
-            fields
-                .iter()
-                .flatten()
-                .filter(|f| target.matches(f.target()))
-                .map(|f| (f, extract_bits(bytes, f.bits.range())))
-                .collect::<Vec<_>>()
-        };
-
-        let mut values = decode(&self.completion_metadata, metadata);
-        values.extend(decode(&self.completion_data, data));
+        let mut values = self.decode_completion_metadata(target, metadata);
+        values.extend(self.decode_completion_data(target, data));
         values
+    }
+
+    /// Returns values for all fields in the completion metadata.
+    pub fn decode_completion_metadata(&self, target: Target, bytes: &[u8]) -> Vec<(&Field, u64)> {
+        decode(self.completion_metadata.iter().flatten(), target, bytes)
+    }
+
+    /// Returns values for all fields in the completion data.
+    pub fn decode_completion_data(&self, target: Target, bytes: &[u8]) -> Vec<(&Field, u64)> {
+        decode(self.completion_data.iter().flatten(), target, bytes)
+    }
+
+    /// Returns values for all fields in the operation metadata. This is opposite of
+    /// [`encode()`](Self::encode).
+    pub fn decode_metadata(&self, target: Target, metadata: u32) -> Vec<(&Field, u64)> {
+        decode(self.metadata.iter(), target, &metadata.to_le_bytes())
     }
 
     /// Converts `params` to operation metadata.
@@ -476,6 +483,17 @@ fn parse_operations(contents: &str) -> std::result::Result<Vec<Operation>, Strin
         .ok_or("array of operations expected")?
         .iter()
         .map(Operation::parse)
+        .collect()
+}
+
+fn decode<'a>(
+    fields: impl Iterator<Item = &'a Field>,
+    target: Target,
+    bytes: &[u8],
+) -> Vec<(&'a Field, u64)> {
+    fields
+        .filter(|f| target.matches(f.target()))
+        .map(|f| (f, extract_bits(bytes, f.bits.range())))
         .collect()
 }
 

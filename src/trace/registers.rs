@@ -223,21 +223,15 @@ impl Registers {
 
     /// Forgets values of the routers behind the adapter.
     fn unplug(&mut self, entry: &Entry) {
-        let Some(adapter_num) = entry.adapter_num() else {
-            return;
-        };
-        // One byte for each hop.
-        let shift = entry.route().checked_ilog2().map_or(0, |bit| bit / 8 + 1) * 8;
-        let Some(mask) = 0xffu64
-            .checked_shl(shift)
-            .map(|hop| hop | ((1 << shift) - 1))
-        else {
-            return;
-        };
-        let child = entry.route() | (adapter_num as u64) << shift;
-
         self.values
-            .retain(|(domain, route), _| *domain != entry.domain_index() || route & mask != child);
+            .retain(|(domain, route), _| !is_behind(entry, *domain, *route));
+    }
+
+    /// Returns address of the first capability of the adapter if the trace has it.
+    pub(super) fn first_cap(&self, entry: &Entry, adapter_num: u8) -> Option<u16> {
+        self.adapter_caps
+            .get(&(entry.domain_index(), entry.route(), adapter_num))
+            .copied()
     }
 
     /// Returns `true` if the router is USB4 and `false` if it is something older, or [`None`] if the
@@ -282,6 +276,24 @@ impl Registers {
 
         Register::basic(cs, kind, address, value)
     }
+}
+
+/// Returns `true` if the router is behind the adapter the hotplug event is about.
+pub(super) fn is_behind(event: &Entry, domain: u32, route: u64) -> bool {
+    let Some(adapter_num) = event.adapter_num() else {
+        return false;
+    };
+    // One byte for each hop.
+    let shift = event.route().checked_ilog2().map_or(0, |bit| bit / 8 + 1) * 8;
+    let Some(mask) = 0xffu64
+        .checked_shl(shift)
+        .map(|hop| hop | ((1 << shift) - 1))
+    else {
+        return false;
+    };
+    let child = event.route() | (adapter_num as u64) << shift;
+
+    domain == event.domain_index() && route & mask == child
 }
 
 /// The capabilities start right after the basic registers. Zero means there are none in which case
