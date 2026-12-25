@@ -7,7 +7,8 @@
 use super::{Entry, Registers, registers::is_behind};
 use crate::{
     ConfigSpace, Device, Pdf,
-    debugfs::{Name, Type},
+    debugfs::{BitFields, Name, Type},
+    operation::{Field, Operation, Operations, Target},
     sideband::{Completion, DATA, METADATA, OPCODE, Opcode, SidebandRegister},
     usb4,
 };
@@ -158,6 +159,7 @@ pub struct SidebandAccess {
     status: SidebandStatus,
     register: SidebandRegister,
     operation: Option<PortOperation>,
+    packets: Vec<usize>,
 }
 
 impl SidebandAccess {
@@ -213,6 +215,228 @@ impl SidebandAccess {
     pub fn operation(&self) -> Option<&PortOperation> {
         self.operation.as_ref()
     }
+
+    /// Returns the control packets of this access in the order they are in the trace.
+    ///
+    /// These are numbered from `0` in the order they were passed to [`SidebandDecoder::update()`].
+    pub fn packets(&self) -> &[usize] {
+        &self.packets
+    }
+
+    /// Describes the access in a form that can be shown to the user.
+    pub fn describe(&self, operations: &Operations) -> SidebandDescription {
+        let bytes = self.register.bytes();
+        let mut description = SidebandDescription {
+            target: (self.target != SidebandTarget::Port).then(|| self.target.to_string()),
+            is_write: self.is_write,
+            register: self.register.to_string(),
+            value: (!bytes.is_empty()).then(|| format_value(&self.register)),
+            operation: None,
+            result: None,
+            is_problem: matches!(
+                self.status,
+                SidebandStatus::Error | SidebandStatus::TimedOut
+            ),
+            fields: Vec::new(),
+        };
+
+        let result = match self.status {
+            SidebandStatus::Success => None,
+            SidebandStatus::NoResponse => Some("no response"),
+            SidebandStatus::Error => Some("failed"),
+            SidebandStatus::TimedOut => Some("timed out"),
+            SidebandStatus::Unknown => Some("result is not in the trace"),
+        };
+        if result.is_some() {
+            description.result = result.map(String::from);
+            return description;
+        }
+
+        if let Some(port_operation) = &self.operation {
+            self.describe_operation(port_operation, operations, &mut description);
+        } else if !bytes.is_empty() {
+            description.fields = self
+                .register
+                .fields()
+                .into_iter()
+                .flatten()
+                .map(|field| {
+                    let value = self.register.field_value(field);
+                    SidebandField {
+                        bits: Some((*field.range().start(), *field.range().end())),
+                        name: match field.short_name() {
+                            Some(short_name) => format!("{} ({short_name})", field.name()),
+                            None => field.name().to_string(),
+                        },
+                        value: value.into(),
+                        value_name: field.value_name(value).map(String::from),
+                    }
+                })
+                .collect();
+        }
+
+        description
+    }
+
+    fn describe_operation(
+        &self,
+        port_operation: &PortOperation,
+        operations: &Operations,
+        description: &mut SidebandDescription,
+    ) {
+        let target = match self.target {
+            SidebandTarget::Retimer(_) => Target::Retimer,
+            _ => Target::Port(self.adapter_num),
+        };
+        let opcode = port_operation.opcode.to_string();
+        // It may not be known for this target. In that case only the opcode is shown.
+        let operation = operations
+            .find(&opcode, target, port_operation.vendor.unwrap_or(0))
+            .ok()
+            .flatten();
+        let bytes = self.register.bytes();
+        let fields = |decode: &dyn Fn(&Operation) -> Vec<SidebandField>| {
+            operation.map(decode).unwrap_or_default()
+        };
+
+        match self.register.offset() {
+            METADATA => {
+                description.fields =
+                    fields(&|o| to_fields(o.decode_completion_metadata(target, bytes)));
+                return;
+            }
+            DATA => {
+                description.fields =
+                    fields(&|o| to_fields(o.decode_completion_data(target, bytes)));
+                return;
+            }
+            _ => (),
+        }
+
+        description.operation = Some(operation.map_or(opcode, |o| o.name().to_string()));
+        description.result = Some(match port_operation.completion {
+            None if self.is_write => {
+                if let Some(metadata) = port_operation.metadata {
+                    description.fields =
+                        fields(&|o| to_fields(o.decode_metadata(target, metadata)));
+                }
+                String::from("started")
+            }
+            None => String::from("running"),
+            Some(completion) => {
+                description.is_problem = completion == Completion::Failed;
+                let us = (self.timestamp - port_operation.started).num_microseconds();
+                format!(
+                    "{} ({}.{:03} ms, polled {}x)",
+                    match completion {
+                        Completion::Success => "completed",
+                        Completion::Failed => "failed",
+                        Completion::NotSupported => "is not supported",
+                    },
+                    us / 1000,
+                    us % 1000,
+                    port_operation.polls,
+                )
+            }
+        });
+    }
+}
+
+/// Human readable description of a sideband register access.
+///
+/// This can be formatted as a single line. It does not have the USB4 port and the fields.
+#[derive(Clone, Debug)]
+pub struct SidebandDescription {
+    /// The retimer or link partner if this is not about the USB4 port itself.
+    pub target: Option<String>,
+    /// `true` for writes.
+    pub is_write: bool,
+    /// Name of the register, or offset if it is not known.
+    pub register: String,
+    /// Contents of the register. The zeroes in the end of the long ones are left out.
+    pub value: Option<String>,
+    /// Name of the port operation if this starts one, or waits for it to complete.
+    pub operation: Option<String>,
+    /// What happened to the operation, or why the access failed.
+    pub result: Option<String>,
+    /// `true` if this should not happen normally.
+    ///
+    /// Not getting response from a retimer is fine because that is how these are found.
+    pub is_problem: bool,
+    /// Fields of the register, or parameters and results of the port operation.
+    pub fields: Vec<SidebandField>,
+}
+
+impl Display for SidebandDescription {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(target) = &self.target {
+            write!(f, "{target} ")?;
+        }
+        write!(f, "{} ", if self.is_write { "Write" } else { "Read" })?;
+        write!(f, "{}", self.register)?;
+        if let Some(value) = &self.value {
+            write!(f, " {value}")?;
+        }
+        if let Some(operation) = &self.operation {
+            write!(f, " → {operation}")?;
+        }
+        if let Some(result) = &self.result {
+            write!(f, " {result}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Single field in [`SidebandDescription`].
+#[derive(Clone, Debug)]
+pub struct SidebandField {
+    /// First and last bit in the register. Port operations do not have this.
+    pub bits: Option<(u8, u8)>,
+    /// Name of the field.
+    pub name: String,
+    /// Value of the field.
+    pub value: u64,
+    /// Name of the value if it has one.
+    pub value_name: Option<String>,
+}
+
+impl SidebandField {
+    /// Formats the value. Register fields are hexadecimal like everywhere else.
+    pub fn format_value(&self) -> String {
+        if self.bits.is_some() {
+            format!("{:#x}", self.value)
+        } else {
+            self.value.to_string()
+        }
+    }
+}
+
+fn to_fields(fields: Vec<(&Field, u64)>) -> Vec<SidebandField> {
+    fields
+        .into_iter()
+        .map(|(field, value)| SidebandField {
+            bits: None,
+            name: field.name().to_string(),
+            value,
+            value_name: field.value_name(value).map(String::from),
+        })
+        .collect()
+}
+
+fn format_value(register: &SidebandRegister) -> String {
+    let dwords = register.dwords();
+    let len = dwords.iter().rposition(|d| *d != 0).map_or(1, |i| i + 1);
+    let width = register.bytes().len().min(4) * 2;
+
+    let mut value = dwords[..len.min(dwords.len())]
+        .iter()
+        .map(|d| format!("0x{d:0width$x}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if register.offset() == OPCODE && dwords.first().is_some_and(|d| *d != 0) {
+        value.push_str(&format!(" ({})", Opcode(dwords[0])));
+    }
+    value
 }
 
 #[derive(Debug)]
@@ -226,6 +450,15 @@ struct Pending {
     data: Option<Vec<u32>>,
     /// The hardware has completed it, but the data is not read yet.
     completed: bool,
+    packets: Vec<usize>,
+}
+
+/// Data that was written before `PORT_CS_1`.
+#[derive(Debug)]
+struct Written {
+    address: u16,
+    data: Vec<u32>,
+    packets: Vec<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -234,8 +467,7 @@ struct PortState {
     cs_1: Option<u16>,
     /// Address of the next capability when the driver goes through them.
     next_cap: Option<u16>,
-    /// Data that was written, and the address of the first register.
-    data: Option<(u16, Vec<u32>)>,
+    written: Option<Written>,
     /// Access that is going on, and address of its `PORT_CS_1`.
     pending: Option<(u16, Pending)>,
     targets: HashMap<SidebandTarget, TargetState>,
@@ -279,6 +511,7 @@ struct TargetState {
 pub struct SidebandDecoder {
     ports: HashMap<Port, PortState>,
     last: Option<TimeVal>,
+    count: usize,
 }
 
 impl SidebandDecoder {
@@ -291,6 +524,8 @@ impl SidebandDecoder {
         device: Option<&Device>,
         registers: &Registers,
     ) -> Vec<SidebandAccess> {
+        let index = self.count;
+        self.count += 1;
         self.last = Some(*entry.timestamp());
 
         if entry.dropped() {
@@ -308,7 +543,12 @@ impl SidebandDecoder {
         let (Some(adapter_num), Some(packet)) = (entry.adapter_num(), entry.packet()) else {
             return Vec::new();
         };
+        let port = (entry.domain_index(), entry.route(), adapter_num);
         let (Some(address), Some(data)) = (packet.data_address(), packet.data()) else {
+            // These have nothing to decode but they are part of the same access.
+            if let (Some(state), Some(address)) = (self.ports.get_mut(&port), entry.offset()) {
+                state.other(index, address, entry.pdf());
+            }
             return Vec::new();
         };
         if registers
@@ -318,7 +558,6 @@ impl SidebandDecoder {
             return Vec::new();
         }
 
-        let port = (entry.domain_index(), entry.route(), adapter_num);
         let state = self.ports.entry(port).or_default();
 
         if state.cs_1.is_none() {
@@ -337,10 +576,10 @@ impl SidebandDecoder {
         }
 
         match entry.pdf() {
-            Pdf::WriteRequest => state.write(port, entry.timestamp(), address, data),
+            Pdf::WriteRequest => state.write(port, index, entry, address, data),
             Pdf::ReadResponse => {
                 state.find_cap(address, data, registers.first_cap(entry, adapter_num));
-                state.read(port, entry.timestamp(), address, data)
+                state.read(port, index, entry, address, data)
             }
             _ => None,
         }
@@ -395,14 +634,20 @@ impl PortState {
     fn write(
         &mut self,
         port: Port,
-        timestamp: &TimeVal,
+        index: usize,
+        entry: &Entry,
         address: u16,
         data: &[u32],
     ) -> Option<SidebandAccess> {
+        let written = Written {
+            address,
+            data: data.to_vec(),
+            packets: vec![index],
+        };
         let cs_1 = match data {
             [value] if self.cs_1.is_none_or(|cs_1| cs_1 == address) => *value,
             _ => {
-                self.data = Some((address, data.to_vec()));
+                self.written = Some(written);
                 return None;
             }
         };
@@ -411,21 +656,26 @@ impl PortState {
             .filter(|_| cs_1 & PND != 0 && cs_1 & !VALID_MASK == 0)
             .filter(|_| (1..=MAX_LENGTH).contains(&length));
         let Some(target) = target else {
-            self.data = Some((address, data.to_vec()));
+            self.written = Some(written);
             return None;
         };
 
         let incomplete = self.incomplete(port);
-        let written = self.data.take();
+        let (data, mut packets) = self
+            .written
+            .take()
+            .filter(|written| cs_1 & WNR != 0 && written.address == address + 1)
+            .map(|written| (written.data, written.packets))
+            .unzip();
+        packets.get_or_insert_default().push(index);
         let pending = Pending {
             cs_1,
             target,
-            timestamp: *timestamp,
+            timestamp: *entry.timestamp(),
             last_pending: None,
-            data: written
-                .filter(|(start, _)| cs_1 & WNR != 0 && *start == address + 1)
-                .map(|(_, data)| data),
+            data,
             completed: false,
+            packets: packets.unwrap_or_default(),
         };
         self.pending = Some((address, pending));
         incomplete
@@ -434,7 +684,8 @@ impl PortState {
     fn read(
         &mut self,
         port: Port,
-        timestamp: &TimeVal,
+        index: usize,
+        entry: &Entry,
         address: u16,
         data: &[u32],
     ) -> Option<SidebandAccess> {
@@ -447,8 +698,9 @@ impl PortState {
                 self.pending = None;
                 return None;
             }
+            pending.packets.push(index);
             if cs_1 & PND != 0 {
-                pending.last_pending = Some(*timestamp);
+                pending.last_pending = Some(*entry.timestamp());
                 return None;
             }
 
@@ -467,8 +719,25 @@ impl PortState {
         if !pending.completed || start >= data.len() {
             return None;
         }
+        if pending.packets.last() != Some(&index) {
+            pending.packets.push(index);
+        }
         pending.data = Some(data[start..].to_vec());
         self.end(port, SidebandStatus::Success)
+    }
+
+    /// Handles read requests and write responses.
+    fn other(&mut self, index: usize, address: u16, pdf: Pdf) {
+        if let Some((cs_1, pending)) = &mut self.pending {
+            if address == *cs_1 || (pdf == Pdf::ReadRequest && address == *cs_1 + 1) {
+                pending.packets.push(index);
+            }
+        } else if let Some(written) = &mut self.written
+            && pdf == Pdf::WriteResponse
+            && address == written.address
+        {
+            written.packets.push(index);
+        }
     }
 
     fn incomplete(&mut self, port: Port) -> Option<SidebandAccess> {
@@ -530,6 +799,7 @@ impl PortState {
             status,
             register: SidebandRegister::new(offset, bytes, pending.target.name()),
             operation,
+            packets: pending.packets,
         })
     }
 }
@@ -745,6 +1015,66 @@ mod test {
         assert_eq!(operation.completion(), Some(Completion::Success));
         assert_eq!(operation.polls(), 2);
         assert_eq!(accesses[7].operation().unwrap().opcode(), Opcode(last));
+    }
+
+    #[test]
+    fn packets() {
+        let accesses = Trace::default()
+            .sb_write(0x0409, &[1])
+            // Has nothing to do with these.
+            .read(0x37, &[0])
+            .sb_read(0x0409, &[1])
+            .decode();
+
+        // The last status read comes after it is already complete.
+        assert_eq!(accesses[0].packets(), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(accesses[1].packets(), (10..20).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn describe() {
+        let operations = Operations::new().unwrap();
+        let descriptions: Vec<_> = Trace::default()
+            .sb_read(0x030c, &[0x0003_f303])
+            .sb_write(0x0409, &[0x0201])
+            .sb_write(0x0408, &[opcode("SBER")])
+            .sb_read(0x0408, &[opcode("ERR ")])
+            .sb_write(0x0408, &[opcode("EBER")])
+            .sb_read(0x0408, &[0])
+            .sb_read(0x4012, &[0x20, 0x0003_0000])
+            .write(CS_1, &[0x8012_0400])
+            .read(CS_1, &[0x0212_0400])
+            .decode()
+            .iter()
+            .map(|access| access.describe(&operations))
+            .collect();
+
+        let text: Vec<_> = descriptions.iter().map(|d| d.to_string()).collect();
+        assert_eq!(
+            text,
+            [
+                "Read Link Configuration 0x03f303",
+                "Write Metadata 0x00000201",
+                "Write Opcode 0x52454253 (SBER) → START_BER_TEST started",
+                "Read Opcode 0x20525245 (ERR ) → START_BER_TEST failed (6.000 ms, polled 1x)",
+                "Write Opcode 0x52454245 (EBER) → END_BER_TEST started",
+                "Read Opcode 0x00000000 → END_BER_TEST completed (6.000 ms, polled 1x)",
+                "Read Data 0x00000020 0x00030000",
+                "Retimer 1 Read Vendor ID no response",
+            ]
+        );
+        let problems: Vec<_> = descriptions.iter().map(|d| d.is_problem).collect();
+        assert_eq!(
+            problems,
+            [false, false, false, true, false, false, false, false]
+        );
+
+        assert_eq!(descriptions[0].fields[0].bits, Some((0, 0)));
+        let pattern = &descriptions[2].fields[2];
+        assert_eq!(pattern.name, "Pattern");
+        assert_eq!(pattern.value_name.as_deref(), Some("PRBS15"));
+        assert_eq!(descriptions[6].fields[0].format_value(), "32");
+        assert_eq!(descriptions[6].fields[1].value, 3);
     }
 
     #[test]

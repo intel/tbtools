@@ -5,10 +5,7 @@
 
 use clap::{self, Parser, Subcommand};
 use csv::Writer;
-use nix::{
-    sys::time::{TimeVal, TimeValLike},
-    unistd::Uid,
-};
+use nix::{sys::time::TimeVal, unistd::Uid};
 use nu_ansi_term::Color::{Cyan, Green, Purple, Red, White, Yellow};
 use std::{
     io::{self, BufWriter, IsTerminal, Write},
@@ -19,12 +16,8 @@ use tbtools::{
     Address, Device, Kind, Pdf,
     debugfs::{self, BitFields, Name},
     kmsg,
-    operation::{Field, Operation, Operations, Target},
-    sideband::{self, Completion, Opcode, SidebandRegister},
-    trace::{
-        self, HtmlInfo, HtmlPage, PortOperation, SidebandAccess, SidebandDecoder, SidebandStatus,
-        SidebandTarget,
-    },
+    operation::Operations,
+    trace::{self, HtmlInfo, HtmlPage, SidebandAccess, SidebandDecoder, SidebandDescription},
     util,
 };
 
@@ -74,7 +67,7 @@ enum Commands {
         /// Timestamp as system wall clock time instead of seconds from boot
         #[arg(short = 'T', long)]
         time: bool,
-        /// Verbose output
+        /// Verbose output. Use -vvv to show also what the packets do with the sideband registers
         #[arg(short, long, action = clap::ArgAction::Count)]
         verbose: u8,
     },
@@ -392,96 +385,52 @@ fn dump_script_packet<W: Write>(
     Ok(())
 }
 
-/// Returns contents of the register. The zeroes in the end of the long ones are left out.
-fn sideband_value(register: &SidebandRegister) -> String {
-    let dwords = register.dwords();
-    let len = dwords.iter().rposition(|d| *d != 0).map_or(1, |i| i + 1);
-    let width = register.bytes().len().min(4) * 2;
-
-    let mut value = dwords[..len.min(dwords.len())]
-        .iter()
-        .map(|d| format!("0x{d:0width$x}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    if register.offset() == sideband::OPCODE && dwords.first().is_some_and(|d| *d != 0) {
-        value.push_str(&format!(" ({})", Opcode(dwords[0])));
+fn dump_sideband_description(description: &SidebandDescription) {
+    if let Some(target) = &description.target {
+        print!("{target} ");
     }
-    value
+    print!(
+        "{} ",
+        if description.is_write {
+            "Write"
+        } else {
+            "Read"
+        }
+    );
+    print!("{}", color_function(&description.register));
+    if let Some(value) = &description.value {
+        print!(" {value}");
+    }
+    if let Some(operation) = &description.operation {
+        print!(" → {}", color_field_value_name(operation));
+    }
+    if let Some(result) = &description.result {
+        if description.is_problem {
+            print!(" {}", color_error(result));
+        } else {
+            print!(" {result}");
+        }
+    }
+    println!();
 }
 
-fn dump_operation_fields(fields: Vec<(&Field, u64)>) {
-    for (field, value) in fields {
+fn dump_sideband_fields(description: &SidebandDescription, prefix: &str) {
+    for field in &description.fields {
+        let bits = field
+            .bits
+            .map(|(start, end)| format!("[{start:>02}:{end:>02}] "))
+            .unwrap_or_default();
         let value_name = field
-            .value_name(value)
+            .value_name
+            .as_ref()
             .map(|name| format!(" → {}", color_field_value_name(name)))
             .unwrap_or_default();
         println!(
-            "{:15}  {} {}{value_name}",
-            "",
-            color_field_value(&value.to_string()),
-            field.name(),
+            "{prefix:17}{bits}{} {}{value_name}",
+            color_field_value(&field.format_value()),
+            field.name,
         );
     }
-}
-
-fn dump_sideband_operation(
-    access: &SidebandAccess,
-    port_operation: &PortOperation,
-    operation: Option<&Operation>,
-    target: Target,
-    verbose: u8,
-) {
-    let register = access.register();
-    let opcode = port_operation.opcode().to_string();
-    let name = operation.map_or(opcode.as_str(), |o| o.name());
-
-    if register.offset() != sideband::OPCODE {
-        println!();
-        if let Some(operation) = operation
-            && verbose > 0
-        {
-            dump_operation_fields(if register.offset() == sideband::METADATA {
-                operation.decode_completion_metadata(target, register.bytes())
-            } else {
-                operation.decode_completion_data(target, register.bytes())
-            });
-        }
-        return;
-    }
-
-    print!(" → {} ", color_field_value_name(name));
-
-    let Some(completion) = port_operation.completion() else {
-        if !access.is_write() {
-            println!("running");
-            return;
-        }
-        println!("started");
-        if let (Some(operation), Some(metadata)) = (operation, port_operation.metadata())
-            && verbose > 0
-        {
-            dump_operation_fields(operation.decode_metadata(target, metadata));
-        }
-        return;
-    };
-
-    let result = match completion {
-        Completion::Success => "completed",
-        Completion::Failed => "failed",
-        Completion::NotSupported => "is not supported",
-    };
-    let elapsed = *access.timestamp() - *port_operation.started();
-    println!(
-        "{} ({}.{:03} ms, polled {}x)",
-        if completion == Completion::Success {
-            result.to_string()
-        } else {
-            color_error(result)
-        },
-        elapsed.num_microseconds() / 1000,
-        elapsed.num_microseconds() % 1000,
-        port_operation.polls(),
-    );
 }
 
 fn dump_sideband(
@@ -495,57 +444,27 @@ fn dump_sideband(
     }
 
     let ts = timestamp(access.timestamp(), boot_time);
-    let register = access.register();
+    let description = access.describe(operations);
 
     print!("[{:5}.{:06}] ", ts.tv_sec(), ts.tv_usec());
     print!("Domain {} ", access.domain_index());
     print!("Route {:x} ", access.route());
     print!("Adapter {} ", access.adapter_num());
-    if access.target() != SidebandTarget::Port {
-        print!("{} ", access.target());
+    dump_sideband_description(&description);
+    if verbose > 0 {
+        dump_sideband_fields(&description, "");
     }
-    print!("{} ", if access.is_write() { "Write" } else { "Read" });
-    print!("{}", color_function(&register.to_string()));
+}
 
-    let status = match access.status() {
-        SidebandStatus::Success => None,
-        SidebandStatus::NoResponse => Some("no response"),
-        SidebandStatus::Error => Some("failed"),
-        SidebandStatus::TimedOut => Some("timed out"),
-        SidebandStatus::Unknown => Some("result is not in the trace"),
-    };
-    if !register.bytes().is_empty() {
-        print!(" {}", sideband_value(register));
-    }
-    if let Some(status) = status {
-        println!(" {}", color_error(status));
-        return;
-    }
-    if register.bytes().is_empty() {
-        println!();
-        return;
-    }
+/// Shows the access as part of the control packets.
+fn dump_packet_sideband(access: &SidebandAccess, operations: &Operations) {
+    // The prefix keeps these separate from the packet contents, also when the output is parsed.
+    const PREFIX: &str = "               |";
+    let description = access.describe(operations);
 
-    if let Some(port_operation) = access.operation() {
-        let target = match access.target() {
-            SidebandTarget::Retimer(_) => Target::Retimer,
-            _ => Target::Port(access.adapter_num()),
-        };
-        // It may not be known for this target. In that case only the opcode is shown.
-        let operation = operations
-            .find(
-                &port_operation.opcode().to_string(),
-                target,
-                port_operation.vendor().unwrap_or(0),
-            )
-            .ok()
-            .flatten();
-        dump_sideband_operation(access, port_operation, operation, target, verbose);
-    } else {
-        println!();
-        // These are the same bits as in the control packets so use the same format.
-        dump_fields(if verbose > 0 { 2 } else { 0 }, register);
-    }
+    print!("{PREFIX} {} ", color_function("Sideband"));
+    dump_sideband_description(&description);
+    dump_sideband_fields(&description, PREFIX);
 }
 
 fn dump_message(message: &kmsg::Message, boot_time: Option<TimeVal>) {
@@ -649,7 +568,8 @@ fn dump(
         .iter()
         .peekable();
     let mut registers = trace::Registers::default();
-    let mut decoder = sideband
+    let show_packets = !sideband && !script && !html;
+    let mut decoder = (sideband || (show_packets && verbose > 2))
         .then(|| Operations::new().map(|operations| (SidebandDecoder::default(), operations)))
         .transpose()?;
     let mut line = 0;
@@ -681,11 +601,22 @@ fn dump(
 
         let device = trace::find_device(&mut devices, &entry)?;
 
+        let mut accesses = Vec::new();
         if let Some((decoder, operations)) = &mut decoder {
-            for access in decoder.update(&entry, device, &registers) {
-                dump_sideband(&access, operations, boot_time, verbose);
+            accesses = decoder.update(&entry, device, &registers);
+            // Starting a new one means that the previous one did not complete.
+            if sideband || entry.pdf() == Pdf::WriteRequest {
+                for access in accesses.drain(..) {
+                    if sideband {
+                        dump_sideband(&access, operations, boot_time, verbose);
+                    } else {
+                        dump_packet_sideband(&access, operations);
+                    }
+                }
             }
-            continue;
+            if sideband {
+                continue;
+            }
         }
 
         if let Some(packet) = entry.packet() {
@@ -707,13 +638,22 @@ fn dump(
             } else {
                 dump_header(&entry, &packet, None, device, &registers, boot_time);
                 dump_packet(&entry, &packet, verbose, device, &registers);
+                if let Some((_, operations)) = &decoder {
+                    for access in &accesses {
+                        dump_packet_sideband(access, operations);
+                    }
+                }
             }
         }
     }
 
     if let Some((decoder, operations)) = decoder {
         for access in decoder.finish() {
-            dump_sideband(&access, &operations, boot_time, verbose);
+            if sideband {
+                dump_sideband(&access, &operations, boot_time, verbose);
+            } else {
+                dump_packet_sideband(&access, &operations);
+            }
         }
     }
 

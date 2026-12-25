@@ -431,6 +431,8 @@ unless `-vv` is used. Works with `--input` as well but if the trace does not
 have the enumeration of the router, accesses before the first successful one
 are not shown.
 
+To see these together with the control packets use `-vvv` instead.
+
 ### HTML output
 
 Everything in the trace buffer can be turned into a single interactive HTML

@@ -108,7 +108,8 @@ pub use device::{
 pub use html::{HtmlInfo, HtmlPage};
 pub use registers::{PreviousValue, Registers};
 pub use sideband::{
-    PortOperation, SidebandAccess, SidebandDecoder, SidebandStatus, SidebandTarget,
+    PortOperation, SidebandAccess, SidebandDecoder, SidebandDescription, SidebandField,
+    SidebandStatus, SidebandTarget,
 };
 pub use text::RecordedRegister;
 
