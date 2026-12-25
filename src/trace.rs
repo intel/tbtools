@@ -67,6 +67,7 @@
 //! # Ok(())
 //! # }
 //! ```
+//! [`TextWriter`] writes the records back as text, for example after leaving out some of them.
 //!
 //! [tracepoints]: https://docs.kernel.org/trace/events.html
 
@@ -100,6 +101,7 @@ mod registers;
 mod router;
 mod sideband;
 mod text;
+mod writer;
 
 pub use analysis::Analysis;
 pub use device::{
@@ -117,6 +119,7 @@ pub use sideband::{
     SidebandStatus, SidebandTarget,
 };
 pub use text::RecordedRegister;
+pub use writer::TextWriter;
 
 const TRACEFS_ROOT: &str = "/sys/kernel/tracing";
 const TRACEFS_TRACE: &str = "trace";
@@ -1398,7 +1401,7 @@ pub fn clear() -> Result<()> {
 mod test {
     use super::*;
 
-    const TRACE: &str = "
+    pub(super) const TRACE: &str = "
 # tracer: nop
 #
 # entries-in-buffer/entries-written: 48757/66044   #P:14

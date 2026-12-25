@@ -509,6 +509,10 @@ To copy rows as text, for example to an email, mark them by dragging the mouse
 over them (or press <kbd>v</kbd> and move) and then press <kbd>y</kbd>. With
 <kbd>Y</kbd> the packet contents is included too.
 
+Custom parsers can use the `trace` module of the library. It reads the same
+inputs as `tbtrace`, and can write the result as text (`TextWriter`) that works
+as input for `tbtrace` again, or as an HTML page (`HtmlPage`).
+
 `tbman` supports tracing too. You can press <kbd>&lt;F3&gt;</kbd> to enable and disable tracing and <kbd>&lt;F4&gt;</kbd> to view
 the current trace buffer merged with the kernel log. In the trace view <kbd>&lt;F7&gt;</kbd> selects what is shown,
 <kbd>/</kbd> searches and <kbd>p</kbd> jumps between request and response. <kbd>&lt;F8&gt;</kbd> saves everything as the

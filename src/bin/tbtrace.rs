@@ -6,21 +6,18 @@
 use clap::{self, Parser, Subcommand};
 use csv::Writer;
 use nix::{sys::time::TimeVal, unistd::Uid};
-use nu_ansi_term::Color::{Cyan, Green, Purple, Red, White, Yellow};
+use nu_ansi_term::Color::{Green, White};
 use std::{
     io::{self, BufWriter, IsTerminal, Write},
     path::Path,
     process,
 };
 use tbtools::{
-    Address, Device, Kind, Pdf,
-    debugfs::{self, BitFields, Name},
+    Address, Device, Kind,
+    debugfs::{self, Name},
     kmsg,
     operation::Operations,
-    trace::{
-        self, HtmlInfo, HtmlPage, RouterOperation, RouterOperationDecoder,
-        RouterOperationDescription, SidebandAccess, SidebandDecoder, SidebandDescription,
-    },
+    trace::{self, HtmlInfo, HtmlPage, RouterOperationDecoder, SidebandDecoder, TextWriter},
     util,
 };
 
@@ -83,73 +80,6 @@ enum Commands {
     Clear,
 }
 
-fn color_function(function: &str) -> String {
-    if io::stdout().is_terminal() {
-        White.bold().paint(function).to_string()
-    } else {
-        function.to_string()
-    }
-}
-
-fn color_dropped(dropped: bool) -> String {
-    if !dropped {
-        return String::from("");
-    }
-    if io::stdout().is_terminal() {
-        Red.paint("!").to_string()
-    } else {
-        "!".to_string()
-    }
-}
-
-fn color_error(s: &str) -> String {
-    if io::stdout().is_terminal() {
-        Red.paint(s).to_string()
-    } else {
-        s.to_string()
-    }
-}
-
-fn color_pdf(pdf: &Pdf) -> String {
-    if io::stdout().is_terminal() {
-        Green.paint(pdf.to_string()).to_string()
-    } else {
-        pdf.to_string()
-    }
-}
-
-fn color_field_value(value: &str) -> String {
-    if io::stdout().is_terminal() {
-        Cyan.paint(format!("{value:>10}")).to_string()
-    } else {
-        format!("{value:>10}")
-    }
-}
-
-fn color_field_value_name(name: &str) -> String {
-    if io::stdout().is_terminal() {
-        Cyan.bold().paint(name).to_string()
-    } else {
-        name.to_string()
-    }
-}
-
-fn color_field_short_name(short_name: &str) -> String {
-    if io::stdout().is_terminal() {
-        Yellow.bold().paint(short_name).to_string()
-    } else {
-        short_name.to_string()
-    }
-}
-
-fn color_address(address: u16) -> String {
-    if io::stdout().is_terminal() {
-        Purple.bold().paint(format!("{address:04x}")).to_string()
-    } else {
-        format!("{address:04x}")
-    }
-}
-
 fn color_tracing(enabled: bool) -> String {
     let s = if enabled { "Enabled" } else { "Disabled" };
 
@@ -161,180 +91,38 @@ fn color_tracing(enabled: bool) -> String {
     }
 }
 
-fn timestamp(ts: &TimeVal, boot_time: Option<TimeVal>) -> TimeVal {
-    if let Some(boot_time) = boot_time {
-        boot_time + *ts
-    } else {
-        *ts
-    }
-}
-
-fn dump_header(
+fn dump_script_header(
+    line: usize,
     entry: &trace::Entry,
     packet: &trace::ControlPacket,
-    record: Option<&mut Vec<String>>,
     device: Option<&Device>,
     registers: &trace::Registers,
     boot_time: Option<TimeVal>,
-) {
-    let ts = timestamp(entry.timestamp(), boot_time);
+) -> Vec<String> {
+    let format_time = |ts: TimeVal| format!("{}.{:06}", ts.tv_sec(), ts.tv_usec());
+    let adapter_num = packet.adapter_num();
 
-    if let Some(record) = record {
-        record.push(format!(
-            "{}.{:06}",
-            entry.timestamp().tv_sec(),
-            entry.timestamp().tv_usec()
-        ));
-        if ts != *entry.timestamp() {
-            record.push(format!("{}.{:06}", ts.tv_sec(), ts.tv_usec()));
-        } else {
-            record.push(String::new());
-        }
-        record.push(entry.function().to_string());
-        record.push(entry.dropped().to_string());
-        record.push(entry.pdf().to_string());
-        if let Some(cs) = entry.cs() {
-            record.push(cs.to_string());
-        } else {
-            record.push(String::new());
-        }
-        record.push(format!("{}", entry.domain_index()));
-        record.push(format!("{:x}", entry.route()));
-        if let Some(adapter_num) = packet.adapter_num() {
-            record.push(adapter_num.to_string());
-            record.push(
-                trace::adapter_type(entry, device, registers, adapter_num).unwrap_or_default(),
-            );
-        } else {
-            record.push(String::new());
-            record.push(String::new());
-        }
-    } else {
-        print!("[{:5}.{:06}] ", ts.tv_sec(), ts.tv_usec());
-        print!("{} ", color_function(entry.function()));
-        print!("{}", color_dropped(entry.dropped()));
-        print!("{} ", color_pdf(&entry.pdf()));
-        print!("Domain {} ", entry.domain_index());
-        print!("Route {:x} ", entry.route());
-
-        if let Some(adapter_num) = packet.adapter_num() {
-            print!("Adapter {adapter_num} ");
-            if let Some(adapter_type) = trace::adapter_type(entry, device, registers, adapter_num) {
-                print!("/ {adapter_type}");
-            }
-        }
-
-        println!();
-    }
+    vec![
+        line.to_string(),
+        format_time(*entry.timestamp()),
+        boot_time
+            .map(|boot_time| format_time(boot_time + *entry.timestamp()))
+            .unwrap_or_default(),
+        entry.function().to_string(),
+        entry.dropped().to_string(),
+        entry.pdf().to_string(),
+        entry.cs().map(|cs| cs.to_string()).unwrap_or_default(),
+        entry.domain_index().to_string(),
+        format!("{:x}", entry.route()),
+        adapter_num.map(|num| num.to_string()).unwrap_or_default(),
+        adapter_num
+            .and_then(|num| trace::adapter_type(entry, device, registers, num))
+            .unwrap_or_default(),
+    ]
 }
 
-fn dump_name(verbose: u8, record: Option<&mut Vec<String>>, name: &dyn Name) {
-    if verbose < 1 {
-        println!();
-        return;
-    }
-    if let Some(name) = name.name() {
-        if let Some(record) = record {
-            record.push(name.to_string());
-        } else {
-            println!("{name}");
-        }
-    } else if let Some(record) = record {
-        record.push(String::new());
-    } else {
-        println!();
-    }
-}
-
-fn dump_fields(verbose: u8, bitfields: &dyn BitFields<u32>) {
-    if verbose < 2 {
-        return;
-    }
-    if let Some(fields) = bitfields.fields() {
-        for field in fields {
-            let v = bitfields.field(field.name());
-            let value = color_field_value(&format!("{v:#x}"));
-            let value_name = if let Some(value_name) = field.value_name(v) {
-                format!(" → {}", color_field_value_name(value_name))
-            } else {
-                String::from("")
-            };
-            let short_name = if let Some(short_name) = field.short_name() {
-                format!(" ({})", color_field_short_name(short_name))
-            } else {
-                String::from("")
-            };
-            println!(
-                "{:15}  [{:>02}:{:>02}] {} {}{}{}",
-                "",
-                field.range().start(),
-                field.range().end(),
-                value,
-                field.name(),
-                short_name,
-                value_name,
-            );
-        }
-    }
-}
-
-fn dump_packet(
-    entry: &trace::Entry,
-    packet: &trace::ControlPacket,
-    verbose: u8,
-    device: Option<&Device>,
-    registers: &trace::Registers,
-) {
-    let mut data_address = packet.data_address().unwrap_or(0);
-    let data_start = packet.data_start().unwrap_or(0);
-
-    for (i, f) in packet
-        .fields()
-        .iter()
-        .enumerate()
-        .map(|(i, f)| (i as u16, f))
-    {
-        print!("{:15}", "");
-
-        print!("0x{i:02x}");
-        if verbose > 1 {
-            if packet.data().is_some() && i >= data_start {
-                print!("/{}", color_address(data_address));
-            } else {
-                print!("/----");
-            }
-        }
-
-        let d = f.value();
-
-        print!(" 0x{d:08x} ");
-
-        print!("0b{:08b}", (d >> 24) & 0xff);
-        print!(" {:08b}", (d >> 16) & 0xff);
-        print!(" {:08b}", (d >> 8) & 0xff);
-        print!(" {:08b} ", d & 0xff);
-
-        print!("{} ", util::bytes_to_ascii(&d.to_be_bytes()));
-
-        if verbose > 0 {
-            if packet.data().is_some() && i >= data_start {
-                data_address += 1;
-
-                if let Some(register) =
-                    trace::register_info(entry, device, registers, i, data_address - 1, d)
-                {
-                    dump_name(verbose, None, &register);
-                    dump_fields(verbose, &register);
-                    continue;
-                }
-            }
-
-            dump_name(verbose, None, f);
-            dump_fields(verbose, f);
-        } else {
-            println!();
-        }
-    }
+fn dump_script_name(record: &mut Vec<String>, name: &dyn Name) {
+    record.push(name.name().unwrap_or_default().to_string());
 }
 
 fn dump_script_packet<W: Write>(
@@ -376,12 +164,12 @@ fn dump_script_packet<W: Write>(
                 if let Some(register) =
                     trace::register_info(entry, device, registers, i, data_address - 1, f.value())
                 {
-                    dump_name(verbose, Some(&mut record), &register);
+                    dump_script_name(&mut record, &register);
                 } else {
-                    dump_name(verbose, Some(&mut record), f);
+                    dump_script_name(&mut record, f);
                 }
             } else {
-                dump_name(verbose, Some(&mut record), f);
+                dump_script_name(&mut record, f);
             }
         } else {
             record.push(String::new());
@@ -391,149 +179,6 @@ fn dump_script_packet<W: Write>(
     }
 
     Ok(())
-}
-
-fn dump_sideband_description(description: &SidebandDescription) {
-    if let Some(target) = &description.target {
-        print!("{target} ");
-    }
-    print!(
-        "{} ",
-        if description.is_write {
-            "Write"
-        } else {
-            "Read"
-        }
-    );
-    print!("{}", color_function(&description.register));
-    if let Some(value) = &description.value {
-        print!(" {value}");
-    }
-    if let Some(operation) = &description.operation {
-        print!(" → {}", color_field_value_name(operation));
-    }
-    if let Some(result) = &description.result {
-        if description.is_problem {
-            print!(" {}", color_error(result));
-        } else {
-            print!(" {result}");
-        }
-    }
-    println!();
-}
-
-// This keeps what is decoded separate from the packet contents, also when the output is parsed.
-const PACKET_PREFIX: &str = "               |";
-
-fn dump_field(
-    prefix: &str,
-    bits: Option<(u8, u8)>,
-    name: &str,
-    value: &str,
-    value_name: Option<&str>,
-) {
-    let bits = bits
-        .map(|(start, end)| format!("[{start:>02}:{end:>02}] "))
-        .unwrap_or_default();
-    let value_name = value_name
-        .map(|name| format!(" → {}", color_field_value_name(name)))
-        .unwrap_or_default();
-    println!(
-        "{prefix:17}{bits}{} {name}{value_name}",
-        color_field_value(value)
-    );
-}
-
-fn dump_sideband_fields(description: &SidebandDescription, prefix: &str) {
-    for field in &description.fields {
-        dump_field(
-            prefix,
-            field.bits,
-            &field.name,
-            &field.format_value(),
-            field.value_name.as_deref(),
-        );
-    }
-}
-
-fn dump_sideband(
-    access: &SidebandAccess,
-    operations: &Operations,
-    boot_time: Option<TimeVal>,
-    verbose: u8,
-) {
-    if access.is_poll() && verbose < 2 {
-        return;
-    }
-
-    let ts = timestamp(access.timestamp(), boot_time);
-    let description = access.describe(operations);
-
-    print!("[{:5}.{:06}] ", ts.tv_sec(), ts.tv_usec());
-    print!("Domain {} ", access.domain_index());
-    print!("Route {:x} ", access.route());
-    print!("Adapter {} ", access.adapter_num());
-    dump_sideband_description(&description);
-    if verbose > 0 {
-        dump_sideband_fields(&description, "");
-    }
-}
-
-/// Shows the access as part of the control packets.
-fn dump_packet_sideband(access: &SidebandAccess, operations: &Operations) {
-    let description = access.describe(operations);
-
-    print!("{PACKET_PREFIX} {} ", color_function("Sideband"));
-    dump_sideband_description(&description);
-    dump_sideband_fields(&description, PACKET_PREFIX);
-}
-
-fn dump_router_operation_description(
-    description: &RouterOperationDescription,
-    fields: bool,
-    prefix: &str,
-) {
-    print!("{} ", color_function(&description.operation));
-    if !description.parameters.is_empty() {
-        print!("{} ", description.format_parameters());
-    }
-    if description.is_problem {
-        println!("→ {}", color_error(&description.result));
-    } else {
-        println!("→ {}", description.result);
-    }
-    if fields {
-        for field in &description.fields {
-            dump_field(
-                prefix,
-                None,
-                &field.name,
-                &field.value,
-                field.value_name.as_deref(),
-            );
-        }
-    }
-}
-
-fn dump_router_operation(operation: &RouterOperation, boot_time: Option<TimeVal>, verbose: u8) {
-    let ts = timestamp(operation.started(), boot_time);
-
-    print!("[{:5}.{:06}] ", ts.tv_sec(), ts.tv_usec());
-    print!("Domain {} ", operation.domain_index());
-    print!("Route {:x} ", operation.route());
-    dump_router_operation_description(&operation.describe(), verbose > 0, "");
-}
-
-/// Shows the operation as part of the control packets.
-fn dump_packet_router_operation(operation: &RouterOperation) {
-    print!("{PACKET_PREFIX} {} ", color_function("Router Operation"));
-    dump_router_operation_description(&operation.describe(), true, PACKET_PREFIX);
-}
-
-fn dump_message(message: &kmsg::Message, boot_time: Option<TimeVal>) {
-    let ts = timestamp(message.timestamp(), boot_time);
-
-    println!("[{:5}.{:06}] {}", ts.tv_sec(), ts.tv_usec(), message.text());
 }
 
 fn read_dmesg(dmesg: Option<&str>, live: bool) -> io::Result<Option<(String, Vec<kmsg::Message>)>> {
@@ -632,14 +277,14 @@ fn dump(
         .iter()
         .peekable();
     let mut registers = trace::Registers::default();
-    let only_decoded = sideband || router_operations;
-    let show_packets = !only_decoded && !script && !html;
-    let mut decoder = (sideband || (show_packets && verbose > 2))
+    let stdout = io::stdout();
+    let mut text = TextWriter::new(BufWriter::new(stdout.lock()), verbose)?
+        .colors(stdout.is_terminal())
+        .boot_time(boot_time);
+    let mut sideband_decoder = sideband
         .then(|| Operations::new().map(|operations| (SidebandDecoder::default(), operations)))
         .transpose()?;
-    let mut operation_decoder =
-        (router_operations || (show_packets && verbose > 2)).then(RouterOperationDecoder::default);
-    let mut packet_index = 0;
+    let mut router_decoder = router_operations.then(RouterOperationDecoder::default);
     let mut line = 0;
 
     for record in trace::skip_duplicates(trace_buf.records()) {
@@ -651,107 +296,54 @@ fn dump(
         while let Some(message) =
             messages.next_if(|message| message.timestamp() <= record.timestamp())
         {
-            dump_message(message, boot_time);
+            text.add_message(message)?;
         }
 
-        let entry = match record {
-            trace::Record::Control(entry) => entry,
-            trace::Record::Other(_) => continue,
-            trace::Record::Log(message) => {
-                if writer.is_none() && !only_decoded {
-                    dump_message(&message, boot_time);
-                }
-                continue;
-            }
+        if !script && !sideband && !router_operations {
+            text.add(&record, &mut devices)?;
+            continue;
+        }
+
+        let trace::Record::Control(entry) = record else {
+            continue;
         };
 
         registers.update(&entry);
 
         let device = trace::find_device(&mut devices, &entry)?;
 
-        let mut accesses = Vec::new();
-        if let Some((decoder, operations)) = &mut decoder {
-            accesses = decoder.update(&entry, device, &registers);
-            // Starting a new one means that the previous one did not complete.
-            if sideband || entry.pdf() == Pdf::WriteRequest {
-                for access in accesses.drain(..) {
-                    if sideband {
-                        dump_sideband(&access, operations, boot_time, verbose);
-                    } else {
-                        dump_packet_sideband(&access, operations);
-                    }
+        if let Some((decoder, operations)) = &mut sideband_decoder {
+            for access in decoder.update(&entry, device, &registers) {
+                if !access.is_poll() || verbose > 1 {
+                    text.add_sideband(&access, operations)?;
                 }
             }
-            if sideband {
-                continue;
+        } else if let Some(decoder) = &mut router_decoder {
+            for operation in decoder.update(&entry, device, &registers) {
+                text.add_router_operation(&operation)?;
             }
-        }
-
-        let mut operations = Vec::new();
-        if let Some(decoder) = &mut operation_decoder {
-            operations = decoder.update(&entry, device, &registers);
-            // Some of these are known to have ended only when the next packet is something else.
-            operations.retain(|operation| {
-                if router_operations {
-                    dump_router_operation(operation, boot_time, verbose);
-                } else if operation.packets().last() != Some(&packet_index) {
-                    dump_packet_router_operation(operation);
-                } else {
-                    return true;
-                }
-                false
-            });
-            packet_index += 1;
-            if router_operations {
-                continue;
-            }
-        }
-
-        if let Some(packet) = entry.packet() {
-            if let Some(ref mut writer) = writer {
-                let mut header: Vec<String> = vec![line.to_string()];
-                // Header part is always the same.
-                dump_header(
-                    &entry,
-                    &packet,
-                    Some(&mut header),
-                    device,
-                    &registers,
-                    boot_time,
-                );
-                dump_script_packet(
-                    &entry, &packet, &header, writer, verbose, device, &registers,
-                )?;
-                line += 1;
-            } else {
-                dump_header(&entry, &packet, None, device, &registers, boot_time);
-                dump_packet(&entry, &packet, verbose, device, &registers);
-                if let Some((_, operations)) = &decoder {
-                    for access in &accesses {
-                        dump_packet_sideband(access, operations);
-                    }
-                }
-                operations.iter().for_each(dump_packet_router_operation);
-            }
+        } else if let Some(ref mut writer) = writer
+            && let Some(packet) = entry.packet()
+        {
+            // Header part is always the same.
+            let header = dump_script_header(line, &entry, &packet, device, &registers, boot_time);
+            dump_script_packet(
+                &entry, &packet, &header, writer, verbose, device, &registers,
+            )?;
+            line += 1;
         }
     }
 
-    if let Some((decoder, operations)) = decoder {
+    if let Some((decoder, operations)) = sideband_decoder {
         for access in decoder.finish() {
-            if sideband {
-                dump_sideband(&access, &operations, boot_time, verbose);
-            } else {
-                dump_packet_sideband(&access, &operations);
+            if !access.is_poll() || verbose > 1 {
+                text.add_sideband(&access, &operations)?;
             }
         }
     }
 
-    for operation in operation_decoder.into_iter().flat_map(|d| d.finish()) {
-        if router_operations {
-            dump_router_operation(&operation, boot_time, verbose);
-        } else {
-            dump_packet_router_operation(&operation);
-        }
+    for operation in router_decoder.into_iter().flat_map(|d| d.finish()) {
+        text.add_router_operation(&operation)?;
     }
 
     if let Some(mut page) = page {
@@ -776,9 +368,11 @@ fn dump(
         page.write(&info, &mut out)?;
         out.flush()?;
     } else {
+        text.finish()?;
         for message in messages {
-            dump_message(message, boot_time);
+            text.add_message(message)?;
         }
+        text.finish()?;
     }
 
     Ok(())
