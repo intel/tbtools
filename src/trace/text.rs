@@ -5,7 +5,7 @@
 
 //! Parser for the text output of `tbtrace dump`.
 
-use super::{Entry, Event, Record};
+use super::{Entry, Event, Record, writer::PACKET_PREFIX};
 use crate::{
     ConfigSpace, Pdf,
     debugfs::{BitField, BitFields, Name},
@@ -90,7 +90,8 @@ pub(super) fn parse(first: &str, rest: &[String]) -> Option<Record> {
         return Some(Record::Control(entry));
     }
 
-    for line in rest {
+    // Decoded accesses and operations can end up below a message too.
+    for line in rest.iter().filter(|l| !l.starts_with(PACKET_PREFIX)) {
         message.append(line);
     }
     Some(Record::Log(message))
@@ -326,6 +327,15 @@ mod test {
             message.text(),
             "thunderbolt 0000:00:0d.2: tb_tx first\nsecond"
         );
+
+        let Record::Log(message) = parse_block(
+            "[    1.000000] thunderbolt 0000:00:0d.2: first
+               | Router Operation Read NVM Sector Size → Timed out",
+        ) else {
+            panic!("not a kernel log message");
+        };
+        assert_eq!(message.text(), "thunderbolt 0000:00:0d.2: first");
+
         assert!(!is_start(
             "     kworker/0:1-10      [000] .....    59.259648: tb_tx: type=TB_CFG_PKG_WRITE"
         ));

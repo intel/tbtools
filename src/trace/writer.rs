@@ -25,7 +25,7 @@ use nu_ansi_term::{
 use std::io::{Result, Write};
 
 // This keeps what is decoded separate from the packet contents, also when the output is parsed.
-const PACKET_PREFIX: &str = "               |";
+pub(super) const PACKET_PREFIX: &str = "               |";
 
 struct Decoders {
     sideband: SidebandDecoder,
