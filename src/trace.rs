@@ -97,6 +97,7 @@ mod analysis;
 mod device;
 mod html;
 mod registers;
+mod router;
 mod sideband;
 mod text;
 
@@ -107,6 +108,10 @@ pub use device::{
 };
 pub use html::{HtmlInfo, HtmlPage};
 pub use registers::{PreviousValue, Registers};
+pub use router::{
+    RouterOperation, RouterOperationDecoder, RouterOperationDescription, RouterOperationField,
+    RouterOperationStatus,
+};
 pub use sideband::{
     PortOperation, SidebandAccess, SidebandDecoder, SidebandDescription, SidebandField,
     SidebandStatus, SidebandTarget,

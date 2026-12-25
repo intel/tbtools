@@ -1,0 +1,127 @@
+[
+  {"name": "Query DP Resource Availability", "opcode": 16,
+   "metadata": [
+    {"start_bit": 0, "end_bit": 31, "name": "DisplayPort Number"}
+   ],
+   "completion_metadata": [],
+   "status": [
+    {"name": "resource is available", "value": 0},
+    {"name": "resource is not available", "value": 1, "expected": true}
+   ]},
+  {"name": "Allocate DP Resource", "opcode": 17,
+   "metadata": [
+    {"start_bit": 0, "end_bit": 31, "name": "DisplayPort Number"}
+   ],
+   "completion_metadata": [],
+   "status": [
+    {"name": "resource was allocated", "value": 0},
+    {"name": "resource was not allocated", "value": 1}
+   ]},
+  {"name": "De-allocate DP Resource", "opcode": 18,
+   "metadata": [
+    {"start_bit": 0, "end_bit": 31, "name": "DisplayPort Number"}
+   ],
+   "completion_metadata": [],
+   "status": [
+    {"name": "resource was de-allocated", "value": 0},
+    {"name": "resource was not de-allocated", "value": 1}
+   ]},
+  {"name": "Connect DP OUT Adapter", "opcode": 19,
+   "metadata": [
+    {"start_bit": 0, "end_bit": 5, "name": "Adapter Number"},
+    {"start_bit": 7, "end_bit": 7, "name": "Connect", "values": [{"name": "No", "value": 0}, {"name": "Yes", "value": 1}]},
+    {"start_bit": 8, "end_bit": 11, "name": "Connector Number"}
+   ],
+   "completion_metadata": []},
+  {"name": "NVM Write", "opcode": 32},
+  {"name": "NVM Authenticate Write", "opcode": 33,
+   "status": [
+    {"name": "authentication failed", "value": 1},
+    {"name": "NVM write must be retried", "value": 2},
+    {"name": "NVM is not implemented", "value": 3}
+   ]},
+  {"name": "NVM Read", "opcode": 34, "completion_data_type": "dwords",
+   "metadata": [
+    {"start_bit": 2, "end_bit": 23, "name": "NVM Offset", "hex": true},
+    {"start_bit": 24, "end_bit": 27, "name": "Length", "values": [{"name": "16", "value": 0}]}
+   ],
+   "completion_metadata": []},
+  {"name": "NVM Set Offset", "opcode": 35,
+   "metadata": [
+    {"start_bit": 2, "end_bit": 23, "name": "NVM Offset", "hex": true}
+   ],
+   "completion_metadata": [],
+   "status": [
+    {"name": "NVM is not implemented", "value": 2}
+   ]},
+  {"name": "DROM Read", "opcode": 36, "completion_data_type": "dwords",
+   "metadata": [
+    {"start_bit": 2, "end_bit": 14, "name": "Address", "hex": true},
+    {"start_bit": 15, "end_bit": 19, "name": "Read Size"}
+   ],
+   "completion_metadata": []},
+  {"name": "Get NVM Sector Size", "opcode": 37,
+   "completion_metadata": [
+    {"start_bit": 0, "end_bit": 23, "name": "Sector Size"}
+   ],
+   "status": [
+    {"name": "NVM is not implemented", "value": 2}
+   ]},
+  {"name": "Get PCIe Downstream Entry Mapping", "opcode": 48,
+   "completion_metadata": [
+    {"start_bit": 0, "end_bit": 7, "name": "Total Number of Entries"},
+    {"start_bit": 8, "end_bit": 15, "name": "Entry Index"}
+   ],
+   "completion_data": [
+    {"start_bit": 0, "end_bit": 0, "name": "Native PCIe Link", "values": [{"name": "No", "value": 0}, {"name": "Yes", "value": 1}]},
+    {"start_bit": 1, "end_bit": 6, "name": "PCIe Adapter Number"},
+    {"start_bit": 15, "end_bit": 15, "name": "PCIe Segment ID Valid", "values": [{"name": "No", "value": 0}, {"name": "Yes", "value": 1}]},
+    {"start_bit": 16, "end_bit": 31, "name": "PCIe Segment ID", "hex": true},
+    {"start_bit": 32, "end_bit": 47, "name": "Non-FPB Routing ID", "hex": true},
+    {"start_bit": 48, "end_bit": 63, "name": "FPB Routing ID", "hex": true}
+   ]},
+  {"name": "Get Capabilities", "opcode": 49, "completion_data_type": "capabilities",
+   "metadata": [
+    {"start_bit": 0, "end_bit": 7, "name": "Capability Index", "values": [{"name": "All", "value": 0}, {"name": "Hot Plug Failure Indication", "value": 1}, {"name": "Sequence Bit in Notification Packet", "value": 2}, {"name": "Buffer Allocation Per USB4 Port", "value": 3}, {"name": "Notification Retry Limit", "value": 4}, {"name": "CLx Latency Tolerance", "value": 5}]}
+   ],
+   "completion_metadata": [
+    {"start_bit": 0, "end_bit": 7, "name": "Max Capability Index"},
+    {"start_bit": 30, "end_bit": 30, "name": "Capability Supported", "values": [{"name": "No", "value": 0}, {"name": "Yes", "value": 1}]},
+    {"start_bit": 31, "end_bit": 31, "name": "Capability Enabled", "values": [{"name": "No", "value": 0}, {"name": "Yes", "value": 1}]}
+   ]},
+  {"name": "Set Capabilities", "opcode": 50,
+   "metadata": [
+    {"start_bit": 0, "end_bit": 7, "name": "Capability Index", "values": [{"name": "Hot Plug Failure Indication", "value": 1}, {"name": "Sequence Bit in Notification Packet", "value": 2}, {"name": "Buffer Allocation Per USB4 Port", "value": 3}, {"name": "Notification Retry Limit", "value": 4}, {"name": "CLx Latency Tolerance", "value": 5}]},
+    {"start_bit": 8, "end_bit": 8, "name": "Enable Capability", "values": [{"name": "No", "value": 0}, {"name": "Yes", "value": 1}]}
+   ]},
+  {"name": "Buffer Allocation Request", "opcode": 51, "completion_data_type": "buffers",
+   "metadata": [
+    {"start_bit": 0, "end_bit": 5, "name": "Lane Adapter Number"}
+   ],
+   "completion_metadata": [
+    {"start_bit": 0, "end_bit": 7, "name": "Length"},
+    {"start_bit": 8, "end_bit": 13, "name": "Lane Adapter Number"}
+   ]},
+  {"name": "Block Sideband Port Operations", "opcode": 52},
+  {"name": "Unblock Sideband Port Operations", "opcode": 53},
+  {"name": "Get Container-ID", "opcode": 54,
+   "completion_data": [
+    {"start_bit": 0, "end_bit": 31, "name": "Container-ID[31:0]", "hex": true},
+    {"start_bit": 32, "end_bit": 63, "name": "Container-ID[63:32]", "hex": true},
+    {"start_bit": 64, "end_bit": 95, "name": "Container-ID[95:64]", "hex": true},
+    {"start_bit": 96, "end_bit": 127, "name": "Container-ID[127:96]", "hex": true}
+   ]},
+  {"name": "Get Connectors Information", "opcode": 55,
+   "completion_metadata": [
+    {"start_bit": 0, "end_bit": 7, "name": "Total Number of Entries"},
+    {"start_bit": 8, "end_bit": 15, "name": "Entry Index"}
+   ],
+   "completion_data": [
+    {"start_bit": 0, "end_bit": 3, "name": "Connector Number"},
+    {"start_bit": 6, "end_bit": 6, "name": "Connected", "values": [{"name": "No", "value": 0}, {"name": "Yes", "value": 1}]},
+    {"start_bit": 7, "end_bit": 7, "name": "HPD Status", "values": [{"name": "Low", "value": 0}, {"name": "High", "value": 1}]},
+    {"start_bit": 8, "end_bit": 8, "name": "USB4 Capable", "values": [{"name": "No", "value": 0}, {"name": "Yes", "value": 1}]},
+    {"start_bit": 16, "end_bit": 21, "name": "Adapter Number"},
+    {"start_bit": 32, "end_bit": 95, "name": "Connectivity", "hex": true}
+   ]}
+]
