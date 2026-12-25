@@ -6,7 +6,8 @@
 //! Interactive HTML page of the trace.
 
 use super::{
-    Entry, OtherEntry, Record, Registers, adapter_type, find_device, register_access, register_info,
+    Entry, OtherEntry, Record, Registers, access_problem, adapter_type, find_device,
+    register_access, register_info,
 };
 use crate::{
     Device, Pdf,
@@ -201,6 +202,7 @@ impl HtmlPage {
             words,
             entry.pdf().to_num(),
             previous,
+            access_problem(entry, device, &self.registers),
         ]);
         self.add_row(ts, row);
     }

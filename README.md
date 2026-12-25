@@ -353,6 +353,10 @@ HTML page described above. The packet view shows what a
 write changes too. Rows that look like a problem are marked
 with `!`.
 
+If the router is USB4, a write is also a problem if it changes vendor defined
+bits of a register, or sets reserved bits that must be zero. The previous value
+needs to be in the trace.
+
 ## Development
 
 Please make sure following commands pass without warnings before

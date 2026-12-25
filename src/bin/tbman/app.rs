@@ -2876,8 +2876,12 @@ fn read_entries(siv: &mut Cursive) {
 }
 
 fn set_records(siv: &mut Cursive, records: Vec<Record>, written: Option<(u64, u64)>) {
+    let mut analysis = Analysis::new(&records);
+    let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
+    analysis.check_access(&records, devices.iter_mut().map(|(_, d)| d));
+
     trace_state(siv).trace = Arc::new(Trace {
-        analysis: Analysis::new(&records),
+        analysis,
         records,
         written,
         names: OnceLock::new(),

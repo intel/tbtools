@@ -5,8 +5,8 @@
 
 //! Relations between the trace records.
 
-use super::{Entry, Record};
-use crate::{ConfigSpace, Pdf};
+use super::{Entry, Record, Registers, access_problem};
+use crate::{ConfigSpace, Device, Pdf};
 use nix::sys::time::{TimeVal, TimeValLike};
 use regex::Regex;
 use std::{
@@ -72,6 +72,45 @@ impl Analysis {
         }
 
         analysis
+    }
+
+    /// Finds writes that the USB4 spec does not allow.
+    ///
+    /// The `devices` are needed to find most of the registers. These are read if they have not been
+    /// already. It can be empty if the trace is not from this system.
+    pub fn check_access<'a>(
+        &mut self,
+        records: &[Record],
+        devices: impl IntoIterator<Item = &'a mut Device>,
+    ) {
+        let mut devices: Vec<_> = devices.into_iter().filter(|d| d.is_router()).collect();
+        let mut registers = Registers::default();
+
+        for (index, record) in records.iter().enumerate() {
+            let Record::Control(entry) = record else {
+                continue;
+            };
+            registers.update(entry);
+            if entry.pdf() != Pdf::WriteRequest {
+                continue;
+            }
+
+            let device = devices
+                .iter_mut()
+                .find(|d| d.domain_index() == entry.domain_index() && d.route() == entry.route())
+                .map(|device| {
+                    // The router can be gone already. There is still what the trace says.
+                    let _ = device.read_registers_cached();
+                    if entry.cs() == Some(ConfigSpace::Adapter) {
+                        let _ = device.read_adapters_cached();
+                    }
+                    &**device
+                });
+
+            if let Some(problem) = access_problem(entry, device, &registers) {
+                self.problems.entry(index).or_insert(problem);
+            }
+        }
     }
 
     /// Returns index of the other half, for example the response if `index` is a request.
@@ -246,6 +285,35 @@ mod test {
         let problems: Vec<_> = analysis.problems().map(|(i, _)| i).collect();
         assert_eq!(problems, [0, 2, 3]);
         assert_eq!(analysis.problem(2), Some("Error notification ERR_CONN"));
+    }
+
+    #[test]
+    fn access() {
+        let router = "tb_rx: type=TB_CFG_PKG_READ, dropped=0, size=4, domain=0, route=0, offset=0x4, len=1, port=5, config=0x2, seq=0, data=[0x80000000, 0x00000000, 0x04282004, VERSION]";
+        // Type of the adapter, then Path Credits Allocated which is vendor defined in this.
+        let lines = [
+            "tb_rx: type=TB_CFG_PKG_READ, dropped=0, size=4, domain=0, route=0, offset=0x2, len=1, port=9, config=0x1, seq=0, data=[0x80000000, 0x00000000, 0x02482002, 0x00100101]",
+            "tb_rx: type=TB_CFG_PKG_READ, dropped=0, size=5, domain=0, route=0, offset=0x10, len=2, port=9, config=0x0, seq=0, data=[0x80000000, 0x00000000, 0x00484010, 0x00000000, 0x00000000]",
+            "tb_tx: type=TB_CFG_PKG_WRITE, size=5, domain=0, route=0, offset=0x10, len=2, port=9, config=0x0, seq=0, data=[0x00000000, 0x00000000, 0x00484010, 0x80020808, 0x20000000]",
+        ];
+        let problem = |version| {
+            let router = router.replace("VERSION", version);
+            let records = records(&[&[router.as_str()], &lines[..]].concat());
+            let mut analysis = Analysis::new(&records);
+
+            assert_eq!(analysis.problems().count(), 0);
+            analysis.check_access(&records, []);
+            assert!(analysis.problems().all(|(i, _)| i == 3));
+            analysis.problem(3).map(String::from)
+        };
+
+        assert_eq!(
+            problem("0x2000100a").unwrap(),
+            "Changes vendor defined bits of PATH_CS_0 from 0x0 to 0x20000, \
+             Sets reserved bits 0x20000000 of PATH_CS_1"
+        );
+        // Thunderbolt 3.
+        assert_eq!(problem("0x0000000a"), None);
     }
 
     #[test]

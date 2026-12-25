@@ -315,6 +315,7 @@ const problem = new Map();
             // The driver never sends ICM request with code 0x08 so nothing waits for these.
             const icmAck = pdf === "ICM Response" && r[18].length === 2 && (r[18][0] & 0xff) === 0x08;
             if (r[7] && !icmAck) problem.set(i, "Packet was dropped by the driver.");
+            if (r[21]) problem.set(i, r[21] + ".");
             if (r[14] !== null && strs[r[14]].startsWith("ERR_")) problem.set(i, `Error notification ${strs[r[14]]}.`);
             if (/^(Read|Write) /.test(pdf) && r[18].length > 4) {
                 // Router config space responses carry the upstream adapter number so ignore it.

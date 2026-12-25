@@ -101,7 +101,8 @@ mod text;
 
 pub use analysis::Analysis;
 pub use device::{
-    RegisterInfo, adapter_type, find_device, is_usb4, register_access, register_info,
+    RegisterInfo, access_problem, adapter_type, find_device, is_usb4, register_access,
+    register_info,
 };
 pub use html::{HtmlInfo, HtmlPage};
 pub use registers::{PreviousValue, Registers};

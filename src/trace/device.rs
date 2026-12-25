@@ -7,7 +7,7 @@
 
 use super::{Entry, RecordedRegister, Registers};
 use crate::{
-    ConfigSpace, Device,
+    ConfigSpace, Device, Pdf,
     debugfs::{AccessMask, BitField, BitFields, Name, Register, Type},
 };
 use std::io;
@@ -170,6 +170,53 @@ pub fn register_access(
             AccessMask::with_name(space, name, entry.adapter_type().map(Type::from))
         }
     }
+}
+
+/// Returns what is wrong if this is a write that the USB4 spec does not allow.
+///
+/// Vendor defined bits must be written back as they were and some of the reserved bits must be zero.
+/// Only checked if the router is known to be USB4. Call [`Registers::update()`] first.
+pub fn access_problem(
+    entry: &Entry,
+    device: Option<&Device>,
+    registers: &Registers,
+) -> Option<String> {
+    if entry.pdf() != Pdf::WriteRequest || is_usb4(entry, device, registers) != Some(true) {
+        return None;
+    }
+
+    let packet = entry.packet()?;
+    let start = packet.data_start()?;
+    let address = packet.data_address()?;
+
+    let problems: Vec<_> = (0..)
+        .zip(packet.data()?)
+        .filter_map(|(i, value)| {
+            let address = address.checked_add(i)?;
+            let register = register_info(entry, device, registers, start + i, address, *value)?;
+            let access = register_access(entry, device, registers, &register);
+            let name = register.name()?;
+
+            let mask = access.vendor_defined();
+            if let Some(previous) = registers.previous(address).map(|p| p.value() & mask)
+                && previous != value & mask
+            {
+                return Some(format!(
+                    "Changes vendor defined bits of {name} from {previous:#x} to {:#x}",
+                    value & mask
+                ));
+            }
+
+            // The driver is supposed to copy DP_LOCAL_CAP here as is, and that can have these set.
+            if name == "DP_REMOTE_CAP" {
+                return None;
+            }
+            let reserved = value & access.reserved_zero();
+            (reserved != 0).then(|| format!("Sets reserved bits {reserved:#x} of {name}"))
+        })
+        .collect();
+
+    (!problems.is_empty()).then(|| problems.join(", "))
 }
 
 /// Returns type of the adapter `adapter_num` if it is known.
