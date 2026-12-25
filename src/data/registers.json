@@ -1,152 +1,152 @@
 {
   "path": [
     {"offset": 0, "adapter_type": ["Lane"], "name": "PATH_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 6, "name": "Output HopID"},
-      {"start_bit": 11, "end_bit": 16, "name": "Output Adapter"},
-      {"start_bit": 17, "end_bit": 23, "name": "Path Credits Allocated"},
-      {"start_bit": 24, "end_bit": 24, "name": "PM Packet Support", "short_name": "PMPS"},
-      {"start_bit": 31, "end_bit": 31, "name": "Valid"}
-    ]},
+      {"start_bit": 0, "end_bit": 6, "name": "Output HopID", "access": "R/W"},
+      {"start_bit": 11, "end_bit": 16, "name": "Output Adapter", "access": "R/W"},
+      {"start_bit": 17, "end_bit": 23, "name": "Path Credits Allocated", "access": "R/W"},
+      {"start_bit": 24, "end_bit": 24, "name": "PM Packet Support", "short_name": "PMPS", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Valid", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 7, "end_bit": 10, "access": "Rsvd"}, {"start_bit": 25, "end_bit": 30, "access": "Rsvd"}]},
     {"offset": 1, "adapter_type": ["Lane"], "name": "PATH_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Weight"},
-      {"start_bit": 8, "end_bit": 10, "name": "Priority"},
-      {"start_bit": 12, "end_bit": 22, "name": "Counter ID"},
-      {"start_bit": 23, "end_bit": 23, "name": "Counter Enable", "short_name": "CE"},
-      {"start_bit": 24, "end_bit": 24, "name": "Ingress Flow Control Flag", "short_name": "IFC"},
-      {"start_bit": 25, "end_bit": 25, "name": "Egress Flow Control Flag", "short_name": "EFC"},
-      {"start_bit": 26, "end_bit": 26, "name": "Ingress Shared Buffering Enable Flag", "short_name": "ISE"},
-      {"start_bit": 27, "end_bit": 27, "name": "Egress Shared Buffering Enable Flag", "short_name": "ESE"},
-      {"start_bit": 28, "end_bit": 28, "name": "Pending Packets", "short_name": "PP"}
-    ]},
+      {"start_bit": 0, "end_bit": 3, "name": "Weight", "access": "R/W"},
+      {"start_bit": 8, "end_bit": 10, "name": "Priority", "access": "R/W"},
+      {"start_bit": 12, "end_bit": 22, "name": "Counter ID", "access": "R/W"},
+      {"start_bit": 23, "end_bit": 23, "name": "Counter Enable", "short_name": "CE", "access": "R/W"},
+      {"start_bit": 24, "end_bit": 24, "name": "Ingress Flow Control Flag", "short_name": "IFC", "access": "R/W"},
+      {"start_bit": 25, "end_bit": 25, "name": "Egress Flow Control Flag", "short_name": "EFC", "access": "R/W"},
+      {"start_bit": 26, "end_bit": 26, "name": "Ingress Shared Buffering Enable Flag", "short_name": "ISE", "access": "R/W"},
+      {"start_bit": 27, "end_bit": 27, "name": "Egress Shared Buffering Enable Flag", "short_name": "ESE", "access": "R/W"},
+      {"start_bit": 28, "end_bit": 28, "name": "Pending Packets", "short_name": "PP", "access": "RO"}
+    ], "unnamed": [{"start_bit": 4, "end_bit": 7, "access": "Rsvd"}, {"start_bit": 11, "end_bit": 11, "access": "Rsvd"}, {"start_bit": 29, "end_bit": 29, "access": "RsvdZ"}, {"start_bit": 30, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 0, "adapter_type": ["Host Interface", "USB 3 Down", "USB 3 Up", "PCIe Down", "PCIe Up", "DisplayPort IN", "DisplayPort OUT", "USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "PATH_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 6, "name": "Output HopID"},
-      {"start_bit": 11, "end_bit": 16, "name": "Output Adapter"},
-      {"start_bit": 17, "end_bit": 23, "name": "Path Credits Allocated"},
-      {"start_bit": 31, "end_bit": 31, "name": "Valid"}
-    ]},
+      {"start_bit": 0, "end_bit": 6, "name": "Output HopID", "access": "R/W"},
+      {"start_bit": 11, "end_bit": 16, "name": "Output Adapter", "access": "R/W"},
+      {"start_bit": 17, "end_bit": 23, "name": "Path Credits Allocated", "access": "VD"},
+      {"start_bit": 31, "end_bit": 31, "name": "Valid", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 7, "end_bit": 10, "access": "Rsvd"}, {"start_bit": 24, "end_bit": 30, "access": "Rsvd"}]},
     {"offset": 1, "adapter_type": ["Host Interface", "USB 3 Down", "USB 3 Up", "PCIe Down", "PCIe Up", "DisplayPort IN", "DisplayPort OUT", "USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "PATH_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Weight"},
-      {"start_bit": 8, "end_bit": 10, "name": "Priority"},
-      {"start_bit": 12, "end_bit": 22, "name": "Counter ID"},
-      {"start_bit": 23, "end_bit": 23, "name": "Counter Enable", "short_name": "CE"},
-      {"start_bit": 24, "end_bit": 24, "name": "Ingress Flow Control Flag", "short_name": "IFC"},
-      {"start_bit": 25, "end_bit": 25, "name": "Egress Flow Control Flag", "short_name": "EFC"},
-      {"start_bit": 26, "end_bit": 26, "name": "Ingress Shared Buffering Enable Flag", "short_name": "ISE"},
-      {"start_bit": 27, "end_bit": 27, "name": "Egress Shared Buffering Enable Flag", "short_name": "ESE"},
-      {"start_bit": 28, "end_bit": 28, "name": "Pending Packets", "short_name": "PP"}
-    ]}
+      {"start_bit": 0, "end_bit": 3, "name": "Weight", "access": "R/W"},
+      {"start_bit": 8, "end_bit": 10, "name": "Priority", "access": "R/W"},
+      {"start_bit": 12, "end_bit": 22, "name": "Counter ID", "access": "R/W"},
+      {"start_bit": 23, "end_bit": 23, "name": "Counter Enable", "short_name": "CE", "access": "R/W"},
+      {"start_bit": 24, "end_bit": 24, "name": "Ingress Flow Control Flag", "short_name": "IFC", "access": "VD"},
+      {"start_bit": 25, "end_bit": 25, "name": "Egress Flow Control Flag", "short_name": "EFC", "access": "R/W"},
+      {"start_bit": 26, "end_bit": 26, "name": "Ingress Shared Buffering Enable Flag", "short_name": "ISE", "access": "VD"},
+      {"start_bit": 27, "end_bit": 27, "name": "Egress Shared Buffering Enable Flag", "short_name": "ESE", "access": "R/W"},
+      {"start_bit": 28, "end_bit": 28, "name": "Pending Packets", "short_name": "PP", "access": "RO"}
+    ], "unnamed": [{"start_bit": 4, "end_bit": 7, "access": "Rsvd"}, {"start_bit": 11, "end_bit": 11, "access": "Rsvd"}, {"start_bit": 29, "end_bit": 29, "access": "RsvdZ"}, {"start_bit": 30, "end_bit": 31, "access": "Rsvd"}]}
   ],
   "router": [
     {"offset": 0, "name": "ROUTER_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 15, "name": "Vendor ID"},
-      {"start_bit": 16, "end_bit": 31, "name": "Product ID"}
+      {"start_bit": 0, "end_bit": 15, "name": "Vendor ID", "access": "RO"},
+      {"start_bit": 16, "end_bit": 31, "name": "Product ID", "access": "RO"}
     ]},
     {"offset": 1, "name": "ROUTER_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer"},
-      {"start_bit": 8, "end_bit": 13, "name": "Upstream Adapter"},
-      {"start_bit": 14, "end_bit": 19, "name": "Max Adapter"},
-      {"start_bit": 20, "end_bit": 22, "name": "Depth"},
-      {"start_bit": 24, "end_bit": 31, "name": "Revision Number"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer", "access": "RO"},
+      {"start_bit": 8, "end_bit": 13, "name": "Upstream Adapter", "access": "RO"},
+      {"start_bit": 14, "end_bit": 19, "name": "Max Adapter", "access": "RO"},
+      {"start_bit": 20, "end_bit": 22, "name": "Depth", "access": "R/W"},
+      {"start_bit": 24, "end_bit": 31, "name": "Revision Number", "access": "RO"}
+    ], "unnamed": [{"start_bit": 23, "end_bit": 23, "access": "Rsvd"}]},
     {"offset": 2, "name": "ROUTER_CS_2", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "TopologyID Low"}
+      {"start_bit": 0, "end_bit": 31, "name": "TopologyID Low", "access": "R/W"}
     ]},
     {"offset": 3, "name": "ROUTER_CS_3", "bitfields": [
-      {"start_bit": 0, "end_bit": 23, "name": "TopologyID High"},
-      {"start_bit": 31, "end_bit": 31, "name": "TopologyID Valid", "short_name": "V"}
-    ]},
+      {"start_bit": 0, "end_bit": 23, "name": "TopologyID High", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "TopologyID Valid", "short_name": "V", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 24, "end_bit": 30, "access": "Rsvd"}]},
     {"offset": 4, "name": "ROUTER_CS_4", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Notification Timeout"},
-      {"start_bit": 8, "end_bit": 15, "name": "Connection Manager USB4 Version", "short_name": "CMUV"},
-      {"start_bit": 24, "end_bit": 31, "name": "USB4 Version"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Notification Timeout", "access": "R/W"},
+      {"start_bit": 8, "end_bit": 15, "name": "Connection Manager USB4 Version", "short_name": "CMUV", "access": "R/W"},
+      {"start_bit": 24, "end_bit": 31, "name": "USB4 Version", "access": "RO"}
+    ], "unnamed": [{"start_bit": 16, "end_bit": 23, "access": "Rsvd"}]},
     {"offset": 5, "name": "ROUTER_CS_5", "bitfields": [
-      {"start_bit": 0, "end_bit": 0, "name": "Enter Sleep", "short_name": "SLP"},
-      {"start_bit": 1, "end_bit": 1, "name": "Enable Wake on PCIe", "short_name": "WoP"},
-      {"start_bit": 2, "end_bit": 2, "name": "Enable Wake on USB3", "short_name": "WoU"},
-      {"start_bit": 3, "end_bit": 3, "name": "Enable Wake on DP", "short_name": "WoD"},
-      {"start_bit": 4, "end_bit": 4, "name": "Enumerated State PCIe Wake", "short_name": "WP2"},
-      {"start_bit": 23, "end_bit": 23, "name": "CM TBT3 Not Supported", "short_name": "CNS"},
-      {"start_bit": 24, "end_bit": 24, "name": "PCIe Tunneling On", "short_name": "PTO"},
-      {"start_bit": 25, "end_bit": 25, "name": "USB3 Tunneling On", "short_name": "UTO"},
-      {"start_bit": 26, "end_bit": 26, "name": "Internal Host Controller On", "short_name": "HCO"},
-      {"start_bit": 27, "end_bit": 27, "name": "SW Mapping", "short_name": "SWM"},
-      {"start_bit": 28, "end_bit": 28, "name": "Host Supports USB3 Gen T", "short_name": "HSGT"},
-      {"start_bit": 31, "end_bit": 31, "name": "Configuration Valid", "short_name": "CV"}
-    ]},
+      {"start_bit": 0, "end_bit": 0, "name": "Enter Sleep", "short_name": "SLP", "access": "R/W"},
+      {"start_bit": 1, "end_bit": 1, "name": "Enable Wake on PCIe", "short_name": "WoP", "access": "R/W"},
+      {"start_bit": 2, "end_bit": 2, "name": "Enable Wake on USB3", "short_name": "WoU", "access": "R/W"},
+      {"start_bit": 3, "end_bit": 3, "name": "Enable Wake on DP", "short_name": "WoD", "access": "R/W"},
+      {"start_bit": 4, "end_bit": 4, "name": "Enumerated State PCIe Wake", "short_name": "WP2", "access": "R/W"},
+      {"start_bit": 23, "end_bit": 23, "name": "CM TBT3 Not Supported", "short_name": "CNS", "access": "R/W"},
+      {"start_bit": 24, "end_bit": 24, "name": "PCIe Tunneling On", "short_name": "PTO", "access": "R/W"},
+      {"start_bit": 25, "end_bit": 25, "name": "USB3 Tunneling On", "short_name": "UTO", "access": "R/W"},
+      {"start_bit": 26, "end_bit": 26, "name": "Internal Host Controller On", "short_name": "HCO", "access": "R/W"},
+      {"start_bit": 27, "end_bit": 27, "name": "SW Mapping", "short_name": "SWM", "access": "R/W"},
+      {"start_bit": 28, "end_bit": 28, "name": "Host Supports USB3 Gen T", "short_name": "HSGT", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Configuration Valid", "short_name": "CV", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 5, "end_bit": 22, "access": "Rsvd"}, {"start_bit": 29, "end_bit": 30, "access": "Rsvd"}]},
     {"offset": 6, "name": "ROUTER_CS_6", "bitfields": [
-      {"start_bit": 0, "end_bit": 0, "name": "Sleep Ready", "short_name": "SLPR"},
-      {"start_bit": 1, "end_bit": 1, "name": "TBT3 Not Supported", "short_name": "TNS"},
-      {"start_bit": 2, "end_bit": 2, "name": "Wake on PCIe Status"},
-      {"start_bit": 3, "end_bit": 3, "name": "Wake on USB3 Status"},
-      {"start_bit": 4, "end_bit": 4, "name": "Wake on DP Status"},
-      {"start_bit": 18, "end_bit": 18, "name": "Internal Host Controller Implemented", "short_name": "HCI"},
-      {"start_bit": 19, "end_bit": 19, "name": "Partial DP Connectivity Implementation", "short_name": "PI"},
-      {"start_bit": 20, "end_bit": 20, "name": "DPTX Discovery Support", "short_name": "DDS"},
-      {"start_bit": 22, "end_bit": 22, "name": "Gen T Bundle Weight Mode", "short_name": "GTBW"},
-      {"start_bit": 24, "end_bit": 24, "name": "Router Ready", "short_name": "RR"},
-      {"start_bit": 25, "end_bit": 25, "name": "Configuration Ready", "short_name": "CR"}
-    ]},
+      {"start_bit": 0, "end_bit": 0, "name": "Sleep Ready", "short_name": "SLPR", "access": "RO"},
+      {"start_bit": 1, "end_bit": 1, "name": "TBT3 Not Supported", "short_name": "TNS", "access": "RO"},
+      {"start_bit": 2, "end_bit": 2, "name": "Wake on PCIe Status", "access": "RO"},
+      {"start_bit": 3, "end_bit": 3, "name": "Wake on USB3 Status", "access": "RO"},
+      {"start_bit": 4, "end_bit": 4, "name": "Wake on DP Status", "access": "RO"},
+      {"start_bit": 18, "end_bit": 18, "name": "Internal Host Controller Implemented", "short_name": "HCI", "access": "RO"},
+      {"start_bit": 19, "end_bit": 19, "name": "Partial DP Connectivity Implementation", "short_name": "PI", "access": "RO"},
+      {"start_bit": 20, "end_bit": 20, "name": "DPTX Discovery Support", "short_name": "DDS", "access": "RO"},
+      {"start_bit": 22, "end_bit": 22, "name": "Gen T Bundle Weight Mode", "short_name": "GTBW", "access": "RO"},
+      {"start_bit": 24, "end_bit": 24, "name": "Router Ready", "short_name": "RR", "access": "RO"},
+      {"start_bit": 25, "end_bit": 25, "name": "Configuration Ready", "short_name": "CR", "access": "RO"}
+    ], "unnamed": [{"start_bit": 5, "end_bit": 17, "access": "Rsvd"}, {"start_bit": 21, "end_bit": 21, "access": "Rsvd"}, {"start_bit": 23, "end_bit": 23, "access": "RO"}, {"start_bit": 26, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 7, "name": "ROUTER_CS_7", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "UUID", "short_name": "High"}
+      {"start_bit": 0, "end_bit": 31, "name": "UUID", "short_name": "High", "access": "RO"}
 
     ]},
     {"offset": 8, "name": "ROUTER_CS_8", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "UUID", "short_name": "Low"}
+      {"start_bit": 0, "end_bit": 31, "name": "UUID", "short_name": "Low", "access": "RO"}
     ]},
     {"offset": 9, "name": "ROUTER_CS_9", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[0]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[0]", "access": "R/W"}
     ]},
     {"offset": 10, "name": "ROUTER_CS_10", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[1]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[1]", "access": "R/W"}
     ]},
     {"offset": 11, "name": "ROUTER_CS_11", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[2]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[2]", "access": "R/W"}
     ]},
     {"offset": 12, "name": "ROUTER_CS_12", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[3]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[3]", "access": "R/W"}
     ]},
     {"offset": 13, "name": "ROUTER_CS_13", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[4]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[4]", "access": "R/W"}
     ]},
     {"offset": 14, "name": "ROUTER_CS_14", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[5]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[5]", "access": "R/W"}
     ]},
     {"offset": 15, "name": "ROUTER_CS_15", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[6]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[6]", "access": "R/W"}
     ]},
     {"offset": 16, "name": "ROUTER_CS_16", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[7]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[7]", "access": "R/W"}
     ]},
     {"offset": 17, "name": "ROUTER_CS_17", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[8]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[8]", "access": "R/W"}
     ]},
     {"offset": 18, "name": "ROUTER_CS_18", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[9]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[9]", "access": "R/W"}
     ]},
     {"offset": 19, "name": "ROUTER_CS_19", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[10]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[10]", "access": "R/W"}
     ]},
     {"offset": 20, "name": "ROUTER_CS_20", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[11]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[11]", "access": "R/W"}
     ]},
     {"offset": 21, "name": "ROUTER_CS_21", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[12]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[12]", "access": "R/W"}
     ]},
     {"offset": 22, "name": "ROUTER_CS_22", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[13]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[13]", "access": "R/W"}
     ]},
     {"offset": 23, "name": "ROUTER_CS_23", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[14]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[14]", "access": "R/W"}
     ]},
     {"offset": 24, "name": "ROUTER_CS_24", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[15]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[15]", "access": "R/W"}
     ]},
     {"offset": 25, "name": "ROUTER_CS_25", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Metadata"}
+      {"start_bit": 0, "end_bit": 31, "name": "Metadata", "access": "R/W"}
     ]},
     {"offset": 26, "name": "ROUTER_CS_26", "bitfields": [
-      {"start_bit": 0, "end_bit": 15, "name": "Opcode", "values": [
+      {"start_bit": 0, "end_bit": 15, "name": "Opcode", "access": "R/W", "values": [
         {"name": "Query DP Resource Availability", "value": 16},
         {"name": "Allocate DP Resource", "value": 17},
         {"name": "De-allocate DP Resource", "value": 18},
@@ -166,100 +166,100 @@
         {"name": "Get Container-ID", "value": 54},
         {"name": "Get Connectors Information", "value": 55}
       ]},
-      {"start_bit": 24, "end_bit": 29, "name": "Status"},
-      {"start_bit": 30, "end_bit": 30, "name": "Operation Not Supported", "short_name": "ONS"},
-      {"start_bit": 31, "end_bit": 31, "name": "Operation Valid", "short_name": "OV"}
-    ]},
+      {"start_bit": 24, "end_bit": 29, "name": "Status", "access": "R/W"},
+      {"start_bit": 30, "end_bit": 30, "name": "Operation Not Supported", "short_name": "ONS", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Operation Valid", "short_name": "OV", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 16, "end_bit": 23, "access": "Rsvd"}]},
     {"offset": 0, "cap_id": 3, "name": "TMU_RTR_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer"},
-      {"start_bit": 8, "end_bit": 15, "name": "Capability ID"},
-      {"start_bit": 16, "end_bit": 26, "name": "Freq Measurement Window"},
-      {"start_bit": 27, "end_bit": 27, "name": "Time Disruption", "short_name": "TD"},
-      {"start_bit": 29, "end_bit": 29, "name": "Time Synchronization Protocol Not Supported", "short_name": "TSNS"},
-      {"start_bit": 30, "end_bit": 30, "name": "Uni-Directional Capability", "short_name": "UCAP"},
-      {"start_bit": 31, "end_bit": 31, "name": "Inter-Domain Enable", "short_name": "IDE"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer", "access": "RO"},
+      {"start_bit": 8, "end_bit": 15, "name": "Capability ID", "access": "RO"},
+      {"start_bit": 16, "end_bit": 26, "name": "Freq Measurement Window", "access": "R/W"},
+      {"start_bit": 27, "end_bit": 27, "name": "Time Disruption", "short_name": "TD", "access": "R/W"},
+      {"start_bit": 29, "end_bit": 29, "name": "Time Synchronization Protocol Not Supported", "short_name": "TSNS", "access": "RO"},
+      {"start_bit": 30, "end_bit": 30, "name": "Uni-Directional Capability", "short_name": "UCAP", "access": "RO"},
+      {"start_bit": 31, "end_bit": 31, "name": "Inter-Domain Enable", "short_name": "IDE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 28, "end_bit": 28, "access": "Rsvd"}]},
     {"offset": 1, "cap_id": 3, "name": "TMU_RTR_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "LocalTime Low"}
+      {"start_bit": 0, "end_bit": 31, "name": "LocalTime Low", "access": "RO"}
     ]},
     {"offset": 2, "cap_id": 3, "name": "TMU_RTR_CS_2", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "LocalTime Middle"}
+      {"start_bit": 0, "end_bit": 31, "name": "LocalTime Middle", "access": "RO"}
     ]},
     {"offset": 3, "cap_id": 3, "name": "TMU_RTR_CS_3", "bitfields": [
-      {"start_bit": 0, "end_bit": 15, "name": "LocalTime High"},
-      {"start_bit": 16, "end_bit": 31, "name": "TSPacketInterval"}
+      {"start_bit": 0, "end_bit": 15, "name": "LocalTime High", "access": "RO"},
+      {"start_bit": 16, "end_bit": 31, "name": "TSPacketInterval", "access": "R/W"}
     ]},
     {"offset": 4, "cap_id": 3, "name": "TMU_RTR_CS_4", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "TimeOffsetFromHR Low"}
+      {"start_bit": 0, "end_bit": 31, "name": "TimeOffsetFromHR Low", "access": "RO"}
     ]},
     {"offset": 5, "cap_id": 3, "name": "TMU_RTR_CS_5", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "TimeOffsetFromHR High"}
+      {"start_bit": 0, "end_bit": 31, "name": "TimeOffsetFromHR High", "access": "RO"}
     ]},
     {"offset": 6, "cap_id": 3, "name": "TMU_RTR_CS_6", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "TimeOffsetFromDFP Low"}
+      {"start_bit": 0, "end_bit": 31, "name": "TimeOffsetFromDFP Low", "access": "RO"}
     ]},
     {"offset": 7, "cap_id": 3, "name": "TMU_RTR_CS_7", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "TimeOffsetFromDFP High"}
+      {"start_bit": 0, "end_bit": 31, "name": "TimeOffsetFromDFP High", "access": "RO"}
     ]},
     {"offset": 8, "cap_id": 3, "name": "TMU_RTR_CS_8", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "FreqOffsetFromHR"}
+      {"start_bit": 0, "end_bit": 31, "name": "FreqOffsetFromHR", "access": "RO"}
     ]},
     {"offset": 9, "cap_id": 3, "name": "TMU_RTR_CS_9", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "FreqOffsetFromDFP"}
+      {"start_bit": 0, "end_bit": 31, "name": "FreqOffsetFromDFP", "access": "RO"}
     ]},
     {"offset": 10, "cap_id": 3, "name": "TMU_RTR_CS_10", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Propagation Delay Low"}
+      {"start_bit": 0, "end_bit": 31, "name": "Propagation Delay Low", "access": "RO"}
     ]},
     {"offset": 11, "cap_id": 3, "name": "TMU_RTR_CS_11", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Propagation Delay High"}
+      {"start_bit": 0, "end_bit": 31, "name": "Propagation Delay High", "access": "RO"}
     ]},
     {"offset": 12, "cap_id": 3, "name": "TMU_RTR_CS_12", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Computation Time Stamp Low"}
+      {"start_bit": 0, "end_bit": 31, "name": "Computation Time Stamp Low", "access": "RO"}
     ]},
     {"offset": 13, "cap_id": 3, "name": "TMU_RTR_CS_13", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Computation Time Stamp Middle"}
+      {"start_bit": 0, "end_bit": 31, "name": "Computation Time Stamp Middle", "access": "RO"}
     ]},
     {"offset": 14, "cap_id": 3, "name": "TMU_RTR_CS_14", "bitfields": [
-      {"start_bit": 0, "end_bit": 15, "name": "Computation Time Stamp High"}
-    ]},
+      {"start_bit": 0, "end_bit": 15, "name": "Computation Time Stamp High", "access": "RO"}
+    ], "unnamed": [{"start_bit": 16, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 15, "cap_id": 3, "name": "TMU_RTR_CS_15", "bitfields": [
-      {"start_bit": 0, "end_bit": 5, "name": "FreqAvgConst"},
-      {"start_bit": 6, "end_bit": 11, "name": "DelayAvgConst"},
-      {"start_bit": 12, "end_bit": 17, "name": "OffsetAvgConst"},
-      {"start_bit": 18, "end_bit": 23, "name": "ErrorAvgConst"},
-      {"start_bit": 24, "end_bit": 31, "name": "TSInterDomainInterval"}
+      {"start_bit": 0, "end_bit": 5, "name": "FreqAvgConst", "access": "R/W"},
+      {"start_bit": 6, "end_bit": 11, "name": "DelayAvgConst", "access": "R/W"},
+      {"start_bit": 12, "end_bit": 17, "name": "OffsetAvgConst", "access": "R/W"},
+      {"start_bit": 18, "end_bit": 23, "name": "ErrorAvgConst", "access": "R/W"},
+      {"start_bit": 24, "end_bit": 31, "name": "TSInterDomainInterval", "access": "R/W"}
     ]},
     {"offset": 16, "cap_id": 3, "name": "TMU_RTR_CS_16", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Inter-Domain Time Stamp Low"}
+      {"start_bit": 0, "end_bit": 31, "name": "Inter-Domain Time Stamp Low", "access": "RO"}
     ]},
     {"offset": 17, "cap_id": 3, "name": "TMU_RTR_CS_17", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Inter-Domain Time Stamp Middle"}
+      {"start_bit": 0, "end_bit": 31, "name": "Inter-Domain Time Stamp Middle", "access": "RO"}
     ]},
     {"offset": 18, "cap_id": 3, "name": "TMU_RTR_CS_18", "bitfields": [
-      {"start_bit": 0, "end_bit": 15, "name": "Inter-Domain Time Stamp High"},
-      {"start_bit": 16, "end_bit": 23, "name": "DeltaAvgConst"},
-      {"start_bit": 31, "end_bit": 31, "name": "Inter-Domain Not Supported", "short_name": "IDNS"}
-    ]},
+      {"start_bit": 0, "end_bit": 15, "name": "Inter-Domain Time Stamp High", "access": "RO"},
+      {"start_bit": 16, "end_bit": 23, "name": "DeltaAvgConst", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Inter-Domain Not Supported", "short_name": "IDNS", "access": "RO"}
+    ], "unnamed": [{"start_bit": 24, "end_bit": 30, "access": "Rsvd"}]},
     {"offset": 19, "cap_id": 3, "name": "TMU_RTR_CS_19", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "TimeOffsetFromInterDomainHR Low"}
+      {"start_bit": 0, "end_bit": 31, "name": "TimeOffsetFromInterDomainHR Low", "access": "RO"}
     ]},
     {"offset": 20, "cap_id": 3, "name": "TMU_RTR_CS_20", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "TimeOffsetFromInterDomainHR High"}
+      {"start_bit": 0, "end_bit": 31, "name": "TimeOffsetFromInterDomainHR High", "access": "RO"}
     ]},
     {"offset": 21, "cap_id": 3, "name": "TMU_RTR_CS_21", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "FreqOffsetFromInterDomainHR"}
+      {"start_bit": 0, "end_bit": 31, "name": "FreqOffsetFromInterDomainHR", "access": "RO"}
     ]},
     {"offset": 22, "cap_id": 3, "name": "TMU_RTR_CS_22", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Post Local Time Low"}
+      {"start_bit": 0, "end_bit": 31, "name": "Post Local Time Low", "access": "R/W"}
     ]},
     {"offset": 23, "cap_id": 3, "name": "TMU_RTR_CS_23", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Post Local Time High"}
+      {"start_bit": 0, "end_bit": 31, "name": "Post Local Time High", "access": "R/W"}
     ]},
     {"offset": 24, "cap_id": 3, "name": "TMU_RTR_CS_24", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Post Time Low"}
+      {"start_bit": 0, "end_bit": 31, "name": "Post Time Low", "access": "R/W"}
     ]},
     {"offset": 25, "cap_id": 3, "name": "TMU_RTR_CS_25", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Post Time High"}
+      {"start_bit": 0, "end_bit": 31, "name": "Post Time High", "access": "R/W"}
     ]},
     {"offset": 0, "cap_id": 5, "vs_cap_id": 1, "name": "VSC_1_CS_0", "bitfields": [
       {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer"},
@@ -446,92 +446,92 @@
     {"offset": 19, "cap_id": 5, "vs_cap_id": 6, "name": "VSEC_6_CS_19"}
   ],
   "adapter": [
-    {"offset": 0, "name": "ADP_CS_0"},
+    {"offset": 0, "name": "ADP_CS_0", "unnamed": [{"start_bit": 0, "end_bit": 31, "access": "VD"}]},
     {"offset": 1, "name": "ADP_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer"},
-      {"start_bit": 8, "end_bit": 18, "name": "Max Counter Sets"},
-      {"start_bit": 19, "end_bit": 19, "name": "Counters Configuration Space Flag", "short_name": "CCS"},
-      {"start_bit": 20, "end_bit": 20, "name": "Bytes Counter Supported", "short_name": "BCS"},
-      {"start_bit": 21, "end_bit": 21, "name": "Received Bytes Counter Enable", "short_name": "RBE"},
-      {"start_bit": 22, "end_bit": 22, "name": "Lock Bytes Counter with TimeOffsetFromHR Low Supported", "short_name": "LBS"},
-      {"start_bit": 23, "end_bit": 23, "name": "Lock Bytes Counter with TimeOffsetFromHR Low Enable", "short_name": "LBE"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer", "access": "RO"},
+      {"start_bit": 8, "end_bit": 18, "name": "Max Counter Sets", "access": "RO"},
+      {"start_bit": 19, "end_bit": 19, "name": "Counters Configuration Space Flag", "short_name": "CCS", "access": "RO"},
+      {"start_bit": 20, "end_bit": 20, "name": "Bytes Counter Supported", "short_name": "BCS", "access": "RO"},
+      {"start_bit": 21, "end_bit": 21, "name": "Received Bytes Counter Enable", "short_name": "RBE", "access": "R/W"},
+      {"start_bit": 22, "end_bit": 22, "name": "Lock Bytes Counter with TimeOffsetFromHR Low Supported", "short_name": "LBS", "access": "RO"},
+      {"start_bit": 23, "end_bit": 23, "name": "Lock Bytes Counter with TimeOffsetFromHR Low Enable", "short_name": "LBE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 24, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 2, "name": "ADP_CS_2", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Adapter Type Sub-type"},
-      {"start_bit": 8, "end_bit": 15, "name": "Adapter Type Version"},
-      {"start_bit": 16, "end_bit": 23, "name": "Adapter Type Protocol"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Adapter Type Sub-type", "access": "RO"},
+      {"start_bit": 8, "end_bit": 15, "name": "Adapter Type Version", "access": "RO"},
+      {"start_bit": 16, "end_bit": 23, "name": "Adapter Type Protocol", "access": "RO"}
+    ], "unnamed": [{"start_bit": 24, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 3, "name": "ADP_CS_3", "bitfields": [
-      {"start_bit": 20, "end_bit": 25, "name": "Adapter Number"},
-      {"start_bit": 29, "end_bit": 29, "name": "HEC Error", "short_name": "HE"},
-      {"start_bit": 30, "end_bit": 30, "name": "Flow Control Error", "short_name": "FCE"},
-      {"start_bit": 31, "end_bit": 31, "name": "Shared Buffering Capable", "short_name": "SBC"}
-    ]},
+      {"start_bit": 20, "end_bit": 25, "name": "Adapter Number", "access": "RO"},
+      {"start_bit": 29, "end_bit": 29, "name": "HEC Error", "short_name": "HE", "access": "R/Clr"},
+      {"start_bit": 30, "end_bit": 30, "name": "Flow Control Error", "short_name": "FCE", "access": "R/Clr"},
+      {"start_bit": 31, "end_bit": 31, "name": "Shared Buffering Capable", "short_name": "SBC", "access": "RO"}
+    ], "unnamed": [{"start_bit": 0, "end_bit": 19, "access": "Rsvd"}, {"start_bit": 26, "end_bit": 28, "access": "Rsvd"}]},
     {"offset": 4, "name": "ADP_CS_4", "bitfields": [
-      {"start_bit": 0, "end_bit": 9, "name": "Non-Flow Controlled Buffers"},
-      {"start_bit": 20, "end_bit": 29, "name": "Total Buffers"},
-      {"start_bit": 30, "end_bit": 30, "name": "Plugged"},
-      {"start_bit": 31, "end_bit": 31, "name": "Lock", "short_name": "LCK"}
-    ]},
+      {"start_bit": 0, "end_bit": 9, "name": "Non-Flow Controlled Buffers", "access": "R/W"},
+      {"start_bit": 20, "end_bit": 29, "name": "Total Buffers", "access": "RO"},
+      {"start_bit": 30, "end_bit": 30, "name": "Plugged", "access": "RO"},
+      {"start_bit": 31, "end_bit": 31, "name": "Lock", "short_name": "LCK", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 10, "end_bit": 19, "access": "Rsvd"}]},
     {"offset": 5, "name": "ADP_CS_5", "bitfields": [
-      {"start_bit": 0, "end_bit": 6, "name": "Max Input HopID"},
-      {"start_bit": 11, "end_bit": 17, "name": "Max Output HopID"},
-      {"start_bit": 22, "end_bit": 28, "name": "Link Credits Allocated"},
-      {"start_bit": 29, "end_bit": 29, "name": "HEC Error Enable", "short_name": "HEE"},
-      {"start_bit": 30, "end_bit": 30, "name": "Flow Control Error Enable", "short_name": "FCEE"},
-      {"start_bit": 31, "end_bit": 31, "name": "Disable Hot Plug Events", "short_name": "DHP"}
-    ]},
+      {"start_bit": 0, "end_bit": 6, "name": "Max Input HopID", "access": "RO"},
+      {"start_bit": 11, "end_bit": 17, "name": "Max Output HopID", "access": "RO"},
+      {"start_bit": 22, "end_bit": 28, "name": "Link Credits Allocated", "access": "R/W"},
+      {"start_bit": 29, "end_bit": 29, "name": "HEC Error Enable", "short_name": "HEE", "access": "R/W"},
+      {"start_bit": 30, "end_bit": 30, "name": "Flow Control Error Enable", "short_name": "FCEE", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Disable Hot Plug Events", "short_name": "DHP", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 7, "end_bit": 10, "access": "Rsvd"}, {"start_bit": 18, "end_bit": 21, "access": "Rsvd"}]},
     {"offset": 6, "name": "ADP_CS_6", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "HEC Errors"}
+      {"start_bit": 0, "end_bit": 31, "name": "HEC Errors", "access": "W/Clr"}
     ]},
     {"offset": 7, "name": "ADP_CS_7", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Invalid HopID Errors"}
+      {"start_bit": 0, "end_bit": 31, "name": "Invalid HopID Errors", "access": "W/Clr"}
     ]},
     {"offset": 8, "name": "ADP_CS_8", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "ECC Errors"}
+      {"start_bit": 0, "end_bit": 31, "name": "ECC Errors", "access": "W/Clr"}
     ]},
     {"offset": 0, "cap_id": 1, "adapter_type": ["Lane"], "name": "LANE_ADP_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer"},
-      {"start_bit": 8, "end_bit": 15, "name": "Capability ID"},
-      {"start_bit": 16, "end_bit": 19, "name": "Supported Link Speeds"},
-      {"start_bit": 20, "end_bit": 21, "name": "Supported Link Widths", "short_name": "SLW"},
-      {"start_bit": 22, "end_bit": 23, "name": "Gen 4 Asymmetric Support", "short_name": "G4AS"},
-      {"start_bit": 26, "end_bit": 26, "name": "CL0s Support"},
-      {"start_bit": 27, "end_bit": 27, "name": "CL1 Support"},
-      {"start_bit": 28, "end_bit": 28, "name": "CL2 Support"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer", "access": "RO"},
+      {"start_bit": 8, "end_bit": 15, "name": "Capability ID", "access": "RO"},
+      {"start_bit": 16, "end_bit": 19, "name": "Supported Link Speeds", "access": "RO"},
+      {"start_bit": 20, "end_bit": 21, "name": "Supported Link Widths", "short_name": "SLW", "access": "RO"},
+      {"start_bit": 22, "end_bit": 23, "name": "Gen 4 Asymmetric Support", "short_name": "G4AS", "access": "RO"},
+      {"start_bit": 26, "end_bit": 26, "name": "CL0s Support", "access": "RO"},
+      {"start_bit": 27, "end_bit": 27, "name": "CL1 Support", "access": "RO"},
+      {"start_bit": 28, "end_bit": 28, "name": "CL2 Support", "access": "RO"}
+    ], "unnamed": [{"start_bit": 24, "end_bit": 25, "access": "RO"}, {"start_bit": 29, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 1, "cap_id": 1, "adapter_type": ["Lane"], "name": "LANE_ADP_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Target Link Speed", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Target Link Speed", "access": "R/W", "values": [
         {"name": "Router shall attempt Gen 2 speed", "value": 8},
         {"name": "Router shall attempt Gen 3 speed", "value": 12},
         {"name": "Router shall attempt Gen 4 speed", "value": 14}
       ]},
-      {"start_bit": 4, "end_bit": 5, "name": "Target Link Width", "values": [
+      {"start_bit": 4, "end_bit": 5, "name": "Target Link Width", "access": "R/W", "values": [
         {"name": "Establish two Single-Lane Links", "value": 1},
         {"name": "Establish a Symmetric Link", "value": 3}
       ]},
-      {"start_bit": 6, "end_bit": 7, "name": "Target Asymmetric Link", "values": [
+      {"start_bit": 6, "end_bit": 7, "name": "Target Asymmetric Link", "access": "R/W S", "values": [
         {"name": "Establish Symmetric Link", "value": 0},
         {"name": "Establish Asymmetric Link with 3 transmitters", "value": 1},
         {"name": "Establish Asymmetric Link with 3 receivers", "value": 2}
       ]},
-      {"start_bit": 10, "end_bit": 10, "name": "CL0s Enable"},
-      {"start_bit": 11, "end_bit": 11, "name": "CL1 Enable"},
-      {"start_bit": 12, "end_bit": 12, "name": "CL2 Enable"},
-      {"start_bit": 14, "end_bit": 14, "name": "Lane Disable", "short_name": "LD"},
-      {"start_bit": 15, "end_bit": 15, "name": "Lane Bonding", "short_name": "LB"},
-      {"start_bit": 16, "end_bit": 19, "name": "Current Link Speed", "values": [
+      {"start_bit": 10, "end_bit": 10, "name": "CL0s Enable", "access": "R/W"},
+      {"start_bit": 11, "end_bit": 11, "name": "CL1 Enable", "access": "R/W"},
+      {"start_bit": 12, "end_bit": 12, "name": "CL2 Enable", "access": "R/W"},
+      {"start_bit": 14, "end_bit": 14, "name": "Lane Disable", "short_name": "LD", "access": "R/W"},
+      {"start_bit": 15, "end_bit": 15, "name": "Lane Bonding", "short_name": "LB", "access": "R/W"},
+      {"start_bit": 16, "end_bit": 19, "name": "Current Link Speed", "access": "RO", "values": [
         {"name": "Gen 2", "value": 8},
         {"name": "Gen 3", "value": 4},
         {"name": "Gen 4", "value": 2}
       ]},
-      {"start_bit": 20, "end_bit": 25, "name": "Negotiated Link Width", "values": [
+      {"start_bit": 20, "end_bit": 25, "name": "Negotiated Link Width", "access": "RO", "values": [
         {"name": "Single-Lane Link (x1)", "value": 1},
         {"name": "Symmetric Link (x2)", "value": 2},
         {"name": "Asymmetric Link with 3 transmitters", "value": 4},
         {"name": "Asymmetric Link with 3 receivers", "value": 8}
       ]},
-      {"start_bit": 26, "end_bit": 29, "name": "Adapter State", "values": [
+      {"start_bit": 26, "end_bit": 29, "name": "Adapter State", "access": "RO", "values": [
         {"name": "Disabled", "value": 0},
         {"name": "Training or Lane Bonding", "value": 1},
         {"name": "CL0", "value": 2},
@@ -541,169 +541,169 @@
         {"name": "CL2", "value": 6},
         {"name": "CLd", "value": 7}
       ]},
-      {"start_bit": 30, "end_bit": 30, "name": "PM Secondary", "short_name": "PMS"}
-    ]},
+      {"start_bit": 30, "end_bit": 30, "name": "PM Secondary", "short_name": "PMS", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 8, "end_bit": 9, "access": "RO"}, {"start_bit": 13, "end_bit": 13, "access": "Rsvd"}, {"start_bit": 31, "end_bit": 31, "access": "RsvdZ"}]},
     {"offset": 2, "cap_id": 1, "adapter_type": ["Lane"], "name": "LANE_ADP_CS_2", "bitfields": [
-      {"start_bit": 0, "end_bit": 6, "name": "Logical Layer Errors"},
-      {"start_bit": 16, "end_bit": 22, "name": "Logical Layer Errors Enable"}
-    ]},
+      {"start_bit": 0, "end_bit": 6, "name": "Logical Layer Errors", "access": "R/Clr"},
+      {"start_bit": 16, "end_bit": 22, "name": "Logical Layer Errors Enable", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 7, "end_bit": 15, "access": "Rsvd"}, {"start_bit": 23, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 0, "cap_id": 3, "adapter_type": ["Lane"], "name": "TMU_ADP_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer"},
-      {"start_bit": 8, "end_bit": 15, "name": "Capability ID"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer", "access": "RO"},
+      {"start_bit": 8, "end_bit": 15, "name": "Capability ID", "access": "RO"}
+    ], "unnamed": [{"start_bit": 16, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 1, "cap_id": 3, "adapter_type": ["Lane"], "name": "TMU_ADP_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "TxTimeToWire"}
+      {"start_bit": 0, "end_bit": 31, "name": "TxTimeToWire", "access": "RO"}
     ]},
     {"offset": 2, "cap_id": 3, "adapter_type": ["Lane"], "name": "TMU_ADP_CS_2", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "RxTimeToWire"}
+      {"start_bit": 0, "end_bit": 31, "name": "RxTimeToWire", "access": "RO"}
     ]},
     {"offset": 3, "cap_id": 3, "adapter_type": ["Lane"], "name": "TMU_ADP_CS_3", "bitfields": [
-      {"start_bit": 29, "end_bit": 29, "name": "EnableUniDirectionalMode", "short_name": "UDM"},
-      {"start_bit": 30, "end_bit": 30, "name": "Inter-Domain Time Responder", "short_name": "IDTR"},
-      {"start_bit": 31, "end_bit": 31, "name": "Inter-Domain Time Initiator", "short_name": "IDTI"}
-    ]},
+      {"start_bit": 29, "end_bit": 29, "name": "EnableUniDirectionalMode", "short_name": "UDM", "access": "R/W"},
+      {"start_bit": 30, "end_bit": 30, "name": "Inter-Domain Time Responder", "short_name": "IDTR", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Inter-Domain Time Initiator", "short_name": "IDTI", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 0, "end_bit": 28, "access": "Rsvd"}]},
     {"offset": 4, "cap_id": 3, "adapter_type": ["Lane"], "name": "TMU_ADP_CS_4", "bitfields": [
-      {"start_bit": 0, "end_bit": 15, "name": "RX TSNOS Counter"},
-      {"start_bit": 16, "end_bit": 31, "name": "TX TSNOS Counter"}
+      {"start_bit": 0, "end_bit": 15, "name": "RX TSNOS Counter", "access": "R/Clr"},
+      {"start_bit": 16, "end_bit": 31, "name": "TX TSNOS Counter", "access": "R/Clr"}
     ]},
     {"offset": 5, "cap_id": 3, "adapter_type": ["Lane"], "name": "TMU_ADP_CS_5", "bitfields": [
-      {"start_bit": 0, "end_bit": 15, "name": "RX Packet Counter"},
-      {"start_bit": 16, "end_bit": 31, "name": "TX Packet Counter"}
+      {"start_bit": 0, "end_bit": 15, "name": "RX Packet Counter", "access": "R/Clr"},
+      {"start_bit": 16, "end_bit": 31, "name": "TX Packet Counter", "access": "R/Clr"}
     ]},
     {"offset": 6, "cap_id": 3, "adapter_type": ["Lane"], "name": "TMU_ADP_CS_6", "bitfields": [
-      {"start_bit": 1, "end_bit": 1, "name": "Disable Time Sync", "short_name": "DTS"}
-    ]},
+      {"start_bit": 1, "end_bit": 1, "name": "Disable Time Sync", "short_name": "DTS", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 0, "end_bit": 0, "access": "VD"}, {"start_bit": 2, "end_bit": 3, "access": "VD"}, {"start_bit": 4, "end_bit": 15, "access": "RsvdZ"}, {"start_bit": 16, "end_bit": 31, "access": "VD"}]},
     {"offset": 7, "cap_id": 3, "adapter_type": ["Lane"], "name": "TMU_ADP_CS_7", "bitfields": [
-      {"start_bit": 0, "end_bit": 9, "name": "Lost TSNOS Counter"},
-      {"start_bit": 10, "end_bit": 19, "name": "Lost Packet Counter"},
-      {"start_bit": 20, "end_bit": 29, "name": "Bad Packet Counter"}
-    ]},
+      {"start_bit": 0, "end_bit": 9, "name": "Lost TSNOS Counter", "access": "R/Clr"},
+      {"start_bit": 10, "end_bit": 19, "name": "Lost Packet Counter", "access": "R/Clr"},
+      {"start_bit": 20, "end_bit": 29, "name": "Bad Packet Counter", "access": "R/Clr"}
+    ], "unnamed": [{"start_bit": 30, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 8, "cap_id": 3, "adapter_type": ["Lane"], "name": "TMU_ADP_CS_8", "bitfields": [
-      {"start_bit": 0, "end_bit": 14, "name": "Replenish Timeout"},
-      {"start_bit": 15, "end_bit": 15, "name": "Enable Enhanced Uni-Directional Mode", "short_name": "EUDM"},
-      {"start_bit": 16, "end_bit": 25, "name": "Replenish Threshold"}
-    ]},
+      {"start_bit": 0, "end_bit": 14, "name": "Replenish Timeout", "access": "R/W"},
+      {"start_bit": 15, "end_bit": 15, "name": "Enable Enhanced Uni-Directional Mode", "short_name": "EUDM", "access": "R/W"},
+      {"start_bit": 16, "end_bit": 25, "name": "Replenish Threshold", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 26, "end_bit": 31, "access": "RO"}]},
     {"offset": 9, "cap_id": 3, "adapter_type": ["Lane"], "name": "TMU_ADP_CS_9", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "ReplenishN"},
-      {"start_bit": 8, "end_bit": 15, "name": "DirSwitchN"},
-      {"start_bit": 16, "end_bit": 31, "name": "AdapterTimeSyncInterval"}
+      {"start_bit": 0, "end_bit": 7, "name": "ReplenishN", "access": "R/W"},
+      {"start_bit": 8, "end_bit": 15, "name": "DirSwitchN", "access": "R/W"},
+      {"start_bit": 16, "end_bit": 31, "name": "AdapterTimeSyncInterval", "access": "R/W"}
     ]},
     {"offset": 0, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "ADP_DP_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer"},
-      {"start_bit": 8, "end_bit": 15, "name": "Capability ID"},
-      {"start_bit": 16, "end_bit": 22, "name": "Video HopID"},
-      {"start_bit": 30, "end_bit": 30, "name": "AUX Enable", "short_name": "AE"},
-      {"start_bit": 31, "end_bit": 31, "name": "Video Enable", "short_name": "VE"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer", "access": "RO"},
+      {"start_bit": 8, "end_bit": 15, "name": "Capability ID", "access": "RO"},
+      {"start_bit": 16, "end_bit": 22, "name": "Video HopID", "access": "RO"},
+      {"start_bit": 30, "end_bit": 30, "name": "AUX Enable", "short_name": "AE", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Video Enable", "short_name": "VE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 23, "end_bit": 29, "access": "Rsvd"}]},
     {"offset": 1, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "ADP_DP_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 6, "name": "AUX Tx HopID"},
-      {"start_bit": 11, "end_bit": 17, "name": "AUX Rx HopID"}
-    ]},
+      {"start_bit": 0, "end_bit": 6, "name": "AUX Tx HopID", "access": "RO"},
+      {"start_bit": 11, "end_bit": 17, "name": "AUX Rx HopID", "access": "RO"}
+    ], "unnamed": [{"start_bit": 7, "end_bit": 10, "access": "Rsvd"}, {"start_bit": 18, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 2, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "ADP_DP_CS_2", "bitfields": [
-      {"start_bit": 0, "end_bit": 2, "name": "NRD Max Lane Count", "short_name": "NRD MLC", "values": [
+      {"start_bit": 0, "end_bit": 2, "name": "NRD Max Lane Count", "short_name": "NRD MLC", "access": "R/W", "values": [
         {"name": "1 Lane", "value": 0},
         {"name": "2 Lanes", "value": 1},
         {"name": "4 Lanes", "value": 2}
       ]},
-      {"start_bit": 3, "end_bit": 3, "name": "SW Link Init", "short_name": "SWLI"},
-      {"start_bit": 6, "end_bit": 6, "name": "HPD Status"},
-      {"start_bit": 7, "end_bit": 9, "name": "NRD Max Link Rate", "short_name": "NRD MLR", "values": [
+      {"start_bit": 3, "end_bit": 3, "name": "SW Link Init", "short_name": "SWLI", "access": "R/W"},
+      {"start_bit": 6, "end_bit": 6, "name": "HPD Status", "access": "RO"},
+      {"start_bit": 7, "end_bit": 9, "name": "NRD Max Link Rate", "short_name": "NRD MLR", "access": "R/W", "values": [
         {"name": "1.62 Gbps/lane", "value": 0},
         {"name": "2.7 Gbps/lane", "value": 1},
         {"name": "5.4 Gbps/lane", "value": 2},
         {"name": "8.1 Gbps/lane", "value": 3}
       ]},
-      {"start_bit": 10, "end_bit": 10, "name": "CM Ack", "short_name": "CA"},
-      {"start_bit": 11, "end_bit": 12, "name": "Granularity", "short_name": "GR", "values": [
+      {"start_bit": 10, "end_bit": 10, "name": "CM Ack", "short_name": "CA", "access": "R/W"},
+      {"start_bit": 11, "end_bit": 12, "name": "Granularity", "short_name": "GR", "access": "R/W", "values": [
         {"name": "0.25", "value": 0},
         {"name": "0.5", "value": 1},
         {"name": "1.0", "value": 2}
       ]},
-      {"start_bit": 13, "end_bit": 15, "name": "Group_ID"},
-      {"start_bit": 16, "end_bit": 19, "name": "CM_ID"},
-      {"start_bit": 20, "end_bit": 20, "name": "CM BW Allocation Mode Support", "short_name": "CMMS"},
-      {"start_bit": 24, "end_bit": 31, "name": "Estimated BW"}
-    ]},
+      {"start_bit": 13, "end_bit": 15, "name": "Group_ID", "access": "R/W"},
+      {"start_bit": 16, "end_bit": 19, "name": "CM_ID", "access": "R/W"},
+      {"start_bit": 20, "end_bit": 20, "name": "CM BW Allocation Mode Support", "short_name": "CMMS", "access": "R/W"},
+      {"start_bit": 24, "end_bit": 31, "name": "Estimated BW", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 4, "end_bit": 5, "access": "RsvdZ"}, {"start_bit": 21, "end_bit": 23, "access": "RsvdZ"}]},
     {"offset": 3, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "ADP_DP_CS_3", "bitfields": [
-      {"start_bit": 9, "end_bit": 9, "name": "HPD Output Clear", "short_name": "HPDC"},
-      {"start_bit": 10, "end_bit": 10, "name": "HPD Output Set", "short_name": "HPDS"}
-    ]},
+      {"start_bit": 9, "end_bit": 9, "name": "HPD Output Clear", "short_name": "HPDC", "access": "R/W"},
+      {"start_bit": 10, "end_bit": 10, "name": "HPD Output Set", "short_name": "HPDS", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 0, "end_bit": 8, "access": "VD"}, {"start_bit": 11, "end_bit": 31, "access": "VD"}]},
     {"offset": 4, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "DP_LOCAL_CAP", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Protocol Adapter Version", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Protocol Adapter Version", "access": "RO", "values": [
         {"name": "Reserved for TBT3", "value": 3},
         {"name": "Version 1.0", "value": 4},
         {"name": "Version 2.0", "value": 5}
       ]},
-      {"start_bit": 4, "end_bit": 7, "name": "Maximal DPCD Rev", "values": [
+      {"start_bit": 4, "end_bit": 7, "name": "Maximal DPCD Rev", "access": "RO", "values": [
         {"name": "DPCD r1.1", "value": 0},
         {"name": "DPCD r1.2", "value": 1},
         {"name": "DPCD r1.3", "value": 2},
         {"name": "DPCD r1.4a", "value": 3}
       ]},
-      {"start_bit": 8, "end_bit": 11, "name": "8b10b Maximal Link Rate", "values": [
+      {"start_bit": 8, "end_bit": 11, "name": "8b10b Maximal Link Rate", "access": "RO", "values": [
         {"name": "1.62 Gbps/lane", "value": 0},
         {"name": "2.7 Gbps/lane", "value": 1},
         {"name": "5.4 Gbps/lane", "value": 2},
         {"name": "8.1 Gbps/lane", "value": 3}
       ]},
-      {"start_bit": 12, "end_bit": 14, "name": "Maximal Lane Count", "values": [
+      {"start_bit": 12, "end_bit": 14, "name": "Maximal Lane Count", "access": "RO", "values": [
         {"name": "1 Lane", "value": 0},
         {"name": "2 Lanes", "value": 1},
         {"name": "4 Lanes", "value": 2}
       ]},
-      {"start_bit": 15, "end_bit": 15, "name": "8b10b MST Capability"},
-      {"start_bit": 16, "end_bit": 16, "name": "Panel Replay Tunneling Optimization Support"},
-      {"start_bit": 17, "end_bit": 17, "name": "128b/132b Link Layer & 10Gbps/Lane Support"},
-      {"start_bit": 18, "end_bit": 18, "name": "20Gbps/Lane Support"},
-      {"start_bit": 19, "end_bit": 19, "name": "13.5Gbps/Lane Support"},
-      {"start_bit": 20, "end_bit": 20, "name": "ALPM Support"},
-      {"start_bit": 22, "end_bit": 22, "name": "8b10b TPS3 Capability"},
-      {"start_bit": 24, "end_bit": 24, "name": "8b10b TPS4 Capability"},
-      {"start_bit": 25, "end_bit": 25, "name": "8b10b FEC Not Supported"},
-      {"start_bit": 26, "end_bit": 26, "name": "Secondary Split Capability"},
-      {"start_bit": 27, "end_bit": 27, "name": "LTTPR Not Supported"},
-      {"start_bit": 28, "end_bit": 28, "name": "DP IN BW Allocation Mode Support"},
-      {"start_bit": 29, "end_bit": 29, "name": "DSC Not Supported"}
-    ]},
+      {"start_bit": 15, "end_bit": 15, "name": "8b10b MST Capability", "access": "RO"},
+      {"start_bit": 16, "end_bit": 16, "name": "Panel Replay Tunneling Optimization Support", "access": "RO"},
+      {"start_bit": 17, "end_bit": 17, "name": "128b/132b Link Layer & 10Gbps/Lane Support", "access": "RO"},
+      {"start_bit": 18, "end_bit": 18, "name": "20Gbps/Lane Support", "access": "RO"},
+      {"start_bit": 19, "end_bit": 19, "name": "13.5Gbps/Lane Support", "access": "RO"},
+      {"start_bit": 20, "end_bit": 20, "name": "ALPM Support", "access": "RO"},
+      {"start_bit": 22, "end_bit": 22, "name": "8b10b TPS3 Capability", "access": "RO"},
+      {"start_bit": 24, "end_bit": 24, "name": "8b10b TPS4 Capability", "access": "RO"},
+      {"start_bit": 25, "end_bit": 25, "name": "8b10b FEC Not Supported", "access": "RO"},
+      {"start_bit": 26, "end_bit": 26, "name": "Secondary Split Capability", "access": "RO"},
+      {"start_bit": 27, "end_bit": 27, "name": "LTTPR Not Supported", "access": "RO"},
+      {"start_bit": 28, "end_bit": 28, "name": "DP IN BW Allocation Mode Support", "access": "RO"},
+      {"start_bit": 29, "end_bit": 29, "name": "DSC Not Supported", "access": "RO"}
+    ], "unnamed": [{"start_bit": 21, "end_bit": 21, "access": "Rsvd"}, {"start_bit": 23, "end_bit": 23, "access": "Rsvd"}, {"start_bit": 30, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 5, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "DP_REMOTE_CAP", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Protocol Adapter Version", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Protocol Adapter Version", "access": "R/W", "values": [
         {"name": "Reserved for TBT3", "value": 3},
         {"name": "Version 1.0", "value": 4},
         {"name": "Version 2.0", "value": 5}
       ]},
-      {"start_bit": 4, "end_bit": 7, "name": "Maximal DPCD Rev", "values": [
+      {"start_bit": 4, "end_bit": 7, "name": "Maximal DPCD Rev", "access": "R/W", "values": [
         {"name": "DPCD r1.1", "value": 0},
         {"name": "DPCD r1.2", "value": 1},
         {"name": "DPCD r1.3", "value": 2},
         {"name": "DPCD r1.4a", "value": 3}
       ]},
-      {"start_bit": 8, "end_bit": 11, "name": "8b10b Maximal Link Rate", "values": [
+      {"start_bit": 8, "end_bit": 11, "name": "8b10b Maximal Link Rate", "access": "R/W", "values": [
         {"name": "1.62 Gbps/lane", "value": 0},
         {"name": "2.7 Gbps/lane", "value": 1},
         {"name": "5.4 Gbps/lane", "value": 2},
         {"name": "8.1 Gbps/lane", "value": 3}
       ]},
-      {"start_bit": 12, "end_bit": 14, "name": "Maximal Lane Count", "values": [
+      {"start_bit": 12, "end_bit": 14, "name": "Maximal Lane Count", "access": "R/W", "values": [
         {"name": "1 Lane", "value": 0},
         {"name": "2 Lanes", "value": 1},
         {"name": "4 Lanes", "value": 2}
       ]},
-      {"start_bit": 15, "end_bit": 15, "name": "8b10b MST Capability"},
-      {"start_bit": 16, "end_bit": 16, "name": "Panel Replay Tunneling Optimization Support"},
-      {"start_bit": 17, "end_bit": 17, "name": "128b/132b Link Layer & 10Gbps/Lane Support"},
-      {"start_bit": 18, "end_bit": 18, "name": "20Gbps/Lane Support"},
-      {"start_bit": 19, "end_bit": 19, "name": "13.5Gbps/Lane Support"},
-      {"start_bit": 20, "end_bit": 20, "name": "ALPM Support"},
-      {"start_bit": 22, "end_bit": 22, "name": "8b10b TPS3 Capability"},
-      {"start_bit": 24, "end_bit": 24, "name": "8b10b TPS4 Capability"},
-      {"start_bit": 25, "end_bit": 25, "name": "8b10b FEC Not Supported"},
-      {"start_bit": 26, "end_bit": 26, "name": "Secondary Split Capability"},
-      {"start_bit": 27, "end_bit": 27, "name": "LTTPR Not Supported"},
-      {"start_bit": 29, "end_bit": 29, "name": "DSC Not Supported"}
-    ]},
+      {"start_bit": 15, "end_bit": 15, "name": "8b10b MST Capability", "access": "R/W"},
+      {"start_bit": 16, "end_bit": 16, "name": "Panel Replay Tunneling Optimization Support", "access": "R/W"},
+      {"start_bit": 17, "end_bit": 17, "name": "128b/132b Link Layer & 10Gbps/Lane Support", "access": "R/W"},
+      {"start_bit": 18, "end_bit": 18, "name": "20Gbps/Lane Support", "access": "R/W"},
+      {"start_bit": 19, "end_bit": 19, "name": "13.5Gbps/Lane Support", "access": "R/W"},
+      {"start_bit": 20, "end_bit": 20, "name": "ALPM Support", "access": "R/W"},
+      {"start_bit": 22, "end_bit": 22, "name": "8b10b TPS3 Capability", "access": "R/W"},
+      {"start_bit": 24, "end_bit": 24, "name": "8b10b TPS4 Capability", "access": "R/W"},
+      {"start_bit": 25, "end_bit": 25, "name": "8b10b FEC Not Supported", "access": "R/W"},
+      {"start_bit": 26, "end_bit": 26, "name": "Secondary Split Capability", "access": "R/W"},
+      {"start_bit": 27, "end_bit": 27, "name": "LTTPR Not Supported", "access": "R/W"},
+      {"start_bit": 29, "end_bit": 29, "name": "DSC Not Supported", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 21, "end_bit": 21, "access": "RsvdZ"}, {"start_bit": 23, "end_bit": 23, "access": "VD"}, {"start_bit": 28, "end_bit": 28, "access": "RsvdZ"}, {"start_bit": 30, "end_bit": 31, "access": "RsvdZ"}]},
     {"offset": 6, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "DP_STATUS", "bitfields": [
-      {"start_bit": 0, "end_bit": 2, "name": "Lane Count"},
-      {"start_bit": 8, "end_bit": 11, "name": "Link Rate", "values": [
+      {"start_bit": 0, "end_bit": 2, "name": "Lane Count", "access": "RO"},
+      {"start_bit": 8, "end_bit": 11, "name": "Link Rate", "access": "RO", "values": [
         {"name": "1.62 Gbps/lane", "value": 0},
         {"name": "2.7 Gbps/lane", "value": 1},
         {"name": "5.4 Gbps/lane", "value": 2},
@@ -712,162 +712,162 @@
         {"name": "20.0 Gbps/lane", "value": 5},
         {"name": "13.5 Gbps/lane", "value": 6}
       ]},
-      {"start_bit": 24, "end_bit": 31, "name": "Allocated BW"}
-    ]},
+      {"start_bit": 24, "end_bit": 31, "name": "Allocated BW", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 3, "end_bit": 7, "access": "Rsvd"}, {"start_bit": 12, "end_bit": 16, "access": "Rsvd"}, {"start_bit": 17, "end_bit": 23, "access": "RsvdZ"}]},
     {"offset": 7, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "DP_COMMON_CAP", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Protocol Adapter Version", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Protocol Adapter Version", "access": "RO", "values": [
         {"name": "Reserved for TBT3", "value": 3},
         {"name": "Version 1.0", "value": 4},
         {"name": "Version 2.0", "value": 5}
       ]},
-      {"start_bit": 4, "end_bit": 7, "name": "Maximal DPCD Rev", "values": [
+      {"start_bit": 4, "end_bit": 7, "name": "Maximal DPCD Rev", "access": "RO", "values": [
         {"name": "DPCD r1.1", "value": 0},
         {"name": "DPCD r1.2", "value": 1},
         {"name": "DPCD r1.3", "value": 2},
         {"name": "DPCD r1.4a", "value": 3}
       ]},
-      {"start_bit": 8, "end_bit": 11, "name": "8b10b Maximal Link Rate", "values": [
+      {"start_bit": 8, "end_bit": 11, "name": "8b10b Maximal Link Rate", "access": "RO", "values": [
         {"name": "1.62 Gbps/lane", "value": 0},
         {"name": "2.7 Gbps/lane", "value": 1},
         {"name": "5.4 Gbps/lane", "value": 2},
         {"name": "8.1 Gbps/lane", "value": 3}
       ]},
-      {"start_bit": 12, "end_bit": 14, "name": "Maximal Lane Count", "values": [
+      {"start_bit": 12, "end_bit": 14, "name": "Maximal Lane Count", "access": "RO", "values": [
         {"name": "1 Lane", "value": 0},
         {"name": "2 Lanes", "value": 1},
         {"name": "4 Lanes", "value": 2}
       ]},
-      {"start_bit": 15, "end_bit": 15, "name": "8b10b MST Capability"},
-      {"start_bit": 16, "end_bit": 16, "name": "Panel Replay Tunneling Optimization Support"},
-      {"start_bit": 17, "end_bit": 17, "name": "128b/132b Link Layer & 10Gbps/Lane Support"},
-      {"start_bit": 18, "end_bit": 18, "name": "20Gbps/Lane Support"},
-      {"start_bit": 19, "end_bit": 19, "name": "13.5Gbps/Lane Support"},
-      {"start_bit": 20, "end_bit": 20, "name": "ALPM Support"},
-      {"start_bit": 22, "end_bit": 22, "name": "8b10b TPS3 Capability"},
-      {"start_bit": 24, "end_bit": 24, "name": "8b10b TPS4 Capability"},
-      {"start_bit": 25, "end_bit": 25, "name": "8b10b FEC Not Supported"},
-      {"start_bit": 26, "end_bit": 26, "name": "Secondary Split Capability"},
-      {"start_bit": 27, "end_bit": 27, "name": "LTTPR Not Supported"},
-      {"start_bit": 29, "end_bit": 29, "name": "DSC Not Supported"},
-      {"start_bit": 31, "end_bit": 31, "name": "DPRX Capabilities Read Done"}
-    ]},
+      {"start_bit": 15, "end_bit": 15, "name": "8b10b MST Capability", "access": "RO"},
+      {"start_bit": 16, "end_bit": 16, "name": "Panel Replay Tunneling Optimization Support", "access": "RO"},
+      {"start_bit": 17, "end_bit": 17, "name": "128b/132b Link Layer & 10Gbps/Lane Support", "access": "RO"},
+      {"start_bit": 18, "end_bit": 18, "name": "20Gbps/Lane Support", "access": "RO"},
+      {"start_bit": 19, "end_bit": 19, "name": "13.5Gbps/Lane Support", "access": "RO"},
+      {"start_bit": 20, "end_bit": 20, "name": "ALPM Support", "access": "RO"},
+      {"start_bit": 22, "end_bit": 22, "name": "8b10b TPS3 Capability", "access": "RO"},
+      {"start_bit": 24, "end_bit": 24, "name": "8b10b TPS4 Capability", "access": "RO"},
+      {"start_bit": 25, "end_bit": 25, "name": "8b10b FEC Not Supported", "access": "RO"},
+      {"start_bit": 26, "end_bit": 26, "name": "Secondary Split Capability", "access": "RO"},
+      {"start_bit": 27, "end_bit": 27, "name": "LTTPR Not Supported", "access": "RO"},
+      {"start_bit": 29, "end_bit": 29, "name": "DSC Not Supported", "access": "RO"},
+      {"start_bit": 31, "end_bit": 31, "name": "DPRX Capabilities Read Done", "access": "RO"}
+    ], "unnamed": [{"start_bit": 21, "end_bit": 21, "access": "Rsvd"}, {"start_bit": 23, "end_bit": 23, "access": "VD"}, {"start_bit": 28, "end_bit": 28, "access": "Rsvd"}, {"start_bit": 30, "end_bit": 30, "access": "Rsvd"}]},
     {"offset": 8, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "ADP_DP_CS_8", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Requested BW"},
-      {"start_bit": 30, "end_bit": 30, "name": "DPTX BW Allocation Mode Enable", "short_name": "DPME"},
-      {"start_bit": 31, "end_bit": 31, "name": "DPTX Req", "short_name": "DR"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Requested BW", "access": "RO"},
+      {"start_bit": 30, "end_bit": 30, "name": "DPTX BW Allocation Mode Enable", "short_name": "DPME", "access": "RO"},
+      {"start_bit": 31, "end_bit": 31, "name": "DPTX Req", "short_name": "DR", "access": "RO"}
+    ], "unnamed": [{"start_bit": 8, "end_bit": 29, "access": "Rsvd"}]},
     {"offset": 9, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "ADP_DP_CS_9", "bitfields": [
-      {"start_bit": 0, "end_bit": 0, "name": "Discovery Success", "short_name": "DS"},
-      {"start_bit": 1, "end_bit": 1, "name": "Discovery Failure", "short_name": "DF"},
-      {"start_bit": 2, "end_bit": 2, "name": "Grant Extended Delay", "short_name": "GED"}
-    ]},
+      {"start_bit": 0, "end_bit": 0, "name": "Discovery Success", "short_name": "DS", "access": "RO"},
+      {"start_bit": 1, "end_bit": 1, "name": "Discovery Failure", "short_name": "DF", "access": "RO"},
+      {"start_bit": 2, "end_bit": 2, "name": "Grant Extended Delay", "short_name": "GED", "access": "RO"}
+    ], "unnamed": [{"start_bit": 3, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 10, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "ADP_DP_CS_10", "bitfields": [
-      {"start_bit": 0, "end_bit": 23, "name": "DPTX IEEE_OUI"},
-      {"start_bit": 24, "end_bit": 27, "name": "DPTX Port Number"},
-      {"start_bit": 28, "end_bit": 30, "name": "DPTX_Unique_ID"}
-    ]},
+      {"start_bit": 0, "end_bit": 23, "name": "DPTX IEEE_OUI", "access": "RO"},
+      {"start_bit": 24, "end_bit": 27, "name": "DPTX Port Number", "access": "RO"},
+      {"start_bit": 28, "end_bit": 30, "name": "DPTX_Unique_ID", "access": "RO"}
+    ], "unnamed": [{"start_bit": 31, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 11, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "ADP_DP_CS_11", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "DPTX Device Identification String LSB"}
+      {"start_bit": 0, "end_bit": 31, "name": "DPTX Device Identification String LSB", "access": "RO"}
     ]},
     {"offset": 12, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "ADP_DP_CS_12", "bitfields": [
-      {"start_bit": 0, "end_bit": 15, "name": "DPTX Device Identification String MSB"}
-    ]},
+      {"start_bit": 0, "end_bit": 15, "name": "DPTX Device Identification String MSB", "access": "RO"}
+    ], "unnamed": [{"start_bit": 16, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 13, "cap_id": 4, "adapter_type": ["DisplayPort IN"], "name": "ADP_DP_CS_13", "bitfields": [
-      {"start_bit": 0, "end_bit": 0, "name": "DPTX Discovery Mode", "short_name": "DDM"},
-      {"start_bit": 1, "end_bit": 6, "name": "CL1 Exit Time"}
-    ]},
+      {"start_bit": 0, "end_bit": 0, "name": "DPTX Discovery Mode", "short_name": "DDM", "access": "R/W"},
+      {"start_bit": 1, "end_bit": 6, "name": "CL1 Exit Time", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 7, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 0, "cap_id": 4, "adapter_type": ["DisplayPort OUT"], "name": "ADP_DP_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer"},
-      {"start_bit": 8, "end_bit": 15, "name": "Capability ID"},
-      {"start_bit": 16, "end_bit": 22, "name": "Video HopID"},
-      {"start_bit": 30, "end_bit": 30, "name": "AUX Enable", "short_name": "AE"},
-      {"start_bit": 31, "end_bit": 31, "name": "Video Enable", "short_name": "VE"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer", "access": "RO"},
+      {"start_bit": 8, "end_bit": 15, "name": "Capability ID", "access": "RO"},
+      {"start_bit": 16, "end_bit": 22, "name": "Video HopID", "access": "RO"},
+      {"start_bit": 30, "end_bit": 30, "name": "AUX Enable", "short_name": "AE", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Video Enable", "short_name": "VE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 23, "end_bit": 29, "access": "Rsvd"}]},
     {"offset": 1, "cap_id": 4, "adapter_type": ["DisplayPort OUT"], "name": "ADP_DP_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 6, "name": "AUX Tx HopID"},
-      {"start_bit": 11, "end_bit": 17, "name": "AUX Rx HopID"}
-    ]},
+      {"start_bit": 0, "end_bit": 6, "name": "AUX Tx HopID", "access": "RO"},
+      {"start_bit": 11, "end_bit": 17, "name": "AUX Rx HopID", "access": "RO"}
+    ], "unnamed": [{"start_bit": 7, "end_bit": 10, "access": "Rsvd"}, {"start_bit": 18, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 2, "cap_id": 4, "adapter_type": ["DisplayPort OUT"], "name": "ADP_DP_CS_2", "bitfields": [
-      {"start_bit": 3, "end_bit": 3, "name": "SW Link Init", "short_name": "SWLI"},
-      {"start_bit": 6, "end_bit": 6, "name": "HPD Status"},
-      {"start_bit": 8, "end_bit": 23, "name": "Maximum Accumulation Cycles"}
-    ]},
-    {"offset": 3, "cap_id": 4, "adapter_type": ["DisplayPort OUT"], "name": "ADP_DP_CS_3"},
+      {"start_bit": 3, "end_bit": 3, "name": "SW Link Init", "short_name": "SWLI", "access": "R/W"},
+      {"start_bit": 6, "end_bit": 6, "name": "HPD Status", "access": "RO"},
+      {"start_bit": 8, "end_bit": 23, "name": "Maximum Accumulation Cycles", "access": "RO"}
+    ], "unnamed": [{"start_bit": 0, "end_bit": 2, "access": "Rsvd"}, {"start_bit": 4, "end_bit": 5, "access": "Rsvd"}, {"start_bit": 7, "end_bit": 7, "access": "Rsvd"}, {"start_bit": 24, "end_bit": 31, "access": "Rsvd"}]},
+    {"offset": 3, "cap_id": 4, "adapter_type": ["DisplayPort OUT"], "name": "ADP_DP_CS_3", "unnamed": [{"start_bit": 0, "end_bit": 31, "access": "VD"}]},
     {"offset": 4, "cap_id": 4, "adapter_type": ["DisplayPort OUT"], "name": "DP_LOCAL_CAP", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Protocol Adapter Version", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Protocol Adapter Version", "access": "RO", "values": [
         {"name": "Reserved for TBT3", "value": 3},
         {"name": "Version 1.0", "value": 4},
         {"name": "Version 2.0", "value": 5}
       ]},
-      {"start_bit": 4, "end_bit": 7, "name": "Maximal DPCD Rev", "values": [
+      {"start_bit": 4, "end_bit": 7, "name": "Maximal DPCD Rev", "access": "RO", "values": [
         {"name": "DPCD r1.1", "value": 0},
         {"name": "DPCD r1.2", "value": 1},
         {"name": "DPCD r1.3", "value": 2},
         {"name": "DPCD r1.4a", "value": 3}
       ]},
-      {"start_bit": 8, "end_bit": 11, "name": "8b10b Maximal Link Rate", "values": [
+      {"start_bit": 8, "end_bit": 11, "name": "8b10b Maximal Link Rate", "access": "RO", "values": [
         {"name": "1.62 Gbps/lane", "value": 0},
         {"name": "2.7 Gbps/lane", "value": 1},
         {"name": "5.4 Gbps/lane", "value": 2},
         {"name": "8.1 Gbps/lane", "value": 3}
       ]},
-      {"start_bit": 12, "end_bit": 14, "name": "Maximal Lane Count", "values": [
+      {"start_bit": 12, "end_bit": 14, "name": "Maximal Lane Count", "access": "RO", "values": [
         {"name": "1 Lane", "value": 0},
         {"name": "2 Lanes", "value": 1},
         {"name": "4 Lanes", "value": 2}
       ]},
-      {"start_bit": 15, "end_bit": 15, "name": "8b10b MST Capability"},
-      {"start_bit": 16, "end_bit": 16, "name": "Panel Replay Tunneling Optimization Support"},
-      {"start_bit": 17, "end_bit": 17, "name": "128b/132b Link Layer & 10Gbps/Lane Support"},
-      {"start_bit": 18, "end_bit": 18, "name": "20Gbps/Lane Support"},
-      {"start_bit": 19, "end_bit": 19, "name": "13.5Gbps/Lane Support"},
-      {"start_bit": 20, "end_bit": 20, "name": "ALPM Support"},
-      {"start_bit": 22, "end_bit": 22, "name": "8b10b TPS3 Capability"},
-      {"start_bit": 24, "end_bit": 24, "name": "8b10b TPS4 Capability"},
-      {"start_bit": 25, "end_bit": 25, "name": "8b10b FEC Not Supported"},
-      {"start_bit": 26, "end_bit": 26, "name": "Secondary Split Capability"},
-      {"start_bit": 27, "end_bit": 27, "name": "LTTPR Not Supported"},
-      {"start_bit": 29, "end_bit": 29, "name": "DSC Not Supported"}
-    ]},
+      {"start_bit": 15, "end_bit": 15, "name": "8b10b MST Capability", "access": "RO"},
+      {"start_bit": 16, "end_bit": 16, "name": "Panel Replay Tunneling Optimization Support", "access": "RO"},
+      {"start_bit": 17, "end_bit": 17, "name": "128b/132b Link Layer & 10Gbps/Lane Support", "access": "RO"},
+      {"start_bit": 18, "end_bit": 18, "name": "20Gbps/Lane Support", "access": "RO"},
+      {"start_bit": 19, "end_bit": 19, "name": "13.5Gbps/Lane Support", "access": "RO"},
+      {"start_bit": 20, "end_bit": 20, "name": "ALPM Support", "access": "RO"},
+      {"start_bit": 22, "end_bit": 22, "name": "8b10b TPS3 Capability", "access": "RO"},
+      {"start_bit": 24, "end_bit": 24, "name": "8b10b TPS4 Capability", "access": "RO"},
+      {"start_bit": 25, "end_bit": 25, "name": "8b10b FEC Not Supported", "access": "RO"},
+      {"start_bit": 26, "end_bit": 26, "name": "Secondary Split Capability", "access": "RO"},
+      {"start_bit": 27, "end_bit": 27, "name": "LTTPR Not Supported", "access": "RO"},
+      {"start_bit": 29, "end_bit": 29, "name": "DSC Not Supported", "access": "RO"}
+    ], "unnamed": [{"start_bit": 21, "end_bit": 21, "access": "Rsvd"}, {"start_bit": 23, "end_bit": 23, "access": "Rsvd"}, {"start_bit": 28, "end_bit": 28, "access": "Rsvd"}, {"start_bit": 30, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 5, "cap_id": 4, "adapter_type": ["DisplayPort OUT"], "name": "DP_REMOTE_CAP", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Protocol Adapter Version", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Protocol Adapter Version", "access": "R/W", "values": [
         {"name": "Reserved for TBT3", "value": 3},
         {"name": "Version 1.0", "value": 4},
         {"name": "Version 2.0", "value": 5}
       ]},
-      {"start_bit": 4, "end_bit": 7, "name": "Maximal DPCD Rev", "values": [
+      {"start_bit": 4, "end_bit": 7, "name": "Maximal DPCD Rev", "access": "R/W", "values": [
         {"name": "DPCD r1.1", "value": 0},
         {"name": "DPCD r1.2", "value": 1},
         {"name": "DPCD r1.3", "value": 2},
         {"name": "DPCD r1.4a", "value": 3}
       ]},
-      {"start_bit": 8, "end_bit": 11, "name": "8b10b Maximal Link Rate", "values": [
+      {"start_bit": 8, "end_bit": 11, "name": "8b10b Maximal Link Rate", "access": "R/W", "values": [
         {"name": "1.62 Gbps/lane", "value": 0},
         {"name": "2.7 Gbps/lane", "value": 1},
         {"name": "5.4 Gbps/lane", "value": 2},
         {"name": "8.1 Gbps/lane", "value": 3}
       ]},
-      {"start_bit": 12, "end_bit": 14, "name": "Maximal Lane Count", "values": [
+      {"start_bit": 12, "end_bit": 14, "name": "Maximal Lane Count", "access": "R/W", "values": [
         {"name": "1 Lane", "value": 0},
         {"name": "2 Lanes", "value": 1},
         {"name": "4 Lanes", "value": 2}
       ]},
-      {"start_bit": 15, "end_bit": 15, "name": "8b10b MST Capability"},
-      {"start_bit": 16, "end_bit": 16, "name": "Panel Replay Tunneling Optimization Support"},
-      {"start_bit": 17, "end_bit": 17, "name": "128b/132b Link Layer & 10Gbps/Lane Support"},
-      {"start_bit": 18, "end_bit": 18, "name": "20Gbps/Lane Support"},
-      {"start_bit": 19, "end_bit": 19, "name": "13.5Gbps/Lane Support"},
-      {"start_bit": 20, "end_bit": 20, "name": "ALPM Support"},
-      {"start_bit": 22, "end_bit": 22, "name": "8b10b TPS3 Capability"},
-      {"start_bit": 24, "end_bit": 24, "name": "8b10b TPS4 Capability"},
-      {"start_bit": 25, "end_bit": 25, "name": "8b10b FEC Not Supported"},
-      {"start_bit": 26, "end_bit": 26, "name": "Secondary Split Capability"},
-      {"start_bit": 27, "end_bit": 27, "name": "LTTPR Not Supported"},
-      {"start_bit": 29, "end_bit": 29, "name": "DSC Not Supported"}
-    ]},
+      {"start_bit": 15, "end_bit": 15, "name": "8b10b MST Capability", "access": "R/W"},
+      {"start_bit": 16, "end_bit": 16, "name": "Panel Replay Tunneling Optimization Support", "access": "R/W"},
+      {"start_bit": 17, "end_bit": 17, "name": "128b/132b Link Layer & 10Gbps/Lane Support", "access": "R/W"},
+      {"start_bit": 18, "end_bit": 18, "name": "20Gbps/Lane Support", "access": "R/W"},
+      {"start_bit": 19, "end_bit": 19, "name": "13.5Gbps/Lane Support", "access": "R/W"},
+      {"start_bit": 20, "end_bit": 20, "name": "ALPM Support", "access": "R/W"},
+      {"start_bit": 22, "end_bit": 22, "name": "8b10b TPS3 Capability", "access": "R/W"},
+      {"start_bit": 24, "end_bit": 24, "name": "8b10b TPS4 Capability", "access": "R/W"},
+      {"start_bit": 25, "end_bit": 25, "name": "8b10b FEC Not Supported", "access": "R/W"},
+      {"start_bit": 26, "end_bit": 26, "name": "Secondary Split Capability", "access": "R/W"},
+      {"start_bit": 27, "end_bit": 27, "name": "LTTPR Not Supported", "access": "R/W"},
+      {"start_bit": 29, "end_bit": 29, "name": "DSC Not Supported", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 21, "end_bit": 21, "access": "RsvdZ"}, {"start_bit": 23, "end_bit": 23, "access": "VD"}, {"start_bit": 28, "end_bit": 28, "access": "RsvdZ"}, {"start_bit": 30, "end_bit": 31, "access": "RsvdZ"}]},
     {"offset": 6, "cap_id": 4, "adapter_type": ["DisplayPort OUT"], "name": "DP_STATUS_CTRL", "bitfields": [
-      {"start_bit": 0, "end_bit": 2, "name": "Lane Count"},
-      {"start_bit": 8, "end_bit": 11, "name": "Link Rate", "values": [
+      {"start_bit": 0, "end_bit": 2, "name": "Lane Count", "access": "RO"},
+      {"start_bit": 8, "end_bit": 11, "name": "Link Rate", "access": "RO", "values": [
         {"name": "1.62 Gbps/lane", "value": 0},
         {"name": "2.7 Gbps/lane", "value": 1},
         {"name": "5.4 Gbps/lane", "value": 2},
@@ -876,54 +876,54 @@
         {"name": "20.0 Gbps/lane", "value": 5},
         {"name": "13.5 Gbps/lane", "value": 6}
       ]},
-      {"start_bit": 25, "end_bit": 25, "name": "CM Handshake", "short_name": "CMHS"},
-      {"start_bit": 26, "end_bit": 26, "name": "DP IN Adapter USB4 Flag", "short_name": "UF"}
-    ]},
+      {"start_bit": 25, "end_bit": 25, "name": "CM Handshake", "short_name": "CMHS", "access": "R/W"},
+      {"start_bit": 26, "end_bit": 26, "name": "DP IN Adapter USB4 Flag", "short_name": "UF", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 3, "end_bit": 7, "access": "Rsvd"}, {"start_bit": 12, "end_bit": 16, "access": "Rsvd"}, {"start_bit": 17, "end_bit": 24, "access": "RsvdZ"}, {"start_bit": 27, "end_bit": 31, "access": "RsvdZ"}]},
     {"offset": 7, "cap_id": 4, "adapter_type": ["DisplayPort OUT"], "name": "DP_COMMON_CAP", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Protocol Adapter Version", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Protocol Adapter Version", "access": "RO", "values": [
         {"name": "Reserved for TBT3", "value": 3},
         {"name": "Version 1.0", "value": 4},
         {"name": "Version 2.0", "value": 5}
       ]},
-      {"start_bit": 4, "end_bit": 7, "name": "Maximal DPCD Rev", "values": [
+      {"start_bit": 4, "end_bit": 7, "name": "Maximal DPCD Rev", "access": "RO", "values": [
         {"name": "DPCD r1.1", "value": 0},
         {"name": "DPCD r1.2", "value": 1},
         {"name": "DPCD r1.3", "value": 2},
         {"name": "DPCD r1.4a", "value": 3}
       ]},
-      {"start_bit": 8, "end_bit": 11, "name": "8b10b Maximal Link Rate", "values": [
+      {"start_bit": 8, "end_bit": 11, "name": "8b10b Maximal Link Rate", "access": "RO", "values": [
         {"name": "1.62 Gbps/lane", "value": 0},
         {"name": "2.7 Gbps/lane", "value": 1},
         {"name": "5.4 Gbps/lane", "value": 2},
         {"name": "8.1 Gbps/lane", "value": 3}
       ]},
-      {"start_bit": 12, "end_bit": 14, "name": "Maximal Lane Count", "values": [
+      {"start_bit": 12, "end_bit": 14, "name": "Maximal Lane Count", "access": "RO", "values": [
         {"name": "1 Lane", "value": 0},
         {"name": "2 Lanes", "value": 1},
         {"name": "4 Lanes", "value": 2}
       ]},
-      {"start_bit": 15, "end_bit": 15, "name": "8b10b MST Capability"},
-      {"start_bit": 16, "end_bit": 16, "name": "Panel Replay Tunneling Optimization Support"},
-      {"start_bit": 17, "end_bit": 17, "name": "128b/132b Link Layer & 10Gbps/Lane Support"},
-      {"start_bit": 18, "end_bit": 18, "name": "20Gbps/Lane Support"},
-      {"start_bit": 19, "end_bit": 19, "name": "13.5Gbps/Lane Support"},
-      {"start_bit": 20, "end_bit": 20, "name": "ALPM Support"},
-      {"start_bit": 22, "end_bit": 22, "name": "8b10b TPS3 Capability"},
-      {"start_bit": 24, "end_bit": 24, "name": "8b10b TPS4 Capability"},
-      {"start_bit": 25, "end_bit": 25, "name": "8b10b FEC Not Supported"},
-      {"start_bit": 26, "end_bit": 26, "name": "Secondary Split Capability"},
-      {"start_bit": 27, "end_bit": 27, "name": "LTTPR Not Supported"},
-      {"start_bit": 29, "end_bit": 29, "name": "DSC Not Supported"}
-    ]},
-    {"offset": 8, "cap_id": 4, "adapter_type": ["DisplayPort OUT"], "name": "ADP_DP_CS_8"},
+      {"start_bit": 15, "end_bit": 15, "name": "8b10b MST Capability", "access": "RO"},
+      {"start_bit": 16, "end_bit": 16, "name": "Panel Replay Tunneling Optimization Support", "access": "RO"},
+      {"start_bit": 17, "end_bit": 17, "name": "128b/132b Link Layer & 10Gbps/Lane Support", "access": "RO"},
+      {"start_bit": 18, "end_bit": 18, "name": "20Gbps/Lane Support", "access": "RO"},
+      {"start_bit": 19, "end_bit": 19, "name": "13.5Gbps/Lane Support", "access": "RO"},
+      {"start_bit": 20, "end_bit": 20, "name": "ALPM Support", "access": "RO"},
+      {"start_bit": 22, "end_bit": 22, "name": "8b10b TPS3 Capability", "access": "RO"},
+      {"start_bit": 24, "end_bit": 24, "name": "8b10b TPS4 Capability", "access": "RO"},
+      {"start_bit": 25, "end_bit": 25, "name": "8b10b FEC Not Supported", "access": "RO"},
+      {"start_bit": 26, "end_bit": 26, "name": "Secondary Split Capability", "access": "RO"},
+      {"start_bit": 27, "end_bit": 27, "name": "LTTPR Not Supported", "access": "RO"},
+      {"start_bit": 29, "end_bit": 29, "name": "DSC Not Supported", "access": "RO"}
+    ], "unnamed": [{"start_bit": 21, "end_bit": 21, "access": "Rsvd"}, {"start_bit": 23, "end_bit": 23, "access": "VD"}, {"start_bit": 28, "end_bit": 28, "access": "Rsvd"}, {"start_bit": 30, "end_bit": 31, "access": "Rsvd"}]},
+    {"offset": 8, "cap_id": 4, "adapter_type": ["DisplayPort OUT"], "name": "ADP_DP_CS_8", "unnamed": [{"start_bit": 0, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 0, "cap_id": 4, "adapter_type": ["PCIe Down", "PCIe Up"], "name": "ADP_PCIE_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer"},
-      {"start_bit": 8, "end_bit": 15, "name": "Capability ID"},
-      {"start_bit": 16, "end_bit": 16, "name": "Link"},
-      {"start_bit": 17, "end_bit": 17, "name": "TX EI"},
-      {"start_bit": 18, "end_bit": 18, "name": "RX EI"},
-      {"start_bit": 19, "end_bit": 19, "name": "RST"},
-      {"start_bit": 25, "end_bit": 28, "name": "LTSSM", "values": [
+      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer", "access": "RO"},
+      {"start_bit": 8, "end_bit": 15, "name": "Capability ID", "access": "RO"},
+      {"start_bit": 16, "end_bit": 16, "name": "Link", "access": "RO"},
+      {"start_bit": 17, "end_bit": 17, "name": "TX EI", "access": "RO"},
+      {"start_bit": 18, "end_bit": 18, "name": "RX EI", "access": "RO"},
+      {"start_bit": 19, "end_bit": 19, "name": "RST", "access": "RO"},
+      {"start_bit": 25, "end_bit": 28, "name": "LTSSM", "access": "RO", "values": [
         {"name": "Detect state", "value": 0},
         {"name": "Polling state", "value": 1},
         {"name": "Configuration state", "value": 2},
@@ -936,34 +936,34 @@
         {"name": "Disabled state", "value": 9},
         {"name": "Hot Reset state", "value": 10}
       ]},
-      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE"}
-    ]},
+      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 20, "end_bit": 24, "access": "VD"}, {"start_bit": 29, "end_bit": 30, "access": "VD"}]},
     {"offset": 1, "cap_id": 4, "adapter_type": ["PCIe Down", "PCIe Up"], "name": "ADP_PCIE_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 0, "name": "Extended Encapsulation", "short_name": "EE"}
-    ]},
+      {"start_bit": 0, "end_bit": 0, "name": "Extended Encapsulation", "short_name": "EE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 1, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 0, "cap_id": 4, "adapter_type": ["USB 3 Down", "USB 3 Up"], "name": "ADP_USB3_GX_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer"},
-      {"start_bit": 8, "end_bit": 15, "name": "Capability ID"},
-      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V"},
-      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer", "access": "RO"},
+      {"start_bit": 8, "end_bit": 15, "name": "Capability ID", "access": "RO"},
+      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 16, "end_bit": 29, "access": "Rsvd"}]},
     {"offset": 1, "cap_id": 4, "adapter_type": ["USB 3 Down", "USB 3 Up"], "name": "ADP_USB3_GX_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 11, "name": "Consumed Upstream Bandwidth"},
-      {"start_bit": 12, "end_bit": 23, "name": "Consumed Downstream Bandwidth"},
-      {"start_bit": 31, "end_bit": 31, "name": "Host Controller Ack", "short_name": "HCA"}
-    ]},
+      {"start_bit": 0, "end_bit": 11, "name": "Consumed Upstream Bandwidth", "access": "RO"},
+      {"start_bit": 12, "end_bit": 23, "name": "Consumed Downstream Bandwidth", "access": "RO"},
+      {"start_bit": 31, "end_bit": 31, "name": "Host Controller Ack", "short_name": "HCA", "access": "RO"}
+    ], "unnamed": [{"start_bit": 24, "end_bit": 30, "access": "Rsvd"}]},
     {"offset": 2, "cap_id": 4, "adapter_type": ["USB 3 Down", "USB 3 Up"], "name": "ADP_USB3_GX_CS_2", "bitfields": [
-      {"start_bit": 0, "end_bit": 11, "name": "Allocated Upstream Bandwidth"},
-      {"start_bit": 12, "end_bit": 23, "name": "Allocated Downstream Bandwidth"},
-      {"start_bit": 31, "end_bit": 31, "name": "Connection Manager Request", "short_name": "CMR"}
-    ]},
+      {"start_bit": 0, "end_bit": 11, "name": "Allocated Upstream Bandwidth", "access": "R/W"},
+      {"start_bit": 12, "end_bit": 23, "name": "Allocated Downstream Bandwidth", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Connection Manager Request", "short_name": "CMR", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 24, "end_bit": 30, "access": "Rsvd"}]},
     {"offset": 3, "cap_id": 4, "adapter_type": ["USB 3 Down", "USB 3 Up"], "name": "ADP_USB3_GX_CS_3", "bitfields": [
-      {"start_bit": 0, "end_bit": 5, "name": "Scale"}
-    ]},
+      {"start_bit": 0, "end_bit": 5, "name": "Scale", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 6, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 4, "cap_id": 4, "adapter_type": ["USB 3 Down", "USB 3 Up"], "name": "ADP_USB3_GX_CS_4", "bitfields": [
-      {"start_bit": 0, "end_bit": 6, "name": "Actual Link Rate"},
-      {"start_bit": 7, "end_bit": 7, "name": "USB3 Link Valid", "short_name": "ULV"},
-      {"start_bit": 8, "end_bit": 11, "name": "Port Link State", "short_name": "PLS", "values": [
+      {"start_bit": 0, "end_bit": 6, "name": "Actual Link Rate", "access": "RO"},
+      {"start_bit": 7, "end_bit": 7, "name": "USB3 Link Valid", "short_name": "ULV", "access": "RO"},
+      {"start_bit": 8, "end_bit": 11, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
         {"name": "U3 state", "value": 3},
@@ -975,19 +975,19 @@
         {"name": "Hot Reset state", "value": 9},
         {"name": "Resume state", "value": 15}
       ]},
-      {"start_bit": 12, "end_bit": 18, "name": "Maximum Supported Link Rate"}
-    ]},
+      {"start_bit": 12, "end_bit": 18, "name": "Maximum Supported Link Rate", "access": "RO"}
+    ], "unnamed": [{"start_bit": 19, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 0, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer"},
-      {"start_bit": 8, "end_bit": 15, "name": "Capability ID"},
-      {"start_bit": 16, "end_bit": 22, "name": "Gen T Port Count"},
-      {"start_bit": 23, "end_bit": 23, "name": "Gen X Adapter Coupled", "short_name": "XAG"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer", "access": "RO"},
+      {"start_bit": 8, "end_bit": 15, "name": "Capability ID", "access": "RO"},
+      {"start_bit": 16, "end_bit": 22, "name": "Gen T Port Count", "access": "RO"},
+      {"start_bit": 23, "end_bit": 23, "name": "Gen X Adapter Coupled", "short_name": "XAG", "access": "RO"}
+    ], "unnamed": [{"start_bit": 24, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 1, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_CS_1", "bitfields": [
       {"start_bit": 0, "end_bit": 7, "name": "Bundle Weight"}
     ]},
     {"offset": 2, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
         {"name": "U3 state", "value": 3},
@@ -995,42 +995,42 @@
         {"name": "Disconnect state", "value": 5},
         {"name": "Error state", "value": 6}
       ]},
-      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "values": [
+      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "values": [
+      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index"},
-      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number"}
-    ]},
+      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
+      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
+    ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 3, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "values": [
+      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 3, "end_bit": 4, "name": "Active Rx Link Rate", "values": [
+      {"start_bit": 3, "end_bit": 5, "name": "Active Rx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA"},
-      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2"},
-      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE"},
-      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V"},
-      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE"}
-    ]},
+      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA", "access": "R/W"},
+      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2", "access": "R/W"},
+      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE", "access": "R/W"},
+      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 9, "end_bit": 29, "access": "Rsvd"}]},
     {"offset": 4, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
         {"name": "U3 state", "value": 3},
@@ -1038,42 +1038,42 @@
         {"name": "Disconnect state", "value": 5},
         {"name": "Error state", "value": 6}
       ]},
-      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "values": [
+      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "values": [
+      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index"},
-      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number"}
-    ]},
+      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
+      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
+    ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 5, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "values": [
+      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 3, "end_bit": 4, "name": "Active Rx Link Rate", "values": [
+      {"start_bit": 3, "end_bit": 5, "name": "Active Rx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA"},
-      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2"},
-      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE"},
-      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V"},
-      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE"}
-    ]},
+      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA", "access": "R/W"},
+      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2", "access": "R/W"},
+      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE", "access": "R/W"},
+      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 9, "end_bit": 29, "access": "Rsvd"}]},
     {"offset": 6, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
         {"name": "U3 state", "value": 3},
@@ -1081,42 +1081,42 @@
         {"name": "Disconnect state", "value": 5},
         {"name": "Error state", "value": 6}
       ]},
-      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "values": [
+      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "values": [
+      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index"},
-      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number"}
-    ]},
+      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
+      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
+    ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 7, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "values": [
+      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 3, "end_bit": 4, "name": "Active Rx Link Rate", "values": [
+      {"start_bit": 3, "end_bit": 5, "name": "Active Rx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA"},
-      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2"},
-      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE"},
-      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V"},
-      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE"}
-    ]},
+      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA", "access": "R/W"},
+      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2", "access": "R/W"},
+      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE", "access": "R/W"},
+      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 9, "end_bit": 29, "access": "Rsvd"}]},
     {"offset": 8, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
         {"name": "U3 state", "value": 3},
@@ -1124,42 +1124,42 @@
         {"name": "Disconnect state", "value": 5},
         {"name": "Error state", "value": 6}
       ]},
-      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "values": [
+      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "values": [
+      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index"},
-      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number"}
-    ]},
+      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
+      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
+    ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 9, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "values": [
+      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 3, "end_bit": 4, "name": "Active Rx Link Rate", "values": [
+      {"start_bit": 3, "end_bit": 5, "name": "Active Rx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA"},
-      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2"},
-      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE"},
-      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V"},
-      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE"}
-    ]},
+      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA", "access": "R/W"},
+      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2", "access": "R/W"},
+      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE", "access": "R/W"},
+      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 9, "end_bit": 29, "access": "Rsvd"}]},
     {"offset": 10, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
         {"name": "U3 state", "value": 3},
@@ -1167,42 +1167,42 @@
         {"name": "Disconnect state", "value": 5},
         {"name": "Error state", "value": 6}
       ]},
-      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "values": [
+      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "values": [
+      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index"},
-      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number"}
-    ]},
+      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
+      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
+    ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 11, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "values": [
+      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 3, "end_bit": 4, "name": "Active Rx Link Rate", "values": [
+      {"start_bit": 3, "end_bit": 5, "name": "Active Rx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA"},
-      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2"},
-      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE"},
-      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V"},
-      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE"}
-    ]},
+      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA", "access": "R/W"},
+      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2", "access": "R/W"},
+      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE", "access": "R/W"},
+      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 9, "end_bit": 29, "access": "Rsvd"}]},
     {"offset": 12, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
         {"name": "U3 state", "value": 3},
@@ -1210,42 +1210,42 @@
         {"name": "Disconnect state", "value": 5},
         {"name": "Error state", "value": 6}
       ]},
-      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "values": [
+      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "values": [
+      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index"},
-      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number"}
-    ]},
+      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
+      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
+    ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 13, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "values": [
+      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 3, "end_bit": 4, "name": "Active Rx Link Rate", "values": [
+      {"start_bit": 3, "end_bit": 5, "name": "Active Rx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA"},
-      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2"},
-      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE"},
-      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V"},
-      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE"}
-    ]},
+      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA", "access": "R/W"},
+      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2", "access": "R/W"},
+      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE", "access": "R/W"},
+      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 9, "end_bit": 29, "access": "Rsvd"}]},
     {"offset": 14, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "values": [
+      {"start_bit": 0, "end_bit": 3, "name": "Port Link State", "short_name": "PLS", "access": "RO", "values": [
         {"name": "U0 state", "value": 0},
         {"name": "U2 state", "value": 2},
         {"name": "U3 state", "value": 3},
@@ -1253,133 +1253,133 @@
         {"name": "Disconnect state", "value": 5},
         {"name": "Error state", "value": 6}
       ]},
-      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "values": [
+      {"start_bit": 4, "end_bit": 6, "name": "Maximum Tx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "values": [
+      {"start_bit": 7, "end_bit": 9, "name": "Maximum Rx Supported Link Rate", "access": "RO", "values": [
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index"},
-      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number"}
-    ]},
+      {"start_bit": 10, "end_bit": 13, "name": "USB3 Host Controller Index", "access": "RO"},
+      {"start_bit": 14, "end_bit": 21, "name": "Gen T Port Number", "access": "RO"}
+    ], "unnamed": [{"start_bit": 22, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 15, "cap_id": 4, "adapter_type": ["USB 3 Gen T Down", "USB 3 Gen T Up"], "name": "ADP_USB3_GT_PORT_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "values": [
+      {"start_bit": 0, "end_bit": 2, "name": "Active Tx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 3, "end_bit": 4, "name": "Active Rx Link Rate", "values": [
+      {"start_bit": 3, "end_bit": 5, "name": "Active Rx Link Rate", "access": "R/W", "values": [
         {"name": "10Gbps", "value": 0},
         {"name": "20Gbps", "value": 1},
         {"name": "40Gbps", "value": 2},
         {"name": "80Gbps", "value": 3},
         {"name": "120Gbps", "value": 4}
       ]},
-      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA"},
-      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2"},
-      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE"},
-      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V"},
-      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE"}
-    ]},
+      {"start_bit": 6, "end_bit": 6, "name": "Gen T Port Not Available", "short_name": "PNA", "access": "R/W"},
+      {"start_bit": 7, "end_bit": 7, "name": "U2CL2 Enable", "short_name": "U2CL2", "access": "R/W"},
+      {"start_bit": 8, "end_bit": 8, "name": "Link Commands Aggregation Enable", "short_name": "LCAE", "access": "R/W"},
+      {"start_bit": 30, "end_bit": 30, "name": "Valid", "short_name": "V", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Path Enable", "short_name": "PE", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 9, "end_bit": 29, "access": "Rsvd"}]},
     {"offset": 0, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer"},
-      {"start_bit": 8, "end_bit": 15, "name": "Capability ID"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Next Capability Pointer", "access": "RO"},
+      {"start_bit": 8, "end_bit": 15, "name": "Capability ID", "access": "RO"}
+    ], "unnamed": [{"start_bit": 16, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 1, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_1", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Address"},
-      {"start_bit": 8, "end_bit": 15, "name": "Length"},
-      {"start_bit": 16, "end_bit": 18, "name": "Target"},
-      {"start_bit": 20, "end_bit": 23, "name": "Re-timer Index"},
-      {"start_bit": 24, "end_bit": 24, "name": "WnR"},
-      {"start_bit": 25, "end_bit": 25, "name": "No Response", "short_name": "NR"},
-      {"start_bit": 26, "end_bit": 26, "name": "Result Code", "short_name": "RC"},
-      {"start_bit": 31, "end_bit": 31, "name": "Pending", "short_name": "PND"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Address", "access": "R/W"},
+      {"start_bit": 8, "end_bit": 15, "name": "Length", "access": "R/W"},
+      {"start_bit": 16, "end_bit": 18, "name": "Target", "access": "R/W"},
+      {"start_bit": 20, "end_bit": 23, "name": "Re-timer Index", "access": "R/W"},
+      {"start_bit": 24, "end_bit": 24, "name": "WnR", "access": "R/W"},
+      {"start_bit": 25, "end_bit": 25, "name": "No Response", "short_name": "NR", "access": "R/W"},
+      {"start_bit": 26, "end_bit": 26, "name": "Result Code", "short_name": "RC", "access": "R/W"},
+      {"start_bit": 31, "end_bit": 31, "name": "Pending", "short_name": "PND", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 19, "end_bit": 19, "access": "Rsvd"}, {"start_bit": 27, "end_bit": 30, "access": "Rsvd"}]},
     {"offset": 2, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_2", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[0]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[0]", "access": "R/W"}
     ]},
     {"offset": 3, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_3", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[1]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[1]", "access": "R/W"}
     ]},
     {"offset": 4, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_4", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[2]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[2]", "access": "R/W"}
     ]},
     {"offset": 5, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_5", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[3]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[3]", "access": "R/W"}
     ]},
     {"offset": 6, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_6", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[4]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[4]", "access": "R/W"}
     ]},
     {"offset": 7, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_7", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[5]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[5]", "access": "R/W"}
     ]},
     {"offset": 8, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_8", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[6]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[6]", "access": "R/W"}
     ]},
     {"offset": 9, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_9", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[7]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[7]", "access": "R/W"}
     ]},
     {"offset": 10, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_10", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[8]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[8]", "access": "R/W"}
     ]},
     {"offset": 11, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_11", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[9]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[9]", "access": "R/W"}
     ]},
     {"offset": 12, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_12", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[10]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[10]", "access": "R/W"}
     ]},
     {"offset": 13, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_13", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[11]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[11]", "access": "R/W"}
     ]},
     {"offset": 14, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_14", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[12]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[12]", "access": "R/W"}
     ]},
     {"offset": 15, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_15", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[13]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[13]", "access": "R/W"}
     ]},
     {"offset": 16, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_16", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[14]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[14]", "access": "R/W"}
     ]},
     {"offset": 17, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_17", "bitfields": [
-      {"start_bit": 0, "end_bit": 31, "name": "Data[15]"}
+      {"start_bit": 0, "end_bit": 31, "name": "Data[15]", "access": "R/W"}
     ]},
     {"offset": 18, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_18", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Cable USB4 Version"},
-      {"start_bit": 8, "end_bit": 8, "name": "Bonding Enabled", "short_name": "BE"},
-      {"start_bit": 9, "end_bit": 9, "name": "TBT3-Compatible Mode", "short_name": "TCM"},
-      {"start_bit": 10, "end_bit": 10, "name": "CLx Protocol Support", "short_name": "CPS"},
-      {"start_bit": 11, "end_bit": 11, "name": "RS-FEC Enabled (Gen 2)", "short_name": "RE2"},
-      {"start_bit": 12, "end_bit": 12, "name": "RS-FEC Enabled (Gen 3)", "short_name": "RE3"},
-      {"start_bit": 13, "end_bit": 13, "name": "Router Detected", "short_name": "RD"},
-      {"start_bit": 16, "end_bit": 16, "name": "Wake on Connect Status"},
-      {"start_bit": 17, "end_bit": 17, "name": "Wake on Disconnect Status"},
-      {"start_bit": 18, "end_bit": 18, "name": "Wake on USB4 Wake Status"},
-      {"start_bit": 19, "end_bit": 19, "name": "Wake on Inter-Domain Status"},
-      {"start_bit": 20, "end_bit": 20, "name": "Cable Gen 3 Support", "short_name": "CG3"},
-      {"start_bit": 21, "end_bit": 21, "name": "Cable Gen 4 Support", "short_name": "CG4"},
-      {"start_bit": 22, "end_bit": 22, "name": "Cable Asymmetric Support", "short_name": "CSA"},
-      {"start_bit": 23, "end_bit": 23, "name": "Cable CLx Support", "short_name": "CSC"},
-      {"start_bit": 24, "end_bit": 24, "name": "AsymmetricTransitionInProgress", "short_name": "TIP"}
-    ]},
+      {"start_bit": 0, "end_bit": 7, "name": "Cable USB4 Version", "access": "RO"},
+      {"start_bit": 8, "end_bit": 8, "name": "Bonding Enabled", "short_name": "BE", "access": "RO"},
+      {"start_bit": 9, "end_bit": 9, "name": "TBT3-Compatible Mode", "short_name": "TCM", "access": "RO"},
+      {"start_bit": 10, "end_bit": 10, "name": "CLx Protocol Support", "short_name": "CPS", "access": "RO"},
+      {"start_bit": 11, "end_bit": 11, "name": "RS-FEC Enabled (Gen 2)", "short_name": "RE2", "access": "RO"},
+      {"start_bit": 12, "end_bit": 12, "name": "RS-FEC Enabled (Gen 3)", "short_name": "RE3", "access": "RO"},
+      {"start_bit": 13, "end_bit": 13, "name": "Router Detected", "short_name": "RD", "access": "RO"},
+      {"start_bit": 16, "end_bit": 16, "name": "Wake on Connect Status", "access": "RO"},
+      {"start_bit": 17, "end_bit": 17, "name": "Wake on Disconnect Status", "access": "RO"},
+      {"start_bit": 18, "end_bit": 18, "name": "Wake on USB4 Wake Status", "access": "RO"},
+      {"start_bit": 19, "end_bit": 19, "name": "Wake on Inter-Domain Status", "access": "RO"},
+      {"start_bit": 20, "end_bit": 20, "name": "Cable Gen 3 Support", "short_name": "CG3", "access": "RO"},
+      {"start_bit": 21, "end_bit": 21, "name": "Cable Gen 4 Support", "short_name": "CG4", "access": "RO"},
+      {"start_bit": 22, "end_bit": 22, "name": "Cable Asymmetric Support", "short_name": "CSA", "access": "RO"},
+      {"start_bit": 23, "end_bit": 23, "name": "Cable CLx Support", "short_name": "CSC", "access": "RO"},
+      {"start_bit": 24, "end_bit": 24, "name": "AsymmetricTransitionInProgress", "short_name": "TIP", "access": "RO"}
+    ], "unnamed": [{"start_bit": 14, "end_bit": 15, "access": "Rsvd"}, {"start_bit": 25, "end_bit": 31, "access": "Rsvd"}]},
     {"offset": 19, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_19", "bitfields": [
-      {"start_bit": 0, "end_bit": 0, "name": "Downstream Port Reset", "short_name": "DPR"},
-      {"start_bit": 1, "end_bit": 1, "name": "Request RS-FEC Gen 2", "short_name": "RS2"},
-      {"start_bit": 2, "end_bit": 2, "name": "Request RS-FEC Gen 3", "short_name": "RS3"},
-      {"start_bit": 3, "end_bit": 3, "name": "USB4 Port is Configured", "short_name": "PC"},
-      {"start_bit": 4, "end_bit": 4, "name": "USB4 Port is Inter-Domain", "short_name": "PID"},
-      {"start_bit": 16, "end_bit": 16, "name": "Enable Wake on Connect"},
-      {"start_bit": 17, "end_bit": 17, "name": "Enable Wake on Disconnect"},
-      {"start_bit": 18, "end_bit": 18, "name": "Enable Wake on USB4 Wake"},
-      {"start_bit": 19, "end_bit": 19, "name": "Enable Wake on Inter-Domain"},
-      {"start_bit": 24, "end_bit": 24, "name": "StartAsymmetricFlow"},
-      {"start_bit": 30, "end_bit": 30, "name": "Initiate Gen 4 Link Recovery", "short_name": "ILR"},
-      {"start_bit": 31, "end_bit": 31, "name": "Enable Gen 4 Link Recovery", "short_name": "ELR"}
-    ]}
+      {"start_bit": 0, "end_bit": 0, "name": "Downstream Port Reset", "short_name": "DPR", "access": "R/W"},
+      {"start_bit": 1, "end_bit": 1, "name": "Request RS-FEC Gen 2", "short_name": "RS2", "access": "R/W"},
+      {"start_bit": 2, "end_bit": 2, "name": "Request RS-FEC Gen 3", "short_name": "RS3", "access": "R/W"},
+      {"start_bit": 3, "end_bit": 3, "name": "USB4 Port is Configured", "short_name": "PC", "access": "R/W"},
+      {"start_bit": 4, "end_bit": 4, "name": "USB4 Port is Inter-Domain", "short_name": "PID", "access": "R/W"},
+      {"start_bit": 16, "end_bit": 16, "name": "Enable Wake on Connect", "access": "R/W"},
+      {"start_bit": 17, "end_bit": 17, "name": "Enable Wake on Disconnect", "access": "R/W"},
+      {"start_bit": 18, "end_bit": 18, "name": "Enable Wake on USB4 Wake", "access": "R/W"},
+      {"start_bit": 19, "end_bit": 19, "name": "Enable Wake on Inter-Domain", "access": "R/W"},
+      {"start_bit": 24, "end_bit": 24, "name": "StartAsymmetricFlow", "access": "R/W SC"},
+      {"start_bit": 30, "end_bit": 30, "name": "Initiate Gen 4 Link Recovery", "short_name": "ILR", "access": "W/Clr"},
+      {"start_bit": 31, "end_bit": 31, "name": "Enable Gen 4 Link Recovery", "short_name": "ELR", "access": "R/W"}
+    ], "unnamed": [{"start_bit": 5, "end_bit": 7, "access": "Rsvd"}, {"start_bit": 8, "end_bit": 15, "access": "R/W"}, {"start_bit": 20, "end_bit": 23, "access": "Rsvd"}, {"start_bit": 25, "end_bit": 29, "access": "Rsvd"}]}
   ]
 }

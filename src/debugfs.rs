@@ -136,6 +136,92 @@ impl Display for Type {
     }
 }
 
+/// How a field can be accessed according to the USB4 spec.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Access {
+    /// Read and write (`R/W`).
+    ReadWrite,
+    /// Read and write but reading may return something else than was written (`R/W S`).
+    ReadWriteStatus,
+    /// Writing `1` starts an action, and it reads as `0` once completed (`R/W SC`).
+    ReadWriteSelfClearing,
+    /// Writes have no effect (`RO`).
+    ReadOnly,
+    /// Cleared by reading, writes have no effect (`R/Clr`).
+    ReadClear,
+    /// Cleared by writing (`W/Clr`).
+    WriteClear,
+    /// Reserved, writes have no effect (`Rsvd`).
+    Reserved,
+    /// Reserved, only `0` can be written (`RsvdZ`).
+    ReservedZero,
+    /// Vendor defined, the value must not be changed (`VD`).
+    VendorDefined,
+}
+
+impl Access {
+    fn parse(value: &Value) -> Option<Self> {
+        let access = value.get("access")?.as_str()?;
+
+        Some(match access {
+            "R/W" => Self::ReadWrite,
+            "R/W S" => Self::ReadWriteStatus,
+            "R/W SC" => Self::ReadWriteSelfClearing,
+            "RO" => Self::ReadOnly,
+            "R/Clr" => Self::ReadClear,
+            "W/Clr" => Self::WriteClear,
+            "Rsvd" => Self::Reserved,
+            "RsvdZ" => Self::ReservedZero,
+            "VD" => Self::VendorDefined,
+            _ => {
+                eprintln!("Warning: invalid access type {access}");
+                return None;
+            }
+        })
+    }
+
+    /// Returns `true` if writing can have an effect.
+    pub fn is_writable(&self) -> bool {
+        !matches!(self, Self::ReadOnly | Self::ReadClear | Self::Reserved)
+    }
+}
+
+/// Bits of a register that are special when it is written.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct AccessMask {
+    read_only: u32,
+    reserved_zero: u32,
+    vendor_defined: u32,
+}
+
+impl AccessMask {
+    fn add(&mut self, range: &RangeInclusive<u8>, access: Access) {
+        let mask = genmask_t!(u32, *range.end() as u32, *range.start() as u32);
+
+        match access {
+            Access::ReservedZero => self.reserved_zero |= mask,
+            Access::VendorDefined => self.vendor_defined |= mask,
+            _ if !access.is_writable() => self.read_only |= mask,
+            _ => (),
+        }
+    }
+
+    /// Returns the bits where writing has no effect.
+    pub fn read_only(&self) -> u32 {
+        self.read_only
+    }
+
+    /// Returns the bits where only `0` can be written.
+    pub fn reserved_zero(&self) -> u32 {
+        self.reserved_zero
+    }
+
+    /// Returns the bits that must be written back as they were.
+    pub fn vendor_defined(&self) -> u32 {
+        self.vendor_defined
+    }
+}
+
 /// Field metadata description.
 #[derive(Clone, Debug)]
 pub struct BitField {
@@ -143,6 +229,7 @@ pub struct BitField {
     name: String,
     short_name: Option<String>,
     value_names: Option<HashMap<u32, String>>,
+    access: Option<Access>,
 }
 
 impl BitField {
@@ -157,6 +244,7 @@ impl BitField {
             name: String::from(name),
             short_name: short_name.map(String::from),
             value_names,
+            access: None,
         }
     }
 
@@ -185,6 +273,18 @@ impl BitField {
         self.value_names.as_ref()
     }
 
+    /// Returns how the field can be accessed if it is known.
+    pub fn access(&self) -> Option<Access> {
+        self.access
+    }
+
+    fn parse_range(value: &Value) -> Option<RangeInclusive<u8>> {
+        let start_bit = value.get("start_bit")?.as_u64().unwrap() as u8;
+        let end_bit = value.get("end_bit")?.as_u64().unwrap() as u8;
+
+        Some(start_bit..=end_bit)
+    }
+
     fn parse_enum(value: &Value) -> Option<HashMap<u32, String>> {
         let values = value.get("values")?.as_array()?;
 
@@ -201,24 +301,25 @@ impl BitField {
     }
 
     fn parse_one(value: &Value) -> Option<BitField> {
-        let start_bit = value.get("start_bit")?.as_u64().unwrap() as u8;
-        let end_bit = value.get("end_bit")?.as_u64().unwrap() as u8;
+        let range = Self::parse_range(value)?;
         let name = value.get("name")?.as_str().unwrap();
         let value_names = Self::parse_enum(value);
 
-        if start_bit > end_bit {
-            eprintln!("Warning: invalid range {start_bit} > {end_bit} in {name}");
+        if range.is_empty() {
+            eprintln!(
+                "Warning: invalid range {} > {} in {name}",
+                range.start(),
+                range.end()
+            );
             return None;
         }
 
         let short_name = value.get("short_name").map(|c| c.as_str().unwrap());
 
-        Some(BitField::new(
-            start_bit..=end_bit,
-            name,
-            short_name,
-            value_names,
-        ))
+        Some(BitField {
+            access: Access::parse(value),
+            ..BitField::new(range, name, short_name, value_names)
+        })
     }
 
     pub(crate) fn parse(value: &Value) -> Option<Vec<BitField>> {
@@ -244,6 +345,8 @@ struct Metadata {
     name: String,
     /// Separate fields of the register.
     fields: Option<Vec<BitField>>,
+    /// Combined from the fields and the bits that are not part of any of them.
+    access: AccessMask,
 }
 
 impl Metadata {
@@ -295,6 +398,24 @@ impl Metadata {
 
         let fields = BitField::parse(value);
 
+        let mut access = AccessMask::default();
+        for field in fields.iter().flatten() {
+            if let Some(kind) = field.access {
+                access.add(&field.range, kind);
+            }
+        }
+        // Reserved and vendor defined bits are not fields so that they are not shown.
+        for bits in value
+            .get("unnamed")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(kind) = Access::parse(bits) {
+                access.add(&BitField::parse_range(bits)?, kind);
+            }
+        }
+
         Some(Self {
             cap_id,
             vs_cap_id,
@@ -302,6 +423,7 @@ impl Metadata {
             adapter_types,
             name,
             fields,
+            access,
         })
     }
 
@@ -644,6 +766,14 @@ impl Register {
             return;
         }
         panic!("Bit Field {name} does not exit\n");
+    }
+
+    /// Returns how the bits of this register can be accessed.
+    ///
+    /// This is empty if it is not known. Describes USB4 routers, some of the registers are different
+    /// in Thunderbolt 3 ones.
+    pub fn access(&self) -> AccessMask {
+        self.metadata.as_ref().map(|m| m.access).unwrap_or_default()
     }
 
     /// Returns true if the register value has been changed.
@@ -1802,5 +1932,53 @@ impl Device {
     /// You must call [`read_drom()`](Self::read_drom) prior calling this.
     pub fn drom(&self) -> Option<&Drom> {
         self.drom.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn access() {
+        for space in ["router", "adapter", "path"] {
+            for desc in NAMES[space].as_array().unwrap() {
+                let metadata = Metadata::parse(desc).unwrap();
+                let name = &metadata.name;
+                let unnamed = desc.get("unnamed").and_then(Value::as_array);
+                let mut seen = 0;
+
+                for bits in unnamed.into_iter().flatten() {
+                    assert!(Access::parse(bits).is_some(), "{name}");
+                    let range = BitField::parse_range(bits).unwrap();
+                    let mask = genmask_t!(u32, *range.end() as u32, *range.start() as u32);
+                    assert_eq!(seen & mask, 0, "{name}");
+                    seen |= mask;
+                }
+                for field in metadata.fields.iter().flatten() {
+                    let range = field.range();
+                    let mask = genmask_t!(u32, *range.end() as u32, *range.start() as u32);
+                    assert_eq!(seen & mask, 0, "{name} {}", field.name());
+                    seen |= mask;
+                }
+                // Vendor specific capabilities are not in the spec.
+                if metadata.vs_cap_id.is_none() && unnamed.is_some() {
+                    assert_eq!(seen, u32::MAX, "{name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn access_mask() {
+        let mut metadata =
+            Metadata::with_adapter_type_and_offset("adapter", Type::PcieDown, 0).unwrap();
+        metadata.retain(|m| m.name == "ADP_PCIE_CS_0");
+        let access = metadata[0].access;
+
+        // Everything else than Path Enable.
+        assert_eq!(access.read_only() | access.vendor_defined(), 0x7fff_ffff);
+        assert_eq!(access.vendor_defined(), 0x61f0_0000);
+        assert_eq!(access.reserved_zero(), 0);
     }
 }
