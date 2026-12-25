@@ -6,13 +6,14 @@
 //! Interactive HTML page of the trace.
 
 use super::{
-    Entry, OtherEntry, Record, Registers, access_problem, adapter_type, find_device,
-    register_access, register_info,
+    Entry, OtherEntry, Record, Registers, SidebandAccess, SidebandDecoder, access_problem,
+    adapter_type, find_device, register_access, register_info,
 };
 use crate::{
     Device, Pdf,
     debugfs::{BitFields, Name},
     kmsg::Message,
+    operation::Operations,
 };
 use nix::sys::time::TimeVal;
 use serde_json::{Value, json};
@@ -52,6 +53,10 @@ pub struct HtmlPage {
     regs: Vec<String>,
     reg_index: HashMap<String, usize>,
     rows: Vec<(i64, String)>,
+    // Rows of the control packets.
+    packets: Vec<usize>,
+    decoder: SidebandDecoder,
+    sideband: Vec<SidebandAccess>,
 }
 
 impl HtmlPage {
@@ -105,8 +110,12 @@ impl HtmlPage {
     pub fn add(&mut self, record: &Record, devices: &mut [Device]) -> io::Result<()> {
         match record {
             Record::Control(entry) => {
+                let device = find_device(devices, entry)?;
                 self.registers.update(entry);
-                self.add_control(entry, find_device(devices, entry)?);
+                self.sideband
+                    .extend(self.decoder.update(entry, device, &self.registers));
+                self.packets.push(self.rows.len());
+                self.add_control(entry, device);
             }
             Record::Other(entry) => self.add_other(entry),
             Record::Log(message) => self.add_message(message),
@@ -239,15 +248,49 @@ impl HtmlPage {
             .expect("no data in the HTML template");
 
         // This is stable so entries with the same timestamp stay in order.
-        self.rows.sort_by_key(|(usecs, _)| *usecs);
+        let mut order: Vec<_> = (0..self.rows.len()).collect();
+        order.sort_by_key(|row| self.rows[*row].0);
+        let mut position = vec![0; order.len()];
+        for (i, row) in order.iter().enumerate() {
+            position[*row] = i;
+        }
+
+        let operations = Operations::new()?;
+        self.sideband.extend(self.decoder.finish());
+        let sideband: Vec<_> = self
+            .sideband
+            .iter()
+            .map(|access| {
+                let description = access.describe(&operations);
+                let fields: Vec<_> = description
+                    .fields
+                    .iter()
+                    .map(|f| json!([f.bits, f.format_value(), f.name, f.value_name]))
+                    .collect();
+                let packets: Vec<_> = access
+                    .packets()
+                    .iter()
+                    .map(|packet| position[self.packets[*packet]])
+                    .collect();
+                json!([
+                    description.to_string(),
+                    description.is_problem as u8,
+                    access.is_poll() as u8,
+                    fields,
+                    packets
+                ])
+                .to_string()
+            })
+            .collect();
 
         write!(out, "{header}{{\"meta\":{},", escape(&meta.to_string()))?;
         writeln!(out, "\"strs\":{},", escape(&json!(self.strs).to_string()))?;
         writeln!(out, "\"regs\":[{}],", escape(&self.regs.join(",\n")))?;
+        writeln!(out, "\"sideband\":[{}],", escape(&sideband.join(",\n")))?;
         writeln!(out, "\"rows\":[")?;
-        for (i, (_, row)) in self.rows.iter().enumerate() {
-            let comma = if i + 1 < self.rows.len() { "," } else { "" };
-            writeln!(out, "{}{comma}", escape(row))?;
+        for (i, row) in order.iter().enumerate() {
+            let comma = if i + 1 < order.len() { "," } else { "" };
+            writeln!(out, "{}{comma}", escape(&self.rows[*row].1))?;
         }
         write!(out, "]}}{footer}")
     }

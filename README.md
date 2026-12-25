@@ -461,6 +461,10 @@ Register writes show what they change, like `0x4814001c → 0x4814003c`, if the
 previous value is in the trace. The hardware can change the register too so it
 may have had some other value right before the write.
 
+Sideband register accesses are shown on the row where they end. Selecting any
+of the packets that belong to the access shows the details. Click `Sideband` to
+see only these instead of all the control packets.
+
 Below the topology are the tunnels at the selected row. Click one to see its
 hops, and to go to where it was set up. This needs that the driver sets up the
 tunnel during the capture, so tunnels that were there already or the ones set up
