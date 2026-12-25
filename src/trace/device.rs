@@ -8,7 +8,7 @@
 use super::{Entry, RecordedRegister, Registers};
 use crate::{
     ConfigSpace, Device,
-    debugfs::{BitField, BitFields, Name, Register},
+    debugfs::{AccessMask, BitField, BitFields, Name, Register, Type},
 };
 use std::io;
 
@@ -131,6 +131,45 @@ pub fn register_info<'a>(
         // The router may be gone already, or this is not the same system.
         .or_else(|| registers.register(entry, data_address, data))
         .map(|r| RegisterInfo::Live(Box::new(r)))
+}
+
+/// Returns `true` if the router is USB4 and `false` if it is something older, or [`None`] if it is
+/// not known.
+pub fn is_usb4(entry: &Entry, device: Option<&Device>, registers: &Registers) -> Option<bool> {
+    registers
+        .is_usb4(entry)
+        .or_else(|| device.map(|d| d.usb4_version().is_some()))
+}
+
+/// Returns how the bits of the register can be accessed.
+///
+/// This is empty if it is not known.
+pub fn register_access(
+    entry: &Entry,
+    device: Option<&Device>,
+    registers: &Registers,
+    register: &RegisterInfo,
+) -> AccessMask {
+    // Some of the registers are different in the older routers.
+    if is_usb4(entry, device, registers) == Some(false) {
+        return AccessMask::default();
+    }
+
+    match register {
+        RegisterInfo::Live(register) => register.access(),
+        RegisterInfo::Recorded(register) => {
+            let space = match entry.cs() {
+                Some(ConfigSpace::Router) => "router",
+                Some(ConfigSpace::Adapter) => "adapter",
+                Some(ConfigSpace::Path) => "path",
+                _ => return AccessMask::default(),
+            };
+            let Some(name) = register.name() else {
+                return AccessMask::default();
+            };
+            AccessMask::with_name(space, name, entry.adapter_type().map(Type::from))
+        }
+    }
 }
 
 /// Returns type of the adapter `adapter_num` if it is known.

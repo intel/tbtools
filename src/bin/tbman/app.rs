@@ -2409,9 +2409,15 @@ fn trace_registers(trace: &Trace, index: usize) -> Registers {
 }
 
 /// Tells what the register had before the write, if known.
-fn append_previous(line: &mut SpannedString<Style>, value: u32, previous: Option<u32>) {
+/// Writes do not change the `read_only` bits.
+fn append_previous(
+    line: &mut SpannedString<Style>,
+    value: u32,
+    previous: Option<u32>,
+    read_only: u32,
+) {
     match previous {
-        Some(previous) if previous == value => line.append(" (unchanged)"),
+        Some(previous) if (previous ^ value) & !read_only == 0 => line.append(" (unchanged)"),
         Some(previous) => line.append_styled(
             format!(" (was {previous:#010x})"),
             theme::register_changed(),
@@ -2541,13 +2547,18 @@ fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
                     if let Some(name) = reg.name() {
                         line.append(name);
                     }
-                    append_previous(&mut line, d, previous);
+                    let read_only = match trace::is_usb4(entry, device.as_deref(), &registers) {
+                        // Some of the registers are different.
+                        Some(false) => 0,
+                        _ => reg.access().read_only(),
+                    };
+                    append_previous(&mut line, d, previous, read_only);
 
                     data.add_child(TextView::new(line));
 
                     let previous = previous.map(|previous| {
                         let mut reg = reg.clone();
-                        reg.set_value(previous);
+                        reg.set_value(previous & !read_only | d & read_only);
                         reg
                     });
 
@@ -2571,7 +2582,7 @@ fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
             if let Some(name) = f.name() {
                 line.append(name);
             }
-            append_previous(&mut line, d, previous);
+            append_previous(&mut line, d, previous, 0);
 
             data.add_child(TextView::new(line));
 

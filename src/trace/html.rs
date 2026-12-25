@@ -5,7 +5,9 @@
 
 //! Interactive HTML page of the trace.
 
-use super::{Entry, OtherEntry, Record, Registers, adapter_type, find_device, register_info};
+use super::{
+    Entry, OtherEntry, Record, Registers, adapter_type, find_device, register_access, register_info,
+};
 use crate::{
     Device, Pdf,
     debugfs::{BitFields, Name},
@@ -61,7 +63,8 @@ impl HtmlPage {
         self.strs.len() - 1
     }
 
-    fn register<T: BitFields<u32> + Name>(&mut self, register: &T) -> usize {
+    /// Adds description of the register. Writes do not change the `read_only` bits.
+    fn register<T: BitFields<u32> + Name>(&mut self, register: &T, read_only: u32) -> usize {
         let fields: Vec<_> = register
             .fields()
             .into_iter()
@@ -80,7 +83,7 @@ impl HtmlPage {
                 ])
             })
             .collect();
-        let register = json!([register.name(), fields]).to_string();
+        let register = json!([register.name(), fields, read_only]).to_string();
 
         if let Some(index) = self.reg_index.get(&register) {
             return *index;
@@ -134,8 +137,11 @@ impl HtmlPage {
                 });
             words.push(f.value() as usize);
             words.push(match register {
-                Some(register) => self.register(&register),
-                None => self.register(f),
+                Some(register) => {
+                    let access = register_access(entry, device, &self.registers, &register);
+                    self.register(&register, access.read_only())
+                }
+                None => self.register(f, 0),
             });
         }
 

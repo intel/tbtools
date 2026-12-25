@@ -20,6 +20,9 @@ const ADAPTER_MIN_REGS: u16 = 8;
 // Lowest bits of ROUTER_CS_1 and ADP_CS_1.
 const NEXT_CAP_MASK: u32 = 0xff;
 const CS_1: u16 = 1;
+const CS_4: u16 = 4;
+// Highest bits of ROUTER_CS_4. This is zero in Thunderbolt 3 and older routers.
+const USB4_MAJOR_VERSION_SHIFT: u32 = 29;
 // In the third dword of read and write packets.
 const ADAPTER_MASK: u32 = 0x3f << 19;
 
@@ -64,6 +67,7 @@ pub struct Registers {
     router_caps: HashMap<(u32, u64), u16>,
     adapter_caps: HashMap<(u32, u64, u8), u16>,
     adapter_types: HashMap<(u32, u64, u8), Type>,
+    usb4: HashMap<Router, bool>,
     values: HashMap<Router, HashMap<Location, PreviousValue>>,
     writes: HashMap<(Router, u32), Vec<(Location, u32)>>,
     previous: HashMap<u16, PreviousValue>,
@@ -104,6 +108,10 @@ impl Registers {
                 if let Some(cs_1) = get(CS_1) {
                     self.router_caps
                         .insert(router, (cs_1 & NEXT_CAP_MASK) as u16);
+                }
+                if let Some(cs_4) = get(CS_4) {
+                    self.usb4
+                        .insert(router, cs_4 >> USB4_MAJOR_VERSION_SHIFT != 0);
                 }
             }
             (ConfigSpace::Adapter, Some(adapter_num)) => {
@@ -232,6 +240,14 @@ impl Registers {
             .retain(|(domain, route), _| *domain != entry.domain_index() || route & mask != child);
     }
 
+    /// Returns `true` if the router is USB4 and `false` if it is something older, or [`None`] if the
+    /// trace does not have it.
+    pub fn is_usb4(&self, entry: &Entry) -> Option<bool> {
+        self.usb4
+            .get(&(entry.domain_index(), entry.route()))
+            .copied()
+    }
+
     /// Returns type of the adapter if the trace has it.
     pub fn adapter_type(&self, entry: &Entry, adapter_num: u8) -> Option<Type> {
         self.adapter_types
@@ -313,11 +329,14 @@ mod test {
         assert!(register.fields().is_some_and(|f| !f.is_empty()));
         assert!(!register.is_changed());
 
+        assert_eq!(registers.is_usb4(&read), Some(true));
+
         // Different router.
         let other = entry(
             "tb_rx: type=TB_CFG_PKG_READ, dropped=0, size=4, domain=1, route=1, offset=0x1a, len=1, port=1, config=0x2, seq=0, data=[0x80000000, 0x00000001, 0x0408201a, 0x80000000]",
         );
         assert_eq!(name(&registers, &other, 0x1a), None);
+        assert_eq!(registers.is_usb4(&other), None);
     }
 
     #[test]

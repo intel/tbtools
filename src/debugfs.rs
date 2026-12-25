@@ -206,6 +206,34 @@ impl AccessMask {
         }
     }
 
+    /// Finds the register by name. This is for the registers that are not from the router.
+    pub(crate) fn with_name(space: &str, name: &str, adapter_type: Option<Type>) -> Self {
+        // Parsing the metadata is slow so do it only once.
+        static METADATA: LazyLock<HashMap<String, Vec<(&str, Metadata)>>> = LazyLock::new(|| {
+            let mut map: HashMap<_, Vec<_>> = HashMap::new();
+            for space in ["router", "adapter", "path"] {
+                let descs = NAMES[space].as_array().unwrap();
+                for metadata in descs.iter().filter_map(Metadata::parse) {
+                    map.entry(metadata.name.clone())
+                        .or_default()
+                        .push((space, metadata));
+                }
+            }
+            map
+        });
+
+        METADATA
+            .get(name)
+            .into_iter()
+            .flatten()
+            .find(|(s, m)| {
+                *s == space
+                    && (m.adapter_types.is_none() || adapter_type.is_some_and(|t| m.match_type(t)))
+            })
+            .map(|(_, m)| m.access)
+            .unwrap_or_default()
+    }
+
     /// Returns the bits where writing has no effect.
     pub fn read_only(&self) -> u32 {
         self.read_only
@@ -1980,5 +2008,10 @@ mod test {
         assert_eq!(access.read_only() | access.vendor_defined(), 0x7fff_ffff);
         assert_eq!(access.vendor_defined(), 0x61f0_0000);
         assert_eq!(access.reserved_zero(), 0);
+
+        let with_name = |kind| AccessMask::with_name("adapter", "ADP_PCIE_CS_0", kind);
+        assert_eq!(with_name(Some(Type::PcieDown)), access);
+        assert_eq!(with_name(Some(Type::Lane)), AccessMask::default());
+        assert_eq!(with_name(None), AccessMask::default());
     }
 }

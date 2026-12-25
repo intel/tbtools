@@ -260,7 +260,11 @@ const typeWidth = longest(adapterType), csWidth = longest(r => strs[r[11]]);
 
 // What the register had before the write as [value, age], if known.
 const previous = (r, w) => r[20] && w >= r[17] ? r[20][w - r[17]] : null;
-const changed = (r, w) => previous(r, w) && previous(r, w)[0] !== r[18][w * 2];
+// Writing has no effect on these bits.
+const readOnly = (r, w) => regs[r[18][w * 2 + 1]][2];
+const changed = (r, w) => previous(r, w) && ((previous(r, w)[0] ^ r[18][w * 2]) & ~readOnly(r, w)) !== 0;
+// For the fields. The read-only ones have the new value so that they are not shown as changed.
+const previousFields = (r, w) => previous(r, w) && [((previous(r, w)[0] & ~readOnly(r, w)) | (r[18][w * 2] & readOnly(r, w))) >>> 0];
 
 function summary(r, csW = csWidth, typeW = typeWidth) {
     switch (r[0]) {
@@ -811,7 +815,7 @@ function showDetails(i) {
             const v = words[w * 2], [name, fields] = regs[words[w * 2 + 1]], tr = el("tr", undefined, "word");
             const bytes = [24, 16, 8, 0].map(s => (v >>> s) & 0xff);
             const isData = r[17] !== null && w >= r[17] && r[12] !== null;
-            const old = previous(r, w), value = el("td", (changed(r, w) ? hex(old[0], 8) + " → " : "") + hex(v, 8));
+            const oldFields = previousFields(r, w), old = previous(r, w), value = el("td", (changed(r, w) ? hex(old[0], 8) + " → " : "") + hex(v, 8));
             if (old) {
                 value.title = `${changed(r, w) ? "Changed" : "Not changed"}, the previous value was seen ${duration(old[1])} earlier`;
                 if (changed(r, w)) tr.classList.add("changed");
@@ -822,9 +826,9 @@ function showDetails(i) {
                 el("td", bytes.map(b => b >= 32 && b < 127 ? String.fromCharCode(b) : ".").join("")));
             table.append(tr);
             for (const field of fields) {
-                const [bits, value, text] = fieldText(v, old, field), f = el("tr", undefined, "field"), desc = el("td", text);
+                const [bits, value, text] = fieldText(v, oldFields, field), f = el("tr", undefined, "field"), desc = el("td", text);
                 desc.colSpan = 3;
-                if (fieldChanged(v, old, field)) f.classList.add("changed");
+                if (fieldChanged(v, oldFields, field)) f.classList.add("changed");
                 f.append(el("td"), el("td", bits), el("td", value), desc);
                 table.append(f);
             }
@@ -1011,7 +1015,7 @@ function packetText(r) {
         const old = previous(r, w), before = changed(r, w) ? hex(old[0], 8) + " → " : "";
         lines.push(`    ${hex(w, 2)}/${isData ? (r[12] + w - r[17]).toString(16).padStart(4, "0") : "----"} ${before}${hex(v, 8)} ${name ?? ""}`);
         for (const field of fields) {
-            const [bits, value, desc] = fieldText(v, old, field);
+            const [bits, value, desc] = fieldText(v, previousFields(r, w), field);
             lines.push(`      ${bits} ${value.padStart(10)} ${desc}`);
         }
     }
