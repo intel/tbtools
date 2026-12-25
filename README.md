@@ -453,6 +453,20 @@ are not shown.
 
 To see these together with the control packets use `-vvv` instead.
 
+### Router operations
+
+The driver uses router operations for example to allocate DP resources and to
+read the DROM. These take several control packets as well. Use
+`--router-operations` to show each of them on a single line:
+```
+  # tbtrace dump --router-operations
+  [  761.091754] Domain 0 Route 0 Query DP Resource Availability (DisplayPort Number: 13) → resource is available (0.255 ms, polled 1x)
+  [  761.680343] Domain 0 Route 1 Buffer Allocation Request (Lane Adapter Number: 0) → completed (0.253 ms, polled 1x)
+```
+Pass `-v` to see what the router returned. These are included in the `-vvv`
+output too. If the firmware runs the operations on behalf of the driver, they
+are not shown.
+
 ### HTML output
 
 Everything in the trace buffer can be turned into a single interactive HTML

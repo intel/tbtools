@@ -17,7 +17,10 @@ use tbtools::{
     debugfs::{self, BitFields, Name},
     kmsg,
     operation::Operations,
-    trace::{self, HtmlInfo, HtmlPage, SidebandAccess, SidebandDecoder, SidebandDescription},
+    trace::{
+        self, HtmlInfo, HtmlPage, RouterOperation, RouterOperationDecoder,
+        RouterOperationDescription, SidebandAccess, SidebandDecoder, SidebandDescription,
+    },
     util,
 };
 
@@ -64,10 +67,15 @@ enum Commands {
         /// port operation to complete.
         #[arg(short, long, group = "output", conflicts_with_all = ["dmesg", "no_dmesg"])]
         sideband: bool,
+        /// Only router operations
+        ///
+        /// Use -v to show also the results of the operations.
+        #[arg(long, group = "output", conflicts_with_all = ["dmesg", "no_dmesg"])]
+        router_operations: bool,
         /// Timestamp as system wall clock time instead of seconds from boot
         #[arg(short = 'T', long)]
         time: bool,
-        /// Verbose output. Use -vvv to show also what the packets do with the sideband registers
+        /// Verbose output. Use -vvv to show also the sideband accesses and router operations
         #[arg(short, long, action = clap::ArgAction::Count)]
         verbose: u8,
     },
@@ -414,21 +422,36 @@ fn dump_sideband_description(description: &SidebandDescription) {
     println!();
 }
 
+// This keeps what is decoded separate from the packet contents, also when the output is parsed.
+const PACKET_PREFIX: &str = "               |";
+
+fn dump_field(
+    prefix: &str,
+    bits: Option<(u8, u8)>,
+    name: &str,
+    value: &str,
+    value_name: Option<&str>,
+) {
+    let bits = bits
+        .map(|(start, end)| format!("[{start:>02}:{end:>02}] "))
+        .unwrap_or_default();
+    let value_name = value_name
+        .map(|name| format!(" → {}", color_field_value_name(name)))
+        .unwrap_or_default();
+    println!(
+        "{prefix:17}{bits}{} {name}{value_name}",
+        color_field_value(value)
+    );
+}
+
 fn dump_sideband_fields(description: &SidebandDescription, prefix: &str) {
     for field in &description.fields {
-        let bits = field
-            .bits
-            .map(|(start, end)| format!("[{start:>02}:{end:>02}] "))
-            .unwrap_or_default();
-        let value_name = field
-            .value_name
-            .as_ref()
-            .map(|name| format!(" → {}", color_field_value_name(name)))
-            .unwrap_or_default();
-        println!(
-            "{prefix:17}{bits}{} {}{value_name}",
-            color_field_value(&field.format_value()),
-            field.name,
+        dump_field(
+            prefix,
+            field.bits,
+            &field.name,
+            &field.format_value(),
+            field.value_name.as_deref(),
         );
     }
 }
@@ -458,13 +481,53 @@ fn dump_sideband(
 
 /// Shows the access as part of the control packets.
 fn dump_packet_sideband(access: &SidebandAccess, operations: &Operations) {
-    // The prefix keeps these separate from the packet contents, also when the output is parsed.
-    const PREFIX: &str = "               |";
     let description = access.describe(operations);
 
-    print!("{PREFIX} {} ", color_function("Sideband"));
+    print!("{PACKET_PREFIX} {} ", color_function("Sideband"));
     dump_sideband_description(&description);
-    dump_sideband_fields(&description, PREFIX);
+    dump_sideband_fields(&description, PACKET_PREFIX);
+}
+
+fn dump_router_operation_description(
+    description: &RouterOperationDescription,
+    fields: bool,
+    prefix: &str,
+) {
+    print!("{} ", color_function(&description.operation));
+    if !description.parameters.is_empty() {
+        print!("{} ", description.format_parameters());
+    }
+    if description.is_problem {
+        println!("→ {}", color_error(&description.result));
+    } else {
+        println!("→ {}", description.result);
+    }
+    if fields {
+        for field in &description.fields {
+            dump_field(
+                prefix,
+                None,
+                &field.name,
+                &field.value,
+                field.value_name.as_deref(),
+            );
+        }
+    }
+}
+
+fn dump_router_operation(operation: &RouterOperation, boot_time: Option<TimeVal>, verbose: u8) {
+    let ts = timestamp(operation.started(), boot_time);
+
+    print!("[{:5}.{:06}] ", ts.tv_sec(), ts.tv_usec());
+    print!("Domain {} ", operation.domain_index());
+    print!("Route {:x} ", operation.route());
+    dump_router_operation_description(&operation.describe(), verbose > 0, "");
+}
+
+/// Shows the operation as part of the control packets.
+fn dump_packet_router_operation(operation: &RouterOperation) {
+    print!("{PACKET_PREFIX} {} ", color_function("Router Operation"));
+    dump_router_operation_description(&operation.describe(), true, PACKET_PREFIX);
 }
 
 fn dump_message(message: &kmsg::Message, boot_time: Option<TimeVal>) {
@@ -502,6 +565,7 @@ fn dump(
     script: bool,
     html: bool,
     sideband: bool,
+    router_operations: bool,
     time: bool,
     verbose: u8,
 ) -> io::Result<()> {
@@ -520,7 +584,7 @@ fn dump(
         trace_buf = trace::live_buffer()?;
 
         // Only add register information if we are running on a live system.
-        if verbose > 0 || html || sideband {
+        if verbose > 0 || html || sideband || router_operations {
             let devs = tbtools::find_devices(None)?;
             let mut devs: Vec<_> = devs
                 .into_iter()
@@ -568,10 +632,14 @@ fn dump(
         .iter()
         .peekable();
     let mut registers = trace::Registers::default();
-    let show_packets = !sideband && !script && !html;
+    let only_decoded = sideband || router_operations;
+    let show_packets = !only_decoded && !script && !html;
     let mut decoder = (sideband || (show_packets && verbose > 2))
         .then(|| Operations::new().map(|operations| (SidebandDecoder::default(), operations)))
         .transpose()?;
+    let mut operation_decoder =
+        (router_operations || (show_packets && verbose > 2)).then(RouterOperationDecoder::default);
+    let mut packet_index = 0;
     let mut line = 0;
 
     for record in trace::skip_duplicates(trace_buf.records()) {
@@ -590,7 +658,7 @@ fn dump(
             trace::Record::Control(entry) => entry,
             trace::Record::Other(_) => continue,
             trace::Record::Log(message) => {
-                if writer.is_none() && !sideband {
+                if writer.is_none() && !only_decoded {
                     dump_message(&message, boot_time);
                 }
                 continue;
@@ -619,6 +687,26 @@ fn dump(
             }
         }
 
+        let mut operations = Vec::new();
+        if let Some(decoder) = &mut operation_decoder {
+            operations = decoder.update(&entry, device, &registers);
+            // Some of these are known to have ended only when the next packet is something else.
+            operations.retain(|operation| {
+                if router_operations {
+                    dump_router_operation(operation, boot_time, verbose);
+                } else if operation.packets().last() != Some(&packet_index) {
+                    dump_packet_router_operation(operation);
+                } else {
+                    return true;
+                }
+                false
+            });
+            packet_index += 1;
+            if router_operations {
+                continue;
+            }
+        }
+
         if let Some(packet) = entry.packet() {
             if let Some(ref mut writer) = writer {
                 let mut header: Vec<String> = vec![line.to_string()];
@@ -643,6 +731,7 @@ fn dump(
                         dump_packet_sideband(access, operations);
                     }
                 }
+                operations.iter().for_each(dump_packet_router_operation);
             }
         }
     }
@@ -654,6 +743,14 @@ fn dump(
             } else {
                 dump_packet_sideband(&access, &operations);
             }
+        }
+    }
+
+    for operation in operation_decoder.into_iter().flat_map(|d| d.finish()) {
+        if router_operations {
+            dump_router_operation(&operation, boot_time, verbose);
+        } else {
+            dump_packet_router_operation(&operation);
         }
     }
 
@@ -744,6 +841,7 @@ fn main() -> io::Result<()> {
             script,
             html,
             sideband,
+            router_operations,
             time,
             verbose,
         } => {
@@ -751,13 +849,13 @@ fn main() -> io::Result<()> {
                 check_access();
             }
 
-            if verbose > 0 || ((html || sideband) && input.is_none()) {
+            if verbose > 0 || ((html || sideband || router_operations) && input.is_none()) {
                 if trace::enabled() {
                     eprintln!(
                         "Note you should disable tracing to avoid this tool affecting the results"
                     );
                 }
-                if input.is_some() && !sideband {
+                if input.is_some() && !sideband && !router_operations {
                     eprintln!(
                         "Note only basic register details are available unless the input already has them"
                     );
@@ -771,7 +869,15 @@ fn main() -> io::Result<()> {
             }
 
             dump(
-                input, dmesg, no_dmesg, script, html, sideband, time, verbose,
+                input,
+                dmesg,
+                no_dmesg,
+                script,
+                html,
+                sideband,
+                router_operations,
+                time,
+                verbose,
             )?;
         }
 
