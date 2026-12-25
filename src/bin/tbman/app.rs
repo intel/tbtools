@@ -3266,15 +3266,18 @@ fn trace_record(record: &Record, problem: bool) -> SpannedString<Style> {
         ),
     };
 
-    line.append(format!(
-        "{:6}.{:06} ",
-        record.timestamp().tv_sec(),
-        record.timestamp().tv_usec()
-    ));
+    line.append(trace_timestamp(record.timestamp()));
     line.append(format!("{function:8} "));
     line.append_styled(printable(text), style);
 
     line
+}
+
+fn trace_timestamp(timestamp: &TimeVal) -> SpannedString<Style> {
+    SpannedString::styled(
+        format!("{:6}.{:06} ", timestamp.tv_sec(), timestamp.tv_usec()),
+        theme::trace_timestamp(),
+    )
 }
 
 fn trace_mark(problem: bool) -> SpannedString<Style> {
@@ -3292,12 +3295,7 @@ fn trace_mark(problem: bool) -> SpannedString<Style> {
 fn trace_entry(entry: &Entry, problem: bool) -> SpannedString<Style> {
     let mut line = trace_mark(problem);
 
-    let timestamp = format!(
-        "{:6}.{:06} ",
-        entry.timestamp().tv_sec(),
-        entry.timestamp().tv_usec()
-    );
-    line.append(timestamp);
+    line.append(trace_timestamp(entry.timestamp()));
     line.append(format!("{:8} ", entry.function()));
     let mut pdf = entry.pdf().to_string();
     match entry.pdf() {
@@ -3308,7 +3306,7 @@ fn trace_entry(entry: &Entry, problem: bool) -> SpannedString<Style> {
 
         _ => (),
     }
-    line.append(format!("{pdf:25} "));
+    line.append_styled(format!("{pdf:25} "), theme::trace_packet(entry.pdf()));
     line.append(format!("{:<6} ", entry.domain_index()));
     line.append(format!("{:<10x} ", entry.route()));
 

@@ -13,6 +13,7 @@ use cursive::{
     utils::span::SpannedString,
 };
 use std::{env, sync::OnceLock};
+use tbtools::Pdf;
 
 // These are mostly the same as in the dark theme of the HTML page.
 const PAGE: Color = Color::Rgb(0x07, 0x15, 0x25);
@@ -311,6 +312,19 @@ pub fn trace_dropped() -> Style {
         bold(RED),
         Style::from(ColorStyle::new(BaseColor::Red, BaseColor::White)).combine(Effect::Bold),
     )
+}
+
+pub fn trace_timestamp() -> Style {
+    pick(text(MUTED), Style::default())
+}
+
+pub fn trace_packet(pdf: Pdf) -> Style {
+    let color = match pdf {
+        Pdf::ReadRequest | Pdf::WriteRequest | Pdf::XdomainRequest | Pdf::IcmRequest => ACCENT,
+        Pdf::ReadResponse | Pdf::WriteResponse | Pdf::XdomainResponse | Pdf::IcmResponse => GREEN,
+        _ => YELLOW,
+    };
+    pick(text(color), Style::default())
 }
 
 pub fn trace_log() -> Style {
