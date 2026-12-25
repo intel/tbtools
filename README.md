@@ -228,6 +228,10 @@ two of them, and `Data.1` to access only the second one.
 
 The register names are in [sideband.json](src/data/sideband.json).
 
+`tbman` shows the same registers in the register view when `Sideband` is
+selected as the config space, or when it is opened for a retimer. There
+they are read-only.
+
 ## Port operations
 
 `tbsb` runs port operations without need to know how the metadata and data

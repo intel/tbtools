@@ -30,12 +30,13 @@ use std::{
     thread,
 };
 use tbtools::{
-    Device, Kind, Pdf, Version,
+    Address, Device, Kind, Pdf, Version,
     debugfs::{Adapter, BitField, BitFields, Name, PathEntry, Register, Type},
     drom::{DromEntry, RankType, SingleDataPathPreference, TmuMode, TmuRate},
     kmsg::{self, Message},
     monitor::{self, ChangeEvent},
     operation::Operations,
+    sideband::{self, Opcode, Sideband, SidebandRegister},
     trace::{
         self, Analysis, Entry, HtmlInfo, HtmlPage, OtherEntry, Record, Registers, SidebandAccess,
         SidebandDecoder, SidebandDescription,
@@ -172,7 +173,7 @@ const MAIN_COMMANDS: [Command; 18] = [
     Command {
         key: "F8",
         desc: "Regs",
-        help: "Access device config spaces",
+        help: "Access device config spaces, or sideband of a retimer",
         menu: true,
     },
     Command {
@@ -1350,6 +1351,37 @@ fn build_tunnels(siv: &mut Cursive) {
     update_tunnel_view(siv);
 }
 
+/// What the register view shows.
+#[derive(Clone, Copy, PartialEq)]
+enum RegisterSpace {
+    Config(ConfigSpace),
+    Sideband,
+}
+
+impl RegisterSpace {
+    fn has_adapters(&self) -> bool {
+        !matches!(
+            self,
+            Self::Config(ConfigSpace::Unknown) | Self::Config(ConfigSpace::Router)
+        )
+    }
+}
+
+#[derive(Clone)]
+enum ListedRegister {
+    Config(Register),
+    Sideband(SidebandRegister),
+}
+
+impl ListedRegister {
+    fn name(&self) -> Option<&str> {
+        match self {
+            Self::Config(reg) => reg.name(),
+            Self::Sideband(reg) => reg.name(),
+        }
+    }
+}
+
 fn list_header(space: &ConfigSpace) -> String {
     match *space {
         ConfigSpace::Unknown => String::from(""),
@@ -1397,9 +1429,46 @@ fn list_entry(space: &ConfigSpace, reg: &Register) -> SpannedString<Style> {
     entry
 }
 
-fn selected_space(siv: &mut Cursive) -> ConfigSpace {
-    let spaces = siv.find_name::<SelectView<ConfigSpace>>("spaces").unwrap();
-    *spaces.selection().unwrap()
+/// Formats double word of a sideband register, leaving out what is past the end of it.
+fn sideband_value(reg: &SidebandRegister, index: usize) -> String {
+    let value = reg.dwords()[index];
+    let width = (reg.bytes().len() - index * 4).min(4) * 2;
+
+    format!("{value:0width$x}")
+}
+
+fn sideband_opcode(reg: &SidebandRegister) -> Option<String> {
+    let value = *reg.dwords().first()?;
+
+    // There is nothing to show if the previous operation completed successfully.
+    (reg.offset() == sideband::OPCODE && value != 0).then(|| Opcode(value).to_string())
+}
+
+fn sideband_list_entry(reg: &SidebandRegister) -> String {
+    let mut value = sideband_value(reg, 0);
+    if reg.bytes().len() > 4 {
+        value.push('…');
+    }
+
+    let mut line = format!(
+        "{:<6} {:<4} {value:<9} {}",
+        format!("{:02x}", reg.offset()),
+        reg.bytes().len(),
+        reg.name().unwrap_or_default()
+    );
+    if let Some(opcode) = sideband_opcode(reg) {
+        line.push_str(&format!(" ({opcode})"));
+    }
+
+    line
+}
+
+fn selected_space(siv: &mut Cursive) -> RegisterSpace {
+    match siv.find_name::<SelectView<RegisterSpace>>("spaces") {
+        Some(spaces) => *spaces.selection().unwrap(),
+        // There is nothing to select from for retimers.
+        None => RegisterSpace::Sideband,
+    }
 }
 
 fn selected_adapter<'a>(siv: &mut Cursive, device: &'a mut Device) -> &'a mut Adapter {
@@ -1409,13 +1478,151 @@ fn selected_adapter<'a>(siv: &mut Cursive, device: &'a mut Device) -> &'a mut Ad
     device.adapter_mut(*adapter).unwrap()
 }
 
+/// Lists the adapters that have registers in the selected space.
+fn populate_adapters(siv: &mut Cursive) {
+    let space = selected_space(siv);
+    let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
+    let Some(index) = devices.selected_id() else {
+        return;
+    };
+    let device = devices.get_item_mut(index).unwrap().1;
+
+    let adapters: &mut SelectView<u8> = &mut siv.find_name("adapters").unwrap();
+    let previous = adapters.selection();
+    adapters.clear();
+
+    for adapter in device.adapters().into_iter().flatten() {
+        if !adapter.is_valid() || (space == RegisterSpace::Sideband && !adapter.has_sideband()) {
+            continue;
+        }
+
+        let kind = if adapter.is_lane0() {
+            String::from("Lane 0")
+        } else if adapter.is_lane1() {
+            String::from("Lane 1")
+        } else {
+            adapter.kind().to_string()
+        };
+        adapters.add_item(format!("{} / {kind}", adapter.adapter()), adapter.adapter());
+    }
+
+    let index = previous.and_then(|p| adapters.iter().position(|(_, a)| *a == *p));
+    if let Some(index) = index {
+        let _ = adapters.set_selection(index);
+    }
+}
+
+/// Lists the USB4 port and its retimers.
+fn populate_targets(siv: &mut Cursive) {
+    let devices: &SelectView<Device> = &siv.find_name(DEVICES).unwrap();
+    let Some(device) = devices.selection() else {
+        return;
+    };
+
+    let targets: &mut SelectView<Option<u8>> = &mut siv.find_name("targets").unwrap();
+    targets.clear();
+    targets.add_item("USB4 port", None);
+
+    let adapters: &SelectView<u8> = &siv.find_name("adapters").unwrap();
+    let Some(adapter) = adapters.selection() else {
+        return;
+    };
+
+    let mut retimers: Vec<_> = devices
+        .iter()
+        .map(|(_, d)| d)
+        .filter(|d| {
+            d.kind() == Kind::Retimer
+                && d.domain_index() == device.domain_index()
+                && d.route() == device.route()
+                && d.adapter_num() == *adapter
+        })
+        .map(|d| d.index())
+        .collect();
+    retimers.sort_unstable();
+
+    for index in retimers {
+        targets.add_item(format!("Retimer {index}"), Some(index));
+    }
+}
+
+fn read_sideband(siv: &mut Cursive, device: &mut Device) -> io::Result<Sideband> {
+    let Some(targets) = siv.find_name::<SelectView<Option<u8>>>("targets") else {
+        // The selection may have moved to another device if the retimer was unplugged.
+        if device.kind() != Kind::Retimer {
+            return Err(io::Error::other("the retimer is gone"));
+        }
+        return Sideband::new(&Address::Retimer {
+            domain: device.domain_index() as u8,
+            route: device.route(),
+            adapter: device.adapter_num(),
+            index: device.index(),
+        });
+    };
+
+    let adapter = selected_adapter(siv, device);
+
+    match targets.selection().as_deref() {
+        Some(Some(index)) => adapter.retimer_sideband(*index),
+        _ => adapter.sideband(),
+    }
+}
+
+fn read_sideband_registers(siv: &mut Cursive, device: &mut Device) {
+    let sideband = read_sideband(siv, device);
+
+    let regs = match sideband {
+        Ok(sideband) => sideband.registers().to_vec(),
+        Err(err) => {
+            siv.add_layer(ThemedView::new(
+                theme::dialog(),
+                Layer::new(Dialog::info(format!(
+                    "Failed to read sideband registers: {err}"
+                ))),
+            ));
+            // Do not leave registers of another target there.
+            Vec::new()
+        }
+    };
+
+    show_registers(
+        siv,
+        "Offset Size Value     Name",
+        regs.into_iter()
+            .map(|r| (sideband_list_entry(&r).into(), ListedRegister::Sideband(r)))
+            .collect(),
+    );
+}
+
+fn show_registers(
+    siv: &mut Cursive,
+    header: &str,
+    regs: Vec<(SpannedString<Style>, ListedRegister)>,
+) {
+    let headers: &mut TextView = &mut siv.find_name("headers").unwrap();
+    headers.set_content(SpannedString::styled(header, theme::dialog_label()));
+
+    let registers: &mut SelectView<ListedRegister> = &mut siv.find_name(VIEW_REGISTERS).unwrap();
+    registers.clear();
+
+    if !regs.is_empty() {
+        registers.add_all(regs);
+
+        let cb = registers.set_selection(0);
+        cb(siv);
+    }
+}
+
 fn read_registers(siv: &mut Cursive) {
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
 
     if let Some(index) = devices.selected_id() {
         let device = devices.get_item_mut(index).unwrap().1;
 
-        let space = selected_space(siv);
+        let RegisterSpace::Config(space) = selected_space(siv) else {
+            read_sideband_registers(siv, device);
+            return;
+        };
         let adapter = selected_adapter(siv, device);
 
         let hw_regs = match space {
@@ -1478,30 +1685,21 @@ fn read_registers(siv: &mut Cursive) {
             }
         };
 
-        let headers: &mut TextView = &mut siv.find_name("headers").unwrap();
-        let mut header = SpannedString::new();
-        header.append_styled(list_header(&space), theme::dialog_label());
-        headers.set_content(header);
-
-        // Clear the existing views.
-        let registers: &mut SelectView<Register> = &mut siv.find_name(VIEW_REGISTERS).unwrap();
-        registers.clear();
-
-        if let Some(hw_regs) = hw_regs {
-            // We clone the hardware register for simplicity. Probably could use some fancy
-            // RefCell<T> directly but for now every time a register needs to be written back to
-            // the hardware, we should first update the actual register (device or adapter) before
-            // calling the write_changed().
-            registers.add_all(hw_regs.iter().map(|r| (list_entry(&space, r), r.clone())));
-
-            let cb = registers.set_selection(0);
-            cb(siv);
-        }
+        // We clone the hardware register for simplicity. Probably could use some fancy RefCell<T>
+        // directly but for now every time a register needs to be written back to the hardware, we
+        // should first update the actual register (device or adapter) before calling the
+        // write_changed().
+        let regs = hw_regs
+            .into_iter()
+            .flatten()
+            .map(|r| (list_entry(&space, r), ListedRegister::Config(r.clone())))
+            .collect();
+        show_registers(siv, &list_header(&space), regs);
     }
 }
 
 fn search_registers(siv: &mut Cursive) {
-    let registers: &SelectView<Register> = &siv.find_name(VIEW_REGISTERS).unwrap();
+    let registers: &SelectView<ListedRegister> = &siv.find_name(VIEW_REGISTERS).unwrap();
     if registers.is_empty() {
         return;
     }
@@ -1520,7 +1718,7 @@ fn search_registers(siv: &mut Cursive) {
                             })
                             .unwrap();
 
-                        let registers: &mut SelectView<Register> =
+                        let registers: &mut SelectView<ListedRegister> =
                             &mut s.find_name(VIEW_REGISTERS).unwrap();
                         let mut index = None;
 
@@ -1557,7 +1755,7 @@ fn write_changed(siv: &mut Cursive) -> bool {
     let index = devices.selected_id().unwrap();
     let device = devices.get_item_mut(index).unwrap().1;
 
-    if selected_space(siv) == ConfigSpace::Router {
+    if selected_space(siv) == RegisterSpace::Config(ConfigSpace::Router) {
         if let Err(err) = device.write_changed() {
             siv.add_layer(ThemedView::new(
                 theme::dialog(),
@@ -1583,6 +1781,14 @@ fn write_changed(siv: &mut Cursive) -> bool {
 }
 
 fn write_registers(siv: &mut Cursive) {
+    if selected_space(siv) == RegisterSpace::Sideband {
+        siv.add_layer(ThemedView::new(
+            theme::dialog(),
+            Layer::new(Dialog::info("Sideband registers are read-only")),
+        ));
+        return;
+    }
+
     if write_changed(siv) {
         read_registers(siv);
     }
@@ -1637,18 +1843,22 @@ fn populate_fields(siv: &mut Cursive, reg: &Register) {
             &util::bytes_to_ascii(&reg.value().to_be_bytes()),
         ));
 
-        if let Some(fields) = reg.fields() {
-            let mut v = LinearLayout::vertical();
-
-            for field in fields {
-                v.add_child(build_field_detail(reg, field, None));
-            }
-
-            let p = Panel::new(v).title("Fields").title_position(HAlign::Left);
-            l.add_child(DummyView);
-            l.add_child(p);
-        }
+        add_fields(l, reg);
     });
+}
+
+fn add_fields(l: &mut LinearLayout, reg: &dyn BitFields<u32>) {
+    if let Some(fields) = reg.fields() {
+        let mut v = LinearLayout::vertical();
+
+        for field in fields {
+            v.add_child(build_field_detail(reg, field, None));
+        }
+
+        let p = Panel::new(v).title("Fields").title_position(HAlign::Left);
+        l.add_child(DummyView);
+        l.add_child(p);
+    }
 }
 
 fn enable_update_button(d: &mut Dialog, enable: bool) {
@@ -1672,9 +1882,9 @@ fn update_dialog_title(d: &mut Dialog, r: &Register) {
 }
 
 fn edit_register(siv: &mut Cursive, text: &str, base: usize) {
-    let registers: &mut SelectView<Register> = &mut siv.find_name(VIEW_REGISTERS).unwrap();
+    let registers: &mut SelectView<ListedRegister> = &mut siv.find_name(VIEW_REGISTERS).unwrap();
     if let Some(index) = registers.selected_id()
-        && let Some((_, reg)) = registers.get_item_mut(index)
+        && let Some((_, ListedRegister::Config(reg))) = registers.get_item_mut(index)
     {
         let mut r = reg.clone();
 
@@ -1708,9 +1918,9 @@ fn edit_register(siv: &mut Cursive, text: &str, base: usize) {
 }
 
 fn update_register(siv: &mut Cursive) {
-    let registers: &mut SelectView<Register> = &mut siv.find_name(VIEW_REGISTERS).unwrap();
+    let registers: &mut SelectView<ListedRegister> = &mut siv.find_name(VIEW_REGISTERS).unwrap();
     if let Some(index) = registers.selected_id()
-        && let Some((entry, reg)) = registers.get_item_mut(index)
+        && let Some((entry, ListedRegister::Config(reg))) = registers.get_item_mut(index)
     {
         // Since VIEW_REGISTERS contains a copy of the actual registers we need to find out the
         // matching hardware register again here and update it along with the copy.
@@ -1718,7 +1928,9 @@ fn update_register(siv: &mut Cursive) {
         let index = devices.selected_id().unwrap();
         let device = devices.get_item_mut(index).unwrap().1;
         let offset = reg.offset();
-        let space = selected_space(siv);
+        let RegisterSpace::Config(space) = selected_space(siv) else {
+            return;
+        };
 
         let hw_reg = match space {
             ConfigSpace::Unknown => panic!(),
@@ -1749,6 +1961,84 @@ fn update_register(siv: &mut Cursive) {
             }
         });
     }
+}
+
+fn view_sideband_register(siv: &mut Cursive, reg: &SidebandRegister) {
+    const DWORDS_PER_ROW: usize = 4;
+
+    let mut l = LinearLayout::vertical();
+    let bytes = reg.bytes();
+
+    l.add_child(build_dialog_detail(
+        "Offset:",
+        16,
+        &format!("0x{:02x}", reg.offset()),
+    ));
+    l.add_child(build_dialog_detail(
+        "Size:",
+        16,
+        &format!("{} bytes", bytes.len()),
+    ));
+
+    if bytes.len() <= 4 {
+        let binary: Vec<_> = bytes.iter().rev().map(|b| format!("{b:08b}")).collect();
+
+        l.add_child(build_dialog_detail(
+            "Hex:",
+            16,
+            &format!("0x{}", sideband_value(reg, 0)),
+        ));
+        l.add_child(build_dialog_detail(
+            "Binary:",
+            16,
+            &format!("0b{}", binary.join(" ")),
+        ));
+        l.add_child(build_dialog_detail(
+            "Char:",
+            16,
+            &util::bytes_to_ascii(bytes),
+        ));
+        if let Some(opcode) = sideband_opcode(reg) {
+            l.add_child(build_dialog_detail("Operation:", 16, &opcode));
+        }
+    } else {
+        l.add_child(DummyView);
+
+        for (i, row) in bytes.chunks(DWORDS_PER_ROW * 4).enumerate() {
+            let first = i * DWORDS_PER_ROW;
+            let values: Vec<_> = (first..first + row.len().div_ceil(4))
+                .map(|index| sideband_value(reg, index))
+                .collect();
+
+            l.add_child(build_dialog_detail(
+                &format!("{first}:"),
+                4,
+                &format!("{:<35}  {}", values.join(" "), util::bytes_to_ascii(row)),
+            ));
+        }
+    }
+
+    add_fields(&mut l, reg);
+
+    siv.add_layer(ThemedView::new(
+        theme::dialog(),
+        Layer::new(
+            OnEventView::new(
+                Dialog::around(l)
+                    .title(format!("Register: {reg}"))
+                    .title_position(HAlign::Left)
+                    .button("Close", |s| {
+                        s.pop_layer();
+                    }),
+            )
+            .on_event('q', |s| {
+                s.pop_layer();
+            })
+            .on_event(Key::Esc, |s| {
+                s.pop_layer();
+            }),
+        ),
+    ));
 }
 
 fn view_register(siv: &mut Cursive, reg: &Register, writable: bool) {
@@ -1855,12 +2145,78 @@ fn view_register(siv: &mut Cursive, reg: &Register, writable: bool) {
     populate_fields(siv, reg);
 }
 
+/// Adds the views that select which registers are shown.
+fn add_register_selectors(content: &mut LinearLayout, device: &Device) {
+    let mut spaces = SelectView::new()
+        .popup()
+        .on_submit(|s, space: &RegisterSpace| {
+            populate_adapters(s);
+            populate_targets(s);
+            read_registers(s);
+
+            let adapters = space.has_adapters();
+            let targets = *space == RegisterSpace::Sideband;
+
+            // Enable/disable the other selectors depending on the config space.
+            for (name, visible) in [("adapters_visible", adapters), ("targets_visible", targets)] {
+                s.call_on_name(name, |v: &mut HideableView<ListView>| {
+                    v.set_visible(visible);
+                });
+            }
+        })
+        .item("None", RegisterSpace::Config(ConfigSpace::Unknown))
+        .item("Router", RegisterSpace::Config(ConfigSpace::Router))
+        .item("Adapter", RegisterSpace::Config(ConfigSpace::Adapter))
+        .item("Path", RegisterSpace::Config(ConfigSpace::Path))
+        .item("Counters", RegisterSpace::Config(ConfigSpace::Counters));
+
+    if device
+        .adapters()
+        .is_some_and(|a| a.iter().any(|a| a.has_sideband()))
+    {
+        spaces.add_item("Sideband", RegisterSpace::Sideband);
+    }
+
+    let adapters = SelectView::<u8>::new().popup().on_submit(|s, _| {
+        populate_targets(s);
+        read_registers(s);
+    });
+
+    let targets = SelectView::<Option<u8>>::new()
+        .popup()
+        .on_submit(|s, _| read_registers(s));
+
+    content
+        .add_child(ListView::new().child("Config space", spaces.with_name("spaces").max_width(15)));
+    content.add_child(
+        HideableView::new(
+            ListView::new().child("Adapter", adapters.with_name("adapters").max_width(25)),
+        )
+        .hidden()
+        .with_name("adapters_visible"),
+    );
+    content.add_child(
+        HideableView::new(
+            ListView::new().child("Target", targets.with_name("targets").max_width(15)),
+        )
+        .hidden()
+        .with_name("targets_visible"),
+    );
+    content.add_child(DummyView);
+}
+
 fn build_registers(siv: &mut Cursive) {
-    if !check_router(siv) {
+    let is_retimer = {
+        let devices: &SelectView<Device> = &siv.find_name(DEVICES).unwrap();
+        devices
+            .selection()
+            .is_some_and(|d| d.kind() == Kind::Retimer)
+    };
+    if !is_retimer && !check_router(siv) {
         return;
     }
 
-    let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
+    let mut devices = siv.find_name::<SelectView<Device>>(DEVICES).unwrap();
     let index = devices.selected_id();
     if index.is_none() {
         return;
@@ -1919,7 +2275,7 @@ fn build_registers(siv: &mut Cursive) {
     ];
 
     // Only allow writing if `CONFIG_USB4_DEBUGFS_WRITE=y` is set in the kernel configuration.
-    let writable = device.registers_writable();
+    let writable = !is_retimer && device.registers_writable();
 
     if writable {
         commands.push(Command {
@@ -1930,64 +2286,35 @@ fn build_registers(siv: &mut Cursive) {
         });
     }
 
-    if let Err(err) = device.read_adapters() {
-        siv.add_layer(ThemedView::new(
-            theme::dialog(),
-            Layer::new(Dialog::info(format!("Device adapters read failed: {err}",))),
-        ));
-        return;
-    };
+    let mut content = LinearLayout::vertical();
 
-    let spaces = SelectView::new()
-        .popup()
-        .on_submit(|s, space| {
-            read_registers(s);
-
-            // Enable/disable adapters view depending on the config space.
-            s.call_on_name("adapters_visible", |v: &mut HideableView<ListView>| {
-                if *space == ConfigSpace::Router || *space == ConfigSpace::Unknown {
-                    v.hide();
-                } else {
-                    v.unhide();
-                }
-            });
-        })
-        .item("None", ConfigSpace::Unknown)
-        .item("Router", ConfigSpace::Router)
-        .item("Adapter", ConfigSpace::Adapter)
-        .item("Path", ConfigSpace::Path)
-        .item("Counters", ConfigSpace::Counters);
-
-    let mut adapters = SelectView::new()
-        .popup()
-        .on_submit(|s, _| read_registers(s));
-
-    if let Some(all_adapters) = device.adapters_mut() {
-        for adapter in all_adapters {
-            if adapter.is_valid() {
-                if adapter.is_lane0() {
-                    adapters.add_item(format!("{} / Lane 0", adapter.adapter()), adapter.adapter());
-                } else if adapter.is_lane1() {
-                    adapters.add_item(format!("{} / Lane 1", adapter.adapter()), adapter.adapter());
-                } else {
-                    adapters.add_item(
-                        format!("{} / {}", adapter.adapter(), adapter.kind()),
-                        adapter.adapter(),
-                    );
-                }
-            }
-        }
+    if !is_retimer {
+        if let Err(err) = device.read_adapters() {
+            siv.add_layer(ThemedView::new(
+                theme::dialog(),
+                Layer::new(Dialog::info(format!("Device adapters read failed: {err}",))),
+            ));
+            return;
+        };
+        add_register_selectors(&mut content, device);
     }
 
     let headers = TextView::new("").with_name("headers");
 
     let registers = scroll_list(
-        SelectView::<Register>::new()
-            .on_submit(move |s, r| {
-                view_register(s, r, writable);
+        SelectView::<ListedRegister>::new()
+            .on_submit(move |s, r| match r {
+                ListedRegister::Config(reg) => view_register(s, reg, writable),
+                ListedRegister::Sideband(reg) => view_sideband_register(s, reg),
             })
             .with_name(VIEW_REGISTERS),
     );
+
+    let help = if is_retimer {
+        "View sideband registers of the retimer"
+    } else {
+        "Access device configuration spaces"
+    };
 
     set_footer(siv, &commands);
 
@@ -1997,35 +2324,20 @@ fn build_registers(siv: &mut Cursive) {
         Layer::new(
             OnEventView::new(
                 Dialog::new()
-                    .content(
-                        LinearLayout::vertical()
-                            .child(
-                                ListView::new().child(
-                                    "Config space",
-                                    spaces.with_name("spaces").max_width(15),
-                                ),
-                            )
-                            .child(
-                                HideableView::new(ListView::new().child(
-                                    "Adapter",
-                                    adapters.with_name("adapters").max_width(25),
-                                ))
-                                .hidden()
-                                .with_name("adapters_visible"),
-                            )
-                            .child(DummyView)
-                            .child(headers)
-                            .child(registers),
-                    )
+                    .content(content.child(headers).child(registers))
                     .button("Close", |s| {
                         close_dialog(s, DIALOG_REGISTERS);
                     })
-                    .title("Registers")
+                    .title(if is_retimer {
+                        "Sideband registers"
+                    } else {
+                        "Registers"
+                    })
                     .title_position(HAlign::Left)
                     .with_name(DIALOG_REGISTERS),
             )
             .on_event(Key::F1, move |s| {
-                build_help(s, "Access device configuration spaces", &commands);
+                build_help(s, help, &commands);
             })
             .on_event(Key::F5, read_registers)
             .on_event(Key::F6, search_registers)
@@ -2043,6 +2355,12 @@ fn build_registers(siv: &mut Cursive) {
         .min_width(60)
         .wrap_with(|v| FitView::new(v, footer)),
     ));
+
+    // Nothing to select first so show them right away.
+    if is_retimer {
+        drop(devices);
+        read_registers(siv);
+    }
 }
 
 fn adapter_tmu_is_enhanced(adapter: &Adapter) -> bool {

@@ -1650,6 +1650,17 @@ impl Adapter {
         writer.flush()
     }
 
+    /// Returns `true` if this is an adapter whose [`sideband()`](Self::sideband) can be accessed.
+    ///
+    /// Only the lane 0 adapters of USB4 ports have sideband registers.
+    pub fn has_sideband(&self) -> bool {
+        self.debugfs_path().is_some_and(|path| {
+            path.join(format!("port{}", self.adapter))
+                .join("sb_regs")
+                .exists()
+        })
+    }
+
     /// Reads the sideband registers of the USB4 port.
     ///
     /// This must be lane 0 adapter of a USB4 port. The registers are not cached and
