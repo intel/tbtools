@@ -2863,6 +2863,167 @@ fn append_previous(
     }
 }
 
+const RECORD_COMMANDS: [Command; 5] = [
+    Command {
+        key: "q/ESC",
+        desc: "Close",
+        help: "Close the dialog",
+        menu: true,
+    },
+    Command {
+        key: "F1",
+        desc: "Help",
+        help: "Show this help",
+        menu: true,
+    },
+    Command {
+        key: "←/→",
+        desc: "Prev/Next",
+        help: "Previous or next trace entry",
+        menu: true,
+    },
+    Command {
+        key: "n/N",
+        desc: "Match",
+        help: "Next or previous match, or problem (!) if nothing is searched",
+        menu: true,
+    },
+    Command {
+        key: "p",
+        desc: "Pair",
+        help: "Jump between request and response",
+        menu: true,
+    },
+];
+
+const TRACE_COMMANDS: [Command; 11] = [
+    Command {
+        key: "q/ESC",
+        desc: "Close",
+        help: "Close the dialog",
+        menu: true,
+    },
+    Command {
+        key: "↵/ENTER",
+        desc: "View",
+        help: "View details of the selected trace entry",
+        menu: true,
+    },
+    Command {
+        key: "F1",
+        desc: "Help",
+        help: "Show this help",
+        menu: true,
+    },
+    Command {
+        key: "F2",
+        desc: "Clear",
+        help: "Clear the trace buffer",
+        menu: true,
+    },
+    Command {
+        key: "F5",
+        desc: "Refresh",
+        help: "Re-read the trace buffer",
+        menu: true,
+    },
+    Command {
+        key: "F6",
+        desc: "Jump",
+        help: "Jump to given timestamp",
+        menu: true,
+    },
+    Command {
+        key: "F7",
+        desc: "Filter",
+        help: "Select what is shown",
+        menu: true,
+    },
+    Command {
+        key: "F8",
+        desc: "Save",
+        help: "Save everything as HTML page, regardless of the filter",
+        menu: true,
+    },
+    Command {
+        key: "/",
+        desc: "Search",
+        help: "Search the rows and the register names",
+        menu: true,
+    },
+    Command {
+        key: "n/N",
+        desc: "Next",
+        help: "Next or previous match, or problem (!) if nothing is searched",
+        menu: true,
+    },
+    Command {
+        key: "p",
+        desc: "Pair",
+        help: "Jump between request and response",
+        menu: true,
+    },
+];
+
+fn close_record(siv: &mut Cursive) {
+    siv.pop_layer();
+    set_footer(siv, &TRACE_COMMANDS);
+}
+
+/// Moves the selection in the trace and shows details of the new entry instead.
+fn change_record(siv: &mut Cursive, select: impl Fn(&mut Cursive)) {
+    let previous = selected_record(siv);
+    select(siv);
+
+    if let Some(index) = selected_record(siv)
+        && Some(index) != previous
+    {
+        close_record(siv);
+        view_record(siv, &index);
+    }
+}
+
+fn select_next(siv: &mut Cursive, forward: bool) {
+    let next = siv.call_on_name(VIEW_ENTRIES, |entries: &mut SelectView<usize>| {
+        let selected = entries.selected_id()?;
+        let row = if forward {
+            selected + 1
+        } else {
+            selected.checked_sub(1)?
+        };
+        entries.get_item(row).map(|(_, index)| *index)
+    });
+
+    if let Some(index) = next.flatten() {
+        select_record(siv, index);
+    }
+}
+
+fn add_record_dialog(siv: &mut Cursive, dialog: Dialog) {
+    siv.add_layer(ThemedView::new(
+        theme::dialog(),
+        Layer::new(
+            OnEventView::new(
+                dialog
+                    .button("Close", close_record)
+                    .title_position(HAlign::Left),
+            )
+            .on_event(Key::F1, |s| {
+                build_help(s, "View details of the trace entry", &RECORD_COMMANDS);
+            })
+            .on_event(Key::Left, |s| change_record(s, |s| select_next(s, false)))
+            .on_event(Key::Right, |s| change_record(s, |s| select_next(s, true)))
+            .on_event('n', |s| change_record(s, |s| find_record(s, true)))
+            .on_event('N', |s| change_record(s, |s| find_record(s, false)))
+            .on_event('p', |s| change_record(s, jump_pair))
+            .on_event('q', close_record)
+            .on_event(Key::Esc, close_record),
+        ),
+    ));
+
+    set_footer(siv, &RECORD_COMMANDS);
+}
+
 fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
 
@@ -3068,36 +3229,22 @@ fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
         entry.timestamp().tv_usec()
     );
 
-    siv.add_layer(ThemedView::new(
-        theme::dialog(),
-        Layer::new(
-            OnEventView::new(
-                Dialog::around(
-                    LinearLayout::vertical()
-                        .child(header)
-                        .child(build_analysis(trace, index))
-                        .child(ScrollView::new(details).max_height(8))
-                        .child(DummyView)
-                        .child(
-                            Panel::new(ScrollView::new(data).max_height(15))
-                                .title("Fields")
-                                .title_position(HAlign::Left),
-                        ),
-                )
-                .button("Close", |s| {
-                    s.pop_layer();
-                })
-                .title(title)
-                .title_position(HAlign::Left),
-            )
-            .on_event('q', |s| {
-                s.pop_layer();
-            })
-            .on_event(Key::Esc, |s| {
-                s.pop_layer();
-            }),
-        ),
-    ));
+    add_record_dialog(
+        siv,
+        Dialog::around(
+            LinearLayout::vertical()
+                .child(header)
+                .child(build_analysis(trace, index))
+                .child(ScrollView::new(details).max_height(8))
+                .child(DummyView)
+                .child(
+                    Panel::new(ScrollView::new(data).max_height(15))
+                        .title("Fields")
+                        .title_position(HAlign::Left),
+                ),
+        )
+        .title(title),
+    );
 }
 
 /// Tells about the problem and the other half of the record, if any.
@@ -3139,36 +3286,20 @@ fn view_text(siv: &mut Cursive, title: &str, timestamp: &TimeVal, header: impl V
     );
     let text: Vec<_> = text.lines().map(printable).collect();
 
-    siv.add_layer(ThemedView::new(
-        theme::dialog(),
-        Layer::new(
-            OnEventView::new(
-                Dialog::around(
-                    LinearLayout::vertical()
-                        .child(header)
-                        .child(DummyView)
-                        .child(
-                            Panel::new(
-                                ScrollView::new(TextView::new(text.join("\n"))).max_height(15),
-                            )
-                            .title("Message")
-                            .title_position(HAlign::Left),
-                        ),
-                )
-                .button("Close", |s| {
-                    s.pop_layer();
-                })
-                .title(title)
-                .title_position(HAlign::Left),
-            )
-            .on_event('q', |s| {
-                s.pop_layer();
-            })
-            .on_event(Key::Esc, |s| {
-                s.pop_layer();
-            }),
-        ),
-    ));
+    add_record_dialog(
+        siv,
+        Dialog::around(
+            LinearLayout::vertical()
+                .child(header)
+                .child(DummyView)
+                .child(
+                    Panel::new(ScrollView::new(TextView::new(text.join("\n"))).max_height(15))
+                        .title("Message")
+                        .title_position(HAlign::Left),
+                ),
+        )
+        .title(title),
+    );
 }
 
 fn view_message(siv: &mut Cursive, trace: &Trace, index: usize, message: &Message) {
@@ -3880,75 +4011,6 @@ fn build_trace(siv: &mut Cursive) {
         return;
     }
 
-    const COMMANDS: [Command; 11] = [
-        Command {
-            key: "q/ESC",
-            desc: "Close",
-            help: "Close the dialog",
-            menu: true,
-        },
-        Command {
-            key: "↵/ENTER",
-            desc: "View",
-            help: "View details of the selected trace entry",
-            menu: true,
-        },
-        Command {
-            key: "F1",
-            desc: "Help",
-            help: "Show this help",
-            menu: true,
-        },
-        Command {
-            key: "F2",
-            desc: "Clear",
-            help: "Clear the trace buffer",
-            menu: true,
-        },
-        Command {
-            key: "F5",
-            desc: "Refresh",
-            help: "Re-read the trace buffer",
-            menu: true,
-        },
-        Command {
-            key: "F6",
-            desc: "Jump",
-            help: "Jump to given timestamp",
-            menu: true,
-        },
-        Command {
-            key: "F7",
-            desc: "Filter",
-            help: "Select what is shown",
-            menu: true,
-        },
-        Command {
-            key: "F8",
-            desc: "Save",
-            help: "Save everything as HTML page, regardless of the filter",
-            menu: true,
-        },
-        Command {
-            key: "/",
-            desc: "Search",
-            help: "Search the rows and the register names",
-            menu: true,
-        },
-        Command {
-            key: "n/N",
-            desc: "Next",
-            help: "Next or previous match, or problem (!) if nothing is searched",
-            menu: true,
-        },
-        Command {
-            key: "p",
-            desc: "Pair",
-            help: "Jump between request and response",
-            menu: true,
-        },
-    ];
-
     let mut header = SpannedString::new();
     header.append_styled(
         " Timestamp     Function PDF / CS                  Domain Route      Adapter",
@@ -3980,7 +4042,7 @@ fn build_trace(siv: &mut Cursive) {
                 .with_name(DIALOG_TRACE),
             )
             .on_event(Key::F1, |s| {
-                build_help(s, "View system live tracing buffer", &COMMANDS);
+                build_help(s, "View system live tracing buffer", &TRACE_COMMANDS);
             })
             .on_event(Key::F2, clear_trace)
             .on_event(Key::F5, read_entries)
@@ -3998,12 +4060,12 @@ fn build_trace(siv: &mut Cursive) {
                 close_dialog(s, DIALOG_TRACE);
             }),
         )
-        .wrap_with(|v| FitView::new(v, footer_rows(&COMMANDS).len())),
+        .wrap_with(|v| FitView::new(v, footer_rows(&TRACE_COMMANDS).len())),
     ));
 
     read_entries(siv);
 
-    set_footer(siv, &COMMANDS);
+    set_footer(siv, &TRACE_COMMANDS);
 }
 
 struct DromField {
