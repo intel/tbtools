@@ -86,7 +86,7 @@ use std::{
     collections::{HashMap, VecDeque},
     fmt::{self, Display},
     fs::{self, File, OpenOptions},
-    io::{BufRead, BufReader, BufWriter, Error, ErrorKind, Result, Write},
+    io::{BufRead, BufReader, BufWriter, Error, ErrorKind, Read, Result, Write},
     iter,
     path::{Path, PathBuf},
     sync::LazyLock,
@@ -1196,11 +1196,17 @@ pub fn disable() -> Result<()> {
     do_enable(false)
 }
 
+fn parse_written(line: &str) -> Option<(u64, u64)> {
+    let (_, counts) = line.split_once("entries-in-buffer/entries-written:")?;
+    let (entries, written) = counts.split_whitespace().next()?.split_once('/')?;
+    Some((entries.parse().ok()?, written.parse().ok()?))
+}
+
 /// Buffer that is parsed from the trace input/buffer.
 ///
 /// You can create new one and then walk over each entry by calling [`iter()`](Self::iter).
-pub struct Buffer {
-    reader: BufReader<File>,
+pub struct Buffer<R = File> {
+    reader: BufReader<R>,
     written: Option<(u64, u64)>,
     // Line that was read already but belongs to the next record.
     pending: Option<String>,
@@ -1209,14 +1215,21 @@ pub struct Buffer {
 impl Buffer {
     /// Returns new [`Buffer`] parsed from given input path.
     fn new(path: &Path) -> Result<Self> {
-        let file = OpenOptions::new().read(true).open(path)?;
-        let reader = BufReader::new(file);
+        Ok(Self::from_reader(File::open(path)?))
+    }
+}
 
-        Ok(Self {
-            reader,
+impl<R: Read> Buffer<R> {
+    /// Returns new [`Buffer`] parsed from given reader.
+    ///
+    /// Use this if the trace is not in a file, for example if it comes from standard input or needs
+    /// to be decompressed first.
+    pub fn from_reader(reader: R) -> Self {
+        Self {
+            reader: BufReader::new(reader),
             written: None,
             pending: None,
-        })
+        }
     }
 
     /// Returns iterator over parsed entries.
@@ -1267,12 +1280,6 @@ impl Buffer {
         self.written
     }
 
-    fn parse_written(line: &str) -> Option<(u64, u64)> {
-        let (_, counts) = line.split_once("entries-in-buffer/entries-written:")?;
-        let (entries, written) = counts.split_whitespace().next()?.split_once('/')?;
-        Some((entries.parse().ok()?, written.parse().ok()?))
-    }
-
     fn next_line(&mut self) -> Option<String> {
         if self.pending.is_some() {
             return self.pending.take();
@@ -1286,7 +1293,7 @@ impl Buffer {
             let line = String::from_utf8_lossy(&line);
             let line = line.trim_end_matches(['\n', '\r']);
             if line.starts_with('#') {
-                self.written = self.written.or_else(|| Self::parse_written(line));
+                self.written = self.written.or_else(|| parse_written(line));
                 continue;
             }
             return Some(line.to_string());
@@ -1294,7 +1301,7 @@ impl Buffer {
     }
 }
 
-impl Iterator for Buffer {
+impl<R: Read> Iterator for Buffer<R> {
     type Item = Entry;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -1364,6 +1371,8 @@ pub fn live_buffer() -> Result<Buffer> {
 }
 
 /// Converts the input buffer into parsed [`Buffer`].
+///
+/// Use [`Buffer::from_reader()`] if the input is not a file.
 pub fn buffer(input: &Path) -> Result<Buffer> {
     Buffer::new(input)
 }
@@ -1439,11 +1448,13 @@ mod test {
     }
 
     #[test]
-    fn parse_written() {
-        assert_eq!(
-            Buffer::parse_written("# entries-in-buffer/entries-written: 48757/66044   #P:14"),
-            Some((48757, 66044))
-        );
+    fn buffer_from_reader() {
+        let mut buffer = Buffer::from_reader(TRACE.as_bytes());
+        assert_eq!(buffer.records().count(), lines().count());
+        assert_eq!(buffer.written(), Some((48757, 66044)));
+
+        let buffer = Buffer::from_reader(TRACE.as_bytes());
+        assert_eq!(buffer.count(), lines().count());
     }
 
     #[test]
