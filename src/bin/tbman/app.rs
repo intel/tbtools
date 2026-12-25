@@ -22,7 +22,7 @@ use cursive::{
 };
 use nix::sys::time::{TimeVal, TimeValLike};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     fs::{self, File},
     io::{self, BufWriter, Write},
     path::Path,
@@ -35,7 +35,11 @@ use tbtools::{
     drom::{DromEntry, RankType, SingleDataPathPreference, TmuMode, TmuRate},
     kmsg::{self, Message},
     monitor::{self, ChangeEvent},
-    trace::{self, Analysis, Entry, HtmlInfo, HtmlPage, OtherEntry, Record, Registers},
+    operation::Operations,
+    trace::{
+        self, Analysis, Entry, HtmlInfo, HtmlPage, OtherEntry, Record, Registers, SidebandAccess,
+        SidebandDecoder, SidebandDescription,
+    },
     tunnel::{self, Details, Tunnel},
     util, {self, ConfigSpace},
 };
@@ -79,6 +83,7 @@ const VIEW_FILTER_LOG: &str = "view.filter.log";
 const VIEW_FILTER_CONTROL: &str = "view.filter.control";
 const VIEW_FILTER_OTHER: &str = "view.filter.other";
 const VIEW_FILTER_PROBLEMS: &str = "view.filter.problems";
+const VIEW_FILTER_SIDEBAND: &str = "view.filter.sideband";
 const VIEW_FILTER_DOMAIN: &str = "view.filter.domain";
 const VIEW_FILTER_ROUTE: &str = "view.filter.route";
 
@@ -203,8 +208,37 @@ struct Trace {
     // Number of entries in the buffer and how many were written to it.
     written: Option<(u64, u64)>,
     analysis: Analysis,
+    sideband: Vec<TraceAccess>,
+    // Index of the sideband access for each record that is part of one.
+    accesses: HashMap<usize, usize>,
     // Register names of each record in lower case, filled in when searching the first time.
     names: OnceLock<Vec<String>>,
+}
+
+impl Trace {
+    fn access(&self, index: usize) -> Option<&TraceAccess> {
+        self.sideband.get(*self.accesses.get(&index)?)
+    }
+
+    /// Returns the sideband access that ends in this record.
+    fn access_end(&self, index: usize) -> Option<&TraceAccess> {
+        self.access(index)
+            .filter(|access| access.records.last() == Some(&index))
+    }
+
+    fn is_problem(&self, index: usize) -> bool {
+        self.analysis.problem(index).is_some()
+            || self
+                .access_end(index)
+                .is_some_and(|access| access.description.is_problem)
+    }
+}
+
+/// Sideband register access and the records it consists of.
+struct TraceAccess {
+    records: Vec<usize>,
+    is_poll: bool,
+    description: SidebandDescription,
 }
 
 /// Domain number and route string.
@@ -217,6 +251,7 @@ struct TraceFilter {
     control: bool,
     other: bool,
     problems: bool,
+    sideband: bool,
     domain: Option<u32>,
     route: Option<Route>,
 }
@@ -228,6 +263,7 @@ impl Default for TraceFilter {
             control: true,
             other: true,
             problems: false,
+            sideband: false,
             domain: None,
             route: None,
         }
@@ -240,13 +276,15 @@ impl TraceFilter {
     }
 
     fn matches(&self, trace: &Trace, index: usize) -> bool {
-        if self.problems && trace.analysis.problem(index).is_none() {
+        if self.problems && !trace.is_problem(index) {
             return false;
         }
 
         match &trace.records[index] {
             Record::Control(entry) => {
                 self.control
+                    // The ones that only wait for a port operation to complete are not interesting.
+                    && (!self.sideband || trace.access_end(index).is_some_and(|a| !a.is_poll))
                     && self.is_domain(entry.domain_index())
                     && self
                         .route
@@ -2602,6 +2640,38 @@ fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
         }
     }
 
+    // Put this first because it tells what the packet is for.
+    let mut sideband = LinearLayout::vertical();
+    if let Some(access) = trace.access(index) {
+        let description = &access.description;
+        let mut line = SpannedString::new();
+        line.append_styled(format!("{:>14} ", "Sideband:"), theme::dialog_label());
+        if description.is_problem {
+            line.append_styled(description.to_string(), theme::trace_dropped());
+        } else {
+            line.append(description.to_string());
+        }
+        sideband.add_child(TextView::new(line));
+
+        for field in &description.fields {
+            let bits = field
+                .bits
+                .map(|(start, end)| format!("[{start:02}:{end:02}] "))
+                .unwrap_or_default();
+            let mut line = SpannedString::new();
+            line.append(format!(
+                "{:15}{bits}{:>10} {}",
+                "",
+                field.format_value(),
+                field.name
+            ));
+            if let Some(name) = &field.value_name {
+                line.append(format!(" → {name}"));
+            }
+            sideband.add_child(TextView::new(line));
+        }
+    }
+
     let title = format!(
         "Packet @{}.{:06} ",
         entry.timestamp().tv_sec(),
@@ -2616,6 +2686,7 @@ fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
                     LinearLayout::vertical()
                         .child(header)
                         .child(build_analysis(trace, index))
+                        .child(ScrollView::new(sideband).max_height(8))
                         .child(DummyView)
                         .child(
                             Panel::new(ScrollView::new(data).max_height(15))
@@ -2883,13 +2954,59 @@ fn read_entries(siv: &mut Cursive) {
     set_records(siv, records, written);
 }
 
+/// Finds the sideband accesses. They are decoded from several control packets.
+fn trace_sideband(siv: &mut Cursive, records: &[Record]) -> Vec<TraceAccess> {
+    let Ok(operations) = Operations::new() else {
+        return Vec::new();
+    };
+    let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
+    let mut decoder = SidebandDecoder::default();
+    let mut registers = Registers::default();
+    let mut packets = Vec::new();
+    let mut accesses = Vec::new();
+
+    for (index, record) in records.iter().enumerate() {
+        let Record::Control(entry) = record else {
+            continue;
+        };
+        // Reading the registers takes time so this only helps if they were read already.
+        let device = devices.iter().map(|(_, d)| d).find(|d| {
+            d.is_router() && d.domain_index() == entry.domain_index() && d.route() == entry.route()
+        });
+        registers.update(entry);
+        packets.push(index);
+        accesses.extend(decoder.update(entry, device, &registers));
+    }
+    accesses.extend(decoder.finish());
+
+    accesses
+        .iter()
+        .map(|access: &SidebandAccess| TraceAccess {
+            records: access.packets().iter().map(|p| packets[*p]).collect(),
+            is_poll: access.is_poll(),
+            description: access.describe(&operations),
+        })
+        .collect()
+}
+
 fn set_records(siv: &mut Cursive, records: Vec<Record>, written: Option<(u64, u64)>) {
     let mut analysis = Analysis::new(&records);
-    let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
-    analysis.check_access(&records, devices.iter_mut().map(|(_, d)| d));
+    {
+        let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
+        analysis.check_access(&records, devices.iter_mut().map(|(_, d)| d));
+    }
+
+    let sideband = trace_sideband(siv, &records);
+    let accesses = sideband
+        .iter()
+        .enumerate()
+        .flat_map(|(i, access)| access.records.iter().map(move |record| (*record, i)))
+        .collect();
 
     trace_state(siv).trace = Arc::new(Trace {
         analysis,
+        sideband,
+        accesses,
         records,
         written,
         names: OnceLock::new(),
@@ -2908,8 +3025,12 @@ fn update_entries(siv: &mut Cursive, selected: usize) {
     siv.call_on_name(VIEW_ENTRIES, |entries: &mut SelectView<usize>| {
         entries.clear();
         for index in &shown {
-            let problem = trace.analysis.problem(*index).is_some();
-            entries.add_item(trace_record(&trace.records[*index], problem), *index);
+            let problem = trace.is_problem(*index);
+            let mut line = trace_record(&trace.records[*index], problem);
+            if let Some(access) = trace.access_end(*index) {
+                line.append(format!("▸ {}", access.description));
+            }
+            entries.add_item(line, *index);
         }
     });
 
@@ -3061,6 +3182,10 @@ fn filter_trace(siv: &mut Cursive) {
         .child(
             "Only problems",
             checkbox(filter.problems, VIEW_FILTER_PROBLEMS),
+        )
+        .child(
+            "Only sideband",
+            checkbox(filter.sideband, VIEW_FILTER_SIDEBAND),
         );
 
     siv.add_layer(ThemedView::new(
@@ -3078,6 +3203,7 @@ fn filter_trace(siv: &mut Cursive) {
                             control: checked(VIEW_FILTER_CONTROL).unwrap(),
                             other: checked(VIEW_FILTER_OTHER).unwrap(),
                             problems: checked(VIEW_FILTER_PROBLEMS).unwrap(),
+                            sideband: checked(VIEW_FILTER_SIDEBAND).unwrap(),
                             domain: s
                                 .call_on_name(
                                     VIEW_FILTER_DOMAIN,
@@ -3193,7 +3319,7 @@ fn find_record(siv: &mut Cursive, forward: bool) {
             .filter_map(|row| entries.get_item(row))
             .find(|(text, index)| {
                 if search.is_empty() {
-                    trace.analysis.problem(**index).is_some()
+                    trace.is_problem(**index)
                 } else {
                     text.to_lowercase().contains(&search)
                         || trace

@@ -479,7 +479,8 @@ the current trace buffer merged with the kernel log. In the trace view <kbd>&lt;
 <kbd>/</kbd> searches and <kbd>p</kbd> jumps between request and response. <kbd>&lt;F8&gt;</kbd> saves everything as the
 HTML page described above. The packet view shows what a
 write changes too. Rows that look like a problem are marked
-with `!`.
+with `!`. Sideband register accesses are shown on the row where they end, and
+in the packet view.
 
 If the router is USB4, a write is also a problem if it changes vendor defined
 bits of a register, or sets reserved bits that must be zero. The previous value
