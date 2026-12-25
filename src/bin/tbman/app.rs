@@ -38,8 +38,8 @@ use tbtools::{
     operation::Operations,
     sideband::{self, Opcode, Sideband, SidebandRegister},
     trace::{
-        self, Analysis, Entry, HtmlInfo, HtmlPage, OtherEntry, Record, Registers, SidebandAccess,
-        SidebandDecoder, SidebandDescription,
+        self, Analysis, Entry, HtmlInfo, HtmlPage, OtherEntry, Record, Registers, RouterOperation,
+        RouterOperationDecoder, SidebandAccess, SidebandDecoder,
     },
     tunnel::{self, Details, Tunnel},
     util, {self, ConfigSpace},
@@ -85,6 +85,7 @@ const VIEW_FILTER_CONTROL: &str = "view.filter.control";
 const VIEW_FILTER_OTHER: &str = "view.filter.other";
 const VIEW_FILTER_PROBLEMS: &str = "view.filter.problems";
 const VIEW_FILTER_SIDEBAND: &str = "view.filter.sideband";
+const VIEW_FILTER_OPERATIONS: &str = "view.filter.operations";
 const VIEW_FILTER_DOMAIN: &str = "view.filter.domain";
 const VIEW_FILTER_ROUTE: &str = "view.filter.route";
 
@@ -209,19 +210,20 @@ struct Trace {
     // Number of entries in the buffer and how many were written to it.
     written: Option<(u64, u64)>,
     analysis: Analysis,
-    sideband: Vec<TraceAccess>,
-    // Index of the sideband access for each record that is part of one.
-    accesses: HashMap<usize, usize>,
+    // Sideband accesses and router operations.
+    accesses: Vec<TraceAccess>,
+    // Index of the access for each record that is part of one.
+    access_index: HashMap<usize, usize>,
     // Register names of each record in lower case, filled in when searching the first time.
     names: OnceLock<Vec<String>>,
 }
 
 impl Trace {
     fn access(&self, index: usize) -> Option<&TraceAccess> {
-        self.sideband.get(*self.accesses.get(&index)?)
+        self.accesses.get(*self.access_index.get(&index)?)
     }
 
-    /// Returns the sideband access that ends in this record.
+    /// Returns the access that ends in this record.
     fn access_end(&self, index: usize) -> Option<&TraceAccess> {
         self.access(index)
             .filter(|access| access.records.last() == Some(&index))
@@ -231,15 +233,71 @@ impl Trace {
         self.analysis.problem(index).is_some()
             || self
                 .access_end(index)
-                .is_some_and(|access| access.description.is_problem)
+                .is_some_and(|access| access.is_problem)
     }
 }
 
-/// Sideband register access and the records it consists of.
+/// Sideband register access or router operation, and the records it consists of.
 struct TraceAccess {
     records: Vec<usize>,
+    is_operation: bool,
     is_poll: bool,
-    description: SidebandDescription,
+    is_problem: bool,
+    description: String,
+    fields: Vec<TraceAccessField>,
+}
+
+struct TraceAccessField {
+    bits: Option<(u8, u8)>,
+    value: String,
+    name: String,
+    value_name: Option<String>,
+}
+
+impl TraceAccess {
+    fn from_sideband(access: &SidebandAccess, operations: &Operations, packets: &[usize]) -> Self {
+        let description = access.describe(operations);
+
+        Self {
+            records: access.packets().iter().map(|p| packets[*p]).collect(),
+            is_operation: false,
+            is_poll: access.is_poll(),
+            is_problem: description.is_problem,
+            description: description.to_string(),
+            fields: description
+                .fields
+                .into_iter()
+                .map(|f| TraceAccessField {
+                    bits: f.bits,
+                    value: f.format_value(),
+                    name: f.name,
+                    value_name: f.value_name,
+                })
+                .collect(),
+        }
+    }
+
+    fn from_operation(operation: &RouterOperation, packets: &[usize]) -> Self {
+        let description = operation.describe();
+
+        Self {
+            records: operation.packets().iter().map(|p| packets[*p]).collect(),
+            is_operation: true,
+            is_poll: false,
+            is_problem: description.is_problem,
+            description: description.to_string(),
+            fields: description
+                .fields
+                .into_iter()
+                .map(|f| TraceAccessField {
+                    bits: None,
+                    value: f.value,
+                    name: f.name,
+                    value_name: f.value_name,
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Domain number and route string.
@@ -253,6 +311,7 @@ struct TraceFilter {
     other: bool,
     problems: bool,
     sideband: bool,
+    operations: bool,
     domain: Option<u32>,
     route: Option<Route>,
 }
@@ -265,6 +324,7 @@ impl Default for TraceFilter {
             other: true,
             problems: false,
             sideband: false,
+            operations: false,
             domain: None,
             route: None,
         }
@@ -276,6 +336,20 @@ impl TraceFilter {
         self.domain.is_none_or(|d| d == domain)
     }
 
+    fn is_access(&self, trace: &Trace, index: usize) -> bool {
+        if !self.sideband && !self.operations {
+            return true;
+        }
+        trace.access_end(index).is_some_and(|access| {
+            if access.is_operation {
+                self.operations
+            } else {
+                // The ones that only wait for a port operation to complete are not interesting.
+                self.sideband && !access.is_poll
+            }
+        })
+    }
+
     fn matches(&self, trace: &Trace, index: usize) -> bool {
         if self.problems && !trace.is_problem(index) {
             return false;
@@ -284,8 +358,7 @@ impl TraceFilter {
         match &trace.records[index] {
             Record::Control(entry) => {
                 self.control
-                    // The ones that only wait for a port operation to complete are not interesting.
-                    && (!self.sideband || trace.access_end(index).is_some_and(|a| !a.is_poll))
+                    && self.is_access(trace, index)
                     && self.is_domain(entry.domain_index())
                     && self
                         .route
@@ -2959,34 +3032,33 @@ fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
     }
 
     // Put this first because it tells what the packet is for.
-    let mut sideband = LinearLayout::vertical();
+    let mut details = LinearLayout::vertical();
     if let Some(access) = trace.access(index) {
-        let description = &access.description;
-        let mut line = SpannedString::new();
-        line.append_styled(format!("{:>14} ", "Sideband:"), theme::dialog_label());
-        if description.is_problem {
-            line.append_styled(description.to_string(), theme::trace_dropped());
+        let label = if access.is_operation {
+            "Operation:"
         } else {
-            line.append(description.to_string());
+            "Sideband:"
+        };
+        let mut line = SpannedString::new();
+        line.append_styled(format!("{label:>14} "), theme::dialog_label());
+        if access.is_problem {
+            line.append_styled(&access.description, theme::trace_dropped());
+        } else {
+            line.append(&access.description);
         }
-        sideband.add_child(TextView::new(line));
+        details.add_child(TextView::new(line));
 
-        for field in &description.fields {
+        for field in &access.fields {
             let bits = field
                 .bits
                 .map(|(start, end)| format!("[{start:02}:{end:02}] "))
                 .unwrap_or_default();
             let mut line = SpannedString::new();
-            line.append(format!(
-                "{:15}{bits}{:>10} {}",
-                "",
-                field.format_value(),
-                field.name
-            ));
+            line.append(format!("{:15}{bits}{:>10} {}", "", field.value, field.name));
             if let Some(name) = &field.value_name {
                 line.append(format!(" → {name}"));
             }
-            sideband.add_child(TextView::new(line));
+            details.add_child(TextView::new(line));
         }
     }
 
@@ -3004,7 +3076,7 @@ fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
                     LinearLayout::vertical()
                         .child(header)
                         .child(build_analysis(trace, index))
-                        .child(ScrollView::new(sideband).max_height(8))
+                        .child(ScrollView::new(details).max_height(8))
                         .child(DummyView)
                         .child(
                             Panel::new(ScrollView::new(data).max_height(15))
@@ -3272,16 +3344,18 @@ fn read_entries(siv: &mut Cursive) {
     set_records(siv, records, written);
 }
 
-/// Finds the sideband accesses. They are decoded from several control packets.
-fn trace_sideband(siv: &mut Cursive, records: &[Record]) -> Vec<TraceAccess> {
+/// Finds the sideband accesses and router operations. They are decoded from several control packets.
+fn trace_accesses(siv: &mut Cursive, records: &[Record]) -> Vec<TraceAccess> {
     let Ok(operations) = Operations::new() else {
         return Vec::new();
     };
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
-    let mut decoder = SidebandDecoder::default();
+    let mut sideband_decoder = SidebandDecoder::default();
+    let mut operation_decoder = RouterOperationDecoder::default();
     let mut registers = Registers::default();
     let mut packets = Vec::new();
-    let mut accesses = Vec::new();
+    let mut sideband = Vec::new();
+    let mut router_operations = Vec::new();
 
     for (index, record) in records.iter().enumerate() {
         let Record::Control(entry) = record else {
@@ -3293,17 +3367,20 @@ fn trace_sideband(siv: &mut Cursive, records: &[Record]) -> Vec<TraceAccess> {
         });
         registers.update(entry);
         packets.push(index);
-        accesses.extend(decoder.update(entry, device, &registers));
+        sideband.extend(sideband_decoder.update(entry, device, &registers));
+        router_operations.extend(operation_decoder.update(entry, device, &registers));
     }
-    accesses.extend(decoder.finish());
+    sideband.extend(sideband_decoder.finish());
+    router_operations.extend(operation_decoder.finish());
 
-    accesses
+    sideband
         .iter()
-        .map(|access: &SidebandAccess| TraceAccess {
-            records: access.packets().iter().map(|p| packets[*p]).collect(),
-            is_poll: access.is_poll(),
-            description: access.describe(&operations),
-        })
+        .map(|access| TraceAccess::from_sideband(access, &operations, &packets))
+        .chain(
+            router_operations
+                .iter()
+                .map(|operation| TraceAccess::from_operation(operation, &packets)),
+        )
         .collect()
 }
 
@@ -3314,8 +3391,8 @@ fn set_records(siv: &mut Cursive, records: Vec<Record>, written: Option<(u64, u6
         analysis.check_access(&records, devices.iter_mut().map(|(_, d)| d));
     }
 
-    let sideband = trace_sideband(siv, &records);
-    let accesses = sideband
+    let accesses = trace_accesses(siv, &records);
+    let access_index = accesses
         .iter()
         .enumerate()
         .flat_map(|(i, access)| access.records.iter().map(move |record| (*record, i)))
@@ -3323,8 +3400,8 @@ fn set_records(siv: &mut Cursive, records: Vec<Record>, written: Option<(u64, u6
 
     trace_state(siv).trace = Arc::new(Trace {
         analysis,
-        sideband,
         accesses,
+        access_index,
         records,
         written,
         names: OnceLock::new(),
@@ -3504,6 +3581,10 @@ fn filter_trace(siv: &mut Cursive) {
         .child(
             "Only sideband",
             checkbox(filter.sideband, VIEW_FILTER_SIDEBAND),
+        )
+        .child(
+            "Only router operations",
+            checkbox(filter.operations, VIEW_FILTER_OPERATIONS),
         );
 
     siv.add_layer(ThemedView::new(
@@ -3522,6 +3603,7 @@ fn filter_trace(siv: &mut Cursive) {
                             other: checked(VIEW_FILTER_OTHER).unwrap(),
                             problems: checked(VIEW_FILTER_PROBLEMS).unwrap(),
                             sideband: checked(VIEW_FILTER_SIDEBAND).unwrap(),
+                            operations: checked(VIEW_FILTER_OPERATIONS).unwrap(),
                             domain: s
                                 .call_on_name(
                                     VIEW_FILTER_DOMAIN,
