@@ -180,6 +180,7 @@ tr.changed td:nth-child(3) { color: var(--accent); font-weight: 600; }
     <select id="event" aria-label="Event" title="Applies to everything but the kernel log"></select>
     <button id="problems" class="toggle" aria-pressed="false" title="Show only problems (n and N jump between them)"></button>
     <button id="sideband" class="toggle" aria-pressed="false" title="Show only sideband register accesses instead of all the control packets"></button>
+    <button id="operations" class="toggle" aria-pressed="false" title="Show only router operations instead of all the control packets"></button>
     <button id="fit" title="Zoom to the time range the trace covers">Zoom to trace</button>
     <button id="reset" title="Clear all filters but keep the selected row">Reset</button>
     <span id="shown" role="status"></span>
@@ -209,7 +210,7 @@ tr.changed td:nth-child(3) { color: var(--accent); font-weight: 600; }
 "use strict";
 const DATA = JSON.parse(document.getElementById("data").textContent);
 document.getElementById("data").remove();
-const { meta, strs, regs, sideband, rows } = DATA;
+const { meta, strs, regs, sideband, operations, rows } = DATA;
 const $ = id => document.getElementById(id);
 const N = rows.length;
 
@@ -219,7 +220,8 @@ const N = rows.length;
 //            address, size, event, unplug, packet type, data start, [value, register, ...],
 //            PDF number
 //   other:   2, time, task, pid, cpu, function, text
-// Sideband accesses are: text, problem, poll, [[bits, value, name, value name], ...], [row, ...]
+// Sideband accesses and router operations are:
+//            text, problem, poll, [[bits, value, name, value name], ...], [row, ...]
 const LOG = 0, CTL = 1, OTHER = 2;
 const SOURCES = ["Kernel log", "Control", "Other"];
 const LEVELS = ["emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"];
@@ -254,9 +256,11 @@ function target(r) {
     return "";
 }
 
-// Each sideband register access takes several packets. It is shown on the row where it ends.
+// Each of these takes several packets. It is shown on the row where it ends.
+const isOperation = a => operationSet.has(a), operationSet = new Set(operations);
+const accessKind = a => isOperation(a) ? "Router operation" : "Sideband";
 const accessOf = new Map(), accessEnd = new Map();
-for (const a of sideband) {
+for (const a of [...sideband, ...operations]) {
     for (const i of a[4]) accessOf.set(rows[i], a);
     accessEnd.set(rows[a[4][a[4].length - 1]], a);
 }
@@ -346,7 +350,7 @@ const problem = new Map();
             }
         }
     }
-    for (const a of sideband) if (a[1]) problem.set(a[4][a[4].length - 1], `Sideband: ${a[0]}.`);
+    for (const a of accessEnd.values()) if (a[1]) problem.set(a[4][a[4].length - 1], `${accessKind(a)}: ${a[0]}.`);
     // The capture can end before the response so only count the ones that had enough time.
     for (const i of requests.values()) if (end - rows[i][1] > 1e6) lost(i);
 }
@@ -597,6 +601,7 @@ let range = full.slice();
 const enabled = [true, true, true];
 let onlyProblems = false;
 let onlySideband = false;
+let onlyOperations = false;
 let view = new Int32Array(0);
 let selected = -1;
 let clock = meta.wall ? "wall" : "boot";
@@ -637,6 +642,9 @@ function matcher() {
     return i => rowText(i).toLowerCase().includes(lower);
 }
 
+// Leaves out also the ones that only wait for a port operation to complete.
+const isShownAccess = a => a && !a[2] && (isOperation(a) ? onlyOperations : onlySideband);
+
 function applyFilters() {
     const match = matcher();
     const domain = $("domain").value, route = $("route").value, event = $("event").value;
@@ -646,8 +654,7 @@ function applyFilters() {
         const r = rows[i], src = r[0];
         if (!enabled[src] || r[1] < range[0] || r[1] > range[1]) continue;
         if (onlyProblems && !problem.has(i)) continue;
-        // Leave out also the ones that only wait for a port operation to complete.
-        if (onlySideband && src === CTL && (accessEnd.get(r)?.[2] ?? 1)) continue;
+        if ((onlySideband || onlyOperations) && src === CTL && !isShownAccess(accessEnd.get(r))) continue;
         if (domain && src === CTL && String(r[8]) !== domain) continue;
         if (route && src === CTL && strs[r[9]] !== route) continue;
         if (event && src !== LOG && eventName(r) !== event) continue;
@@ -740,7 +747,7 @@ function render() {
         c[2].textContent = (problem.has(i) ? "⚠ " : "") + eventName(r);
         c[3].textContent = r[0] === CTL ? r[8] : "";
         c[4].textContent = target(r);
-        c[5].textContent = (onlySideband && accessEnd.has(r) ? accessEnd.get(r)[0] : summary(r)).replace(/\n/g, " ⏎ ").slice(0, 400);
+        c[5].textContent = (isShownAccess(accessEnd.get(r)) ? accessEnd.get(r)[0] : summary(r)).replace(/\n/g, " ⏎ ").slice(0, 400);
     });
 }
 
@@ -776,20 +783,21 @@ function fieldText(v, old, field) {
         name + (short ? ` (${short})` : "") + (known ? ` → ${known}` : "")];
 }
 
-const sidebandField = ([bits, value, name, known]) =>
+const accessField = ([bits, value, name, known]) =>
     [bits ? `[${bits.map(b => String(b).padStart(2, "0")).join(":")}]` : "", value, name + (known ? ` → ${known}` : "")];
 
-function sidebandDetails(i, [text, , , fields, packets]) {
-    const first = packets[0], last = packets[packets.length - 1], table = el("table"), out = [el("h3", "Sideband"), el("p", text, "mono")];
+function accessDetails(i, access) {
+    const [text, , , fields, packets] = access;
+    const first = packets[0], last = packets[packets.length - 1], table = el("table"), out = [el("h3", accessKind(access)), el("p", text, "mono")];
     for (const field of fields) {
         const tr = el("tr", undefined, "field");
-        tr.append(...sidebandField(field).map(t => el("td", t)));
+        tr.append(...accessField(field).map(t => el("td", t)));
         table.append(tr);
     }
     if (fields.length) out.push(table);
     const to = i === last ? first : last;
     if (to !== i) {
-        const b = el("button", `${to === first ? "Start" : "End"} of the access ${duration(Math.abs(rows[to][1] - rows[i][1]))} ${to > i ? "later" : "earlier"}`);
+        const b = el("button", `${to === first ? "Start" : "End"} of the ${isOperation(access) ? "operation" : "access"} ${duration(Math.abs(rows[to][1] - rows[i][1]))} ${to > i ? "later" : "earlier"}`);
         b.style.marginTop = "10px";
         b.addEventListener("click", () => jump(to));
         out.push(b);
@@ -843,7 +851,7 @@ function showDetails(i) {
     }
 
     if (r[0] === OTHER) box.append(el("h3", "Contents"), el("pre", r[6]));
-    if (accessOf.has(r)) box.append(...sidebandDetails(i, accessOf.get(r)));
+    if (accessOf.has(r)) box.append(...accessDetails(i, accessOf.get(r)));
     if (r[0] === CTL) {
         const table = el("table"), head = el("tr"), words = r[18];
         for (const t of ["Dword", "Address", "Value", "Name", "Binary", "ASCII"]) head.append(el("th", t));
@@ -1057,9 +1065,9 @@ function packetText(r) {
         }
     }
     if (accessEnd.has(r)) {
-        lines.push(`    | Sideband ${accessEnd.get(r)[0]}`);
+        lines.push(`    | ${accessKind(accessEnd.get(r))} ${accessEnd.get(r)[0]}`);
         for (const field of accessEnd.get(r)[3]) {
-            const [bits, value, desc] = sidebandField(field);
+            const [bits, value, desc] = accessField(field);
             lines.push(`    | ${bits && bits + " "}${value.padStart(10)} ${desc}`);
         }
     }
@@ -1330,11 +1338,12 @@ function resetFilters() {
     $("search").value = "";
     for (const id of ["domain", "route", "event"]) $(id).value = "";
     enabled.fill(true);
-    onlyProblems = onlySideband = false;
+    onlyProblems = onlySideband = onlyOperations = false;
     range = full.slice();
     document.querySelectorAll("#sources button").forEach(b => press(b, true));
     press($("problems"), false);
     press($("sideband"), false);
+    press($("operations"), false);
     applyFilters();
 }
 
@@ -1372,6 +1381,9 @@ function fill(id, all, values) {
     $("sideband").hidden = !sideband.length;
     $("sideband").append("Sideband", el("span", num(sideband.filter(a => !a[2]).length), "count"));
     $("sideband").addEventListener("click", () => { onlySideband = !onlySideband; press($("sideband"), onlySideband); applyFilters(); });
+    $("operations").hidden = !operations.length;
+    $("operations").append("Router operations", el("span", num(operations.length), "count"));
+    $("operations").addEventListener("click", () => { onlyOperations = !onlyOperations; press($("operations"), onlyOperations); applyFilters(); });
     $("reset").addEventListener("click", resetFilters);
     $("copy").addEventListener("click", () => copyRows(false));
     $("copyall").addEventListener("click", () => copyRows(true));

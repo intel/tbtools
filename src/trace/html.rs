@@ -6,8 +6,8 @@
 //! Interactive HTML page of the trace.
 
 use super::{
-    Entry, OtherEntry, Record, Registers, SidebandAccess, SidebandDecoder, access_problem,
-    adapter_type, find_device, register_access, register_info,
+    Entry, OtherEntry, Record, Registers, RouterOperation, RouterOperationDecoder, SidebandAccess,
+    SidebandDecoder, access_problem, adapter_type, find_device, register_access, register_info,
 };
 use crate::{
     Device, Pdf,
@@ -57,6 +57,8 @@ pub struct HtmlPage {
     packets: Vec<usize>,
     decoder: SidebandDecoder,
     sideband: Vec<SidebandAccess>,
+    operation_decoder: RouterOperationDecoder,
+    operations: Vec<RouterOperation>,
 }
 
 impl HtmlPage {
@@ -114,6 +116,11 @@ impl HtmlPage {
                 self.registers.update(entry);
                 self.sideband
                     .extend(self.decoder.update(entry, device, &self.registers));
+                self.operations.extend(self.operation_decoder.update(
+                    entry,
+                    device,
+                    &self.registers,
+                ));
                 self.packets.push(self.rows.len());
                 self.add_control(entry, device);
             }
@@ -255,6 +262,13 @@ impl HtmlPage {
             position[*row] = i;
         }
 
+        let to_rows = |packets: &[usize]| -> Vec<_> {
+            packets
+                .iter()
+                .map(|packet| position[self.packets[*packet]])
+                .collect()
+        };
+
         let operations = Operations::new()?;
         self.sideband.extend(self.decoder.finish());
         let sideband: Vec<_> = self
@@ -267,17 +281,34 @@ impl HtmlPage {
                     .iter()
                     .map(|f| json!([f.bits, f.format_value(), f.name, f.value_name]))
                     .collect();
-                let packets: Vec<_> = access
-                    .packets()
-                    .iter()
-                    .map(|packet| position[self.packets[*packet]])
-                    .collect();
                 json!([
                     description.to_string(),
                     description.is_problem as u8,
                     access.is_poll() as u8,
                     fields,
-                    packets
+                    to_rows(access.packets())
+                ])
+                .to_string()
+            })
+            .collect();
+
+        self.operations.extend(self.operation_decoder.finish());
+        let router_operations: Vec<_> = self
+            .operations
+            .iter()
+            .map(|operation| {
+                let description = operation.describe();
+                let fields: Vec<_> = description
+                    .fields
+                    .iter()
+                    .map(|f| json!([null, f.value, f.name, f.value_name]))
+                    .collect();
+                json!([
+                    description.to_string(),
+                    description.is_problem as u8,
+                    0,
+                    fields,
+                    to_rows(operation.packets())
                 ])
                 .to_string()
             })
@@ -287,6 +318,11 @@ impl HtmlPage {
         writeln!(out, "\"strs\":{},", escape(&json!(self.strs).to_string()))?;
         writeln!(out, "\"regs\":[{}],", escape(&self.regs.join(",\n")))?;
         writeln!(out, "\"sideband\":[{}],", escape(&sideband.join(",\n")))?;
+        writeln!(
+            out,
+            "\"operations\":[{}],",
+            escape(&router_operations.join(",\n"))
+        )?;
         writeln!(out, "\"rows\":[")?;
         for (i, row) in order.iter().enumerate() {
             let comma = if i + 1 < order.len() { "," } else { "" };
