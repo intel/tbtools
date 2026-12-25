@@ -5,7 +5,10 @@
 
 use clap::{self, Parser, Subcommand};
 use csv::Writer;
-use nix::{sys::time::TimeVal, unistd::Uid};
+use nix::{
+    sys::time::{TimeVal, TimeValLike},
+    unistd::Uid,
+};
 use nu_ansi_term::Color::{Cyan, Green, Purple, Red, White, Yellow};
 use std::{
     io::{self, BufWriter, IsTerminal, Write},
@@ -16,7 +19,12 @@ use tbtools::{
     Address, Device, Kind, Pdf,
     debugfs::{self, BitFields, Name},
     kmsg,
-    trace::{self, HtmlInfo, HtmlPage},
+    operation::{Field, Operation, Operations, Target},
+    sideband::{self, Completion, Opcode, SidebandRegister},
+    trace::{
+        self, HtmlInfo, HtmlPage, PortOperation, SidebandAccess, SidebandDecoder, SidebandStatus,
+        SidebandTarget,
+    },
     util,
 };
 
@@ -57,6 +65,12 @@ enum Commands {
         /// Interactive HTML page with everything in the trace buffer and the kernel log
         #[arg(short = 'H', long, group = "output")]
         html: bool,
+        /// Only sideband register accesses and port operations
+        ///
+        /// Use -v to show the fields too, and -vv to include also the reads that only wait for a
+        /// port operation to complete.
+        #[arg(short, long, group = "output", conflicts_with_all = ["dmesg", "no_dmesg"])]
+        sideband: bool,
         /// Timestamp as system wall clock time instead of seconds from boot
         #[arg(short = 'T', long)]
         time: bool,
@@ -84,6 +98,14 @@ fn color_dropped(dropped: bool) -> String {
         Red.paint("!").to_string()
     } else {
         "!".to_string()
+    }
+}
+
+fn color_error(s: &str) -> String {
+    if io::stdout().is_terminal() {
+        Red.paint(s).to_string()
+    } else {
+        s.to_string()
     }
 }
 
@@ -370,6 +392,162 @@ fn dump_script_packet<W: Write>(
     Ok(())
 }
 
+/// Returns contents of the register. The zeroes in the end of the long ones are left out.
+fn sideband_value(register: &SidebandRegister) -> String {
+    let dwords = register.dwords();
+    let len = dwords.iter().rposition(|d| *d != 0).map_or(1, |i| i + 1);
+    let width = register.bytes().len().min(4) * 2;
+
+    let mut value = dwords[..len.min(dwords.len())]
+        .iter()
+        .map(|d| format!("0x{d:0width$x}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if register.offset() == sideband::OPCODE && dwords.first().is_some_and(|d| *d != 0) {
+        value.push_str(&format!(" ({})", Opcode(dwords[0])));
+    }
+    value
+}
+
+fn dump_operation_fields(fields: Vec<(&Field, u64)>) {
+    for (field, value) in fields {
+        let value_name = field
+            .value_name(value)
+            .map(|name| format!(" → {}", color_field_value_name(name)))
+            .unwrap_or_default();
+        println!(
+            "{:15}  {} {}{value_name}",
+            "",
+            color_field_value(&value.to_string()),
+            field.name(),
+        );
+    }
+}
+
+fn dump_sideband_operation(
+    access: &SidebandAccess,
+    port_operation: &PortOperation,
+    operation: Option<&Operation>,
+    target: Target,
+    verbose: u8,
+) {
+    let register = access.register();
+    let opcode = port_operation.opcode().to_string();
+    let name = operation.map_or(opcode.as_str(), |o| o.name());
+
+    if register.offset() != sideband::OPCODE {
+        println!();
+        if let Some(operation) = operation
+            && verbose > 0
+        {
+            dump_operation_fields(if register.offset() == sideband::METADATA {
+                operation.decode_completion_metadata(target, register.bytes())
+            } else {
+                operation.decode_completion_data(target, register.bytes())
+            });
+        }
+        return;
+    }
+
+    print!(" → {} ", color_field_value_name(name));
+
+    let Some(completion) = port_operation.completion() else {
+        if !access.is_write() {
+            println!("running");
+            return;
+        }
+        println!("started");
+        if let (Some(operation), Some(metadata)) = (operation, port_operation.metadata())
+            && verbose > 0
+        {
+            dump_operation_fields(operation.decode_metadata(target, metadata));
+        }
+        return;
+    };
+
+    let result = match completion {
+        Completion::Success => "completed",
+        Completion::Failed => "failed",
+        Completion::NotSupported => "is not supported",
+    };
+    let elapsed = *access.timestamp() - *port_operation.started();
+    println!(
+        "{} ({}.{:03} ms, polled {}x)",
+        if completion == Completion::Success {
+            result.to_string()
+        } else {
+            color_error(result)
+        },
+        elapsed.num_microseconds() / 1000,
+        elapsed.num_microseconds() % 1000,
+        port_operation.polls(),
+    );
+}
+
+fn dump_sideband(
+    access: &SidebandAccess,
+    operations: &Operations,
+    boot_time: Option<TimeVal>,
+    verbose: u8,
+) {
+    if access.is_poll() && verbose < 2 {
+        return;
+    }
+
+    let ts = timestamp(access.timestamp(), boot_time);
+    let register = access.register();
+
+    print!("[{:5}.{:06}] ", ts.tv_sec(), ts.tv_usec());
+    print!("Domain {} ", access.domain_index());
+    print!("Route {:x} ", access.route());
+    print!("Adapter {} ", access.adapter_num());
+    if access.target() != SidebandTarget::Port {
+        print!("{} ", access.target());
+    }
+    print!("{} ", if access.is_write() { "Write" } else { "Read" });
+    print!("{}", color_function(&register.to_string()));
+
+    let status = match access.status() {
+        SidebandStatus::Success => None,
+        SidebandStatus::NoResponse => Some("no response"),
+        SidebandStatus::Error => Some("failed"),
+        SidebandStatus::TimedOut => Some("timed out"),
+        SidebandStatus::Unknown => Some("result is not in the trace"),
+    };
+    if !register.bytes().is_empty() {
+        print!(" {}", sideband_value(register));
+    }
+    if let Some(status) = status {
+        println!(" {}", color_error(status));
+        return;
+    }
+    if register.bytes().is_empty() {
+        println!();
+        return;
+    }
+
+    if let Some(port_operation) = access.operation() {
+        let target = match access.target() {
+            SidebandTarget::Retimer(_) => Target::Retimer,
+            _ => Target::Port(access.adapter_num()),
+        };
+        // It may not be known for this target. In that case only the opcode is shown.
+        let operation = operations
+            .find(
+                &port_operation.opcode().to_string(),
+                target,
+                port_operation.vendor().unwrap_or(0),
+            )
+            .ok()
+            .flatten();
+        dump_sideband_operation(access, port_operation, operation, target, verbose);
+    } else {
+        println!();
+        // These are the same bits as in the control packets so use the same format.
+        dump_fields(if verbose > 0 { 2 } else { 0 }, register);
+    }
+}
+
 fn dump_message(message: &kmsg::Message, boot_time: Option<TimeVal>) {
     let ts = timestamp(message.timestamp(), boot_time);
 
@@ -397,12 +575,14 @@ fn read_dmesg(dmesg: Option<&str>, live: bool) -> io::Result<Option<(String, Vec
     Ok(None)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dump(
     input: Option<String>,
     dmesg: Option<String>,
     no_dmesg: bool,
     script: bool,
     html: bool,
+    sideband: bool,
     time: bool,
     verbose: u8,
 ) -> io::Result<()> {
@@ -421,7 +601,7 @@ fn dump(
         trace_buf = trace::live_buffer()?;
 
         // Only add register information if we are running on a live system.
-        if verbose > 0 || html {
+        if verbose > 0 || html || sideband {
             let devs = tbtools::find_devices(None)?;
             let mut devs: Vec<_> = devs
                 .into_iter()
@@ -469,6 +649,9 @@ fn dump(
         .iter()
         .peekable();
     let mut registers = trace::Registers::default();
+    let mut decoder = sideband
+        .then(|| Operations::new().map(|operations| (SidebandDecoder::default(), operations)))
+        .transpose()?;
     let mut line = 0;
 
     for record in trace::skip_duplicates(trace_buf.records()) {
@@ -487,7 +670,7 @@ fn dump(
             trace::Record::Control(entry) => entry,
             trace::Record::Other(_) => continue,
             trace::Record::Log(message) => {
-                if writer.is_none() {
+                if writer.is_none() && !sideband {
                     dump_message(&message, boot_time);
                 }
                 continue;
@@ -497,6 +680,13 @@ fn dump(
         registers.update(&entry);
 
         let device = trace::find_device(&mut devices, &entry)?;
+
+        if let Some((decoder, operations)) = &mut decoder {
+            for access in decoder.update(&entry, device, &registers) {
+                dump_sideband(&access, operations, boot_time, verbose);
+            }
+            continue;
+        }
 
         if let Some(packet) = entry.packet() {
             if let Some(ref mut writer) = writer {
@@ -518,6 +708,12 @@ fn dump(
                 dump_header(&entry, &packet, None, device, &registers, boot_time);
                 dump_packet(&entry, &packet, verbose, device, &registers);
             }
+        }
+    }
+
+    if let Some((decoder, operations)) = decoder {
+        for access in decoder.finish() {
+            dump_sideband(&access, &operations, boot_time, verbose);
         }
     }
 
@@ -607,6 +803,7 @@ fn main() -> io::Result<()> {
             no_dmesg,
             script,
             html,
+            sideband,
             time,
             verbose,
         } => {
@@ -614,13 +811,13 @@ fn main() -> io::Result<()> {
                 check_access();
             }
 
-            if verbose > 0 || (html && input.is_none()) {
+            if verbose > 0 || ((html || sideband) && input.is_none()) {
                 if trace::enabled() {
                     eprintln!(
                         "Note you should disable tracing to avoid this tool affecting the results"
                     );
                 }
-                if input.is_some() {
+                if input.is_some() && !sideband {
                     eprintln!(
                         "Note only basic register details are available unless the input already has them"
                     );
@@ -633,7 +830,9 @@ fn main() -> io::Result<()> {
                 );
             }
 
-            dump(input, dmesg, no_dmesg, script, html, time, verbose)?;
+            dump(
+                input, dmesg, no_dmesg, script, html, sideband, time, verbose,
+            )?;
         }
 
         Commands::Clear => {

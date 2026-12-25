@@ -412,6 +412,25 @@ buffer as well.
                     [31:31]        0x0 Path Enable (PE)
   ...
 ```
+### Sideband accesses
+
+Accessing sideband registers of USB4 ports and retimers takes several control
+packets each. Use `--sideband` to show just the accesses, and the port
+operations that are run through them:
+```
+  # tbtrace dump --sideband
+  [ 2862.451013] Domain 0 Route 0 Adapter 1 Retimer 1 Write Metadata 0x00000000
+  [ 2862.454002] Domain 0 Route 0 Adapter 1 Retimer 1 Write Data 0x00000000
+  [ 2862.457094] Domain 0 Route 0 Adapter 1 Retimer 1 Write Opcode 0x5453414c (LAST) → QUERY_LAST_RE-TIMER started
+  [ 2862.472624] Domain 0 Route 0 Adapter 1 Retimer 1 Read Opcode 0x00000000 → QUERY_LAST_RE-TIMER completed (15.530 ms, polled 1x)
+  [ 2862.475628] Domain 0 Route 0 Adapter 1 Retimer 1 Read Metadata 0x00000001
+```
+Pass `-v` to see the register fields, and the parameters and results of the
+operations. The reads that only wait for an operation to complete are left out
+unless `-vv` is used. Works with `--input` as well but if the trace does not
+have the enumeration of the router, accesses before the first successful one
+are not shown.
+
 ### HTML output
 
 Everything in the trace buffer can be turned into a single interactive HTML

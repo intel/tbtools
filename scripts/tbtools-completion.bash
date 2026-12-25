@@ -604,7 +604,7 @@ _tbtrace()
             dump)
                 if [[ $cur == -* ]]; then
                     COMPREPLY=($(compgen -W '--help --input --dmesg --no-dmesg --script
-                        --html --time --verbose' -- "$cur"))
+                        --html --sideband --time --verbose' -- "$cur"))
                 else
                     case $prev in
                         --input | -i | --dmesg | -k)
