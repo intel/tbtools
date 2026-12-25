@@ -920,6 +920,7 @@ impl Entry {
         Some(data)
     }
 
+    #[cfg(test)]
     fn parse(line: &str) -> Option<Self> {
         Self::from_header(&Header::parse(line)?)
     }
@@ -1204,6 +1205,8 @@ fn parse_written(line: &str) -> Option<(u64, u64)> {
 
 /// Buffer that is parsed from the trace input/buffer.
 ///
+/// The input can also be text output of `tbtrace dump`, optionally merged with the kernel log.
+///
 /// You can create new one and then walk over each entry by calling [`iter()`](Self::iter).
 pub struct Buffer<R = File> {
     reader: BufReader<R>,
@@ -1233,29 +1236,29 @@ impl<R: Read> Buffer<R> {
     }
 
     /// Returns iterator over parsed entries.
-    pub fn iter(&self) -> &Self {
+    pub fn iter(&mut self) -> &mut Self {
         self
     }
 
     /// Returns iterator over everything in the buffer, not just the control packets.
-    ///
-    /// This understands also text output of `tbtrace dump`, optionally merged with the kernel log.
     pub fn records(&mut self) -> impl Iterator<Item = Record> + '_ {
-        std::iter::from_fn(move || {
-            loop {
-                let line = self.next_line()?;
-                let record = if text::is_start(&line) {
-                    let rest = self.lines_until_start();
-                    text::parse(&line, &rest)
-                } else {
-                    Record::parse(&line)
-                };
-                // Skip anything that is not parsable.
-                if record.is_some() {
-                    return record;
-                }
+        iter::from_fn(|| self.next_record())
+    }
+
+    fn next_record(&mut self) -> Option<Record> {
+        loop {
+            let line = self.next_line()?;
+            let record = if text::is_start(&line) {
+                let rest = self.lines_until_start();
+                text::parse(&line, &rest)
+            } else {
+                Record::parse(&line)
+            };
+            // Skip anything that is not parsable.
+            if record.is_some() {
+                return record;
             }
-        })
+        }
     }
 
     fn lines_until_start(&mut self) -> Vec<String> {
@@ -1306,8 +1309,7 @@ impl<R: Read> Iterator for Buffer<R> {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            // Skip anything that is not parsable.
-            if let Some(entry) = Entry::parse(&self.next_line()?) {
+            if let Record::Control(entry) = self.next_record()? {
                 return Some(entry);
             }
         }
@@ -1455,6 +1457,23 @@ mod test {
 
         let buffer = Buffer::from_reader(TRACE.as_bytes());
         assert_eq!(buffer.count(), lines().count());
+    }
+
+    #[test]
+    fn iterate_text_output() {
+        const TEXT: &str = "
+[    1.000000] thunderbolt 0000:00:0d.2: control channel starting...
+[   59.260176] tb_tx Read Request Domain 1 Route 0 Adapter 3 / USB3 Down
+               0x00/---- 0x00000000 0b00000000 00000000 00000000 00000000 .... Route String High
+               0x01/---- 0x00000000 0b00000000 00000000 00000000 00000000 .... Route String Low
+               0x02/---- 0x021820ae 0b00000010 00011000 00100000 10101110 ....
+";
+        assert_eq!(Buffer::from_reader(TEXT.as_bytes()).records().count(), 2);
+
+        let entries: Vec<_> = Buffer::from_reader(TEXT.as_bytes()).collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].adapter_num(), Some(3));
+        assert_eq!(entries[0].offset(), Some(0xae));
     }
 
     #[test]
