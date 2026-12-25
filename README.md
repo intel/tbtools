@@ -187,6 +187,9 @@ names, for example:
 ```
   # tbset -r 0 -a 1 PORT_CS_19.DPR=1
 ```
+If the router is USB4, `tbset` warns about writes that have no effect or
+that the USB4 spec does not allow, such as changing vendor defined bits.
+The value is still written.
 
 The currently known registers can be seen in [registers.json](src/data/registers.json).
 

@@ -11,7 +11,7 @@ use nix::unistd::Uid;
 
 use tbtools::{
     Address, Device,
-    debugfs::{self, BitFields},
+    debugfs::{self, BitFields, Name, Register},
     util,
 };
 
@@ -38,14 +38,96 @@ struct Args {
     values: Vec<String>,
 }
 
+/// Returns names of the read-only fields that have any bits for which `changed` returns `true`.
+fn read_only_fields(reg: &impl BitFields<u32>, changed: impl Fn(u8) -> bool) -> Vec<&str> {
+    reg.fields()
+        .into_iter()
+        .flatten()
+        .filter(|f| f.access().is_some_and(|a| !a.is_writable()))
+        .filter(|f| f.range().clone().any(&changed))
+        .map(|f| f.name())
+        .collect()
+}
+
+fn warn_read_only(name: &str, fields: &[&str]) {
+    if !fields.is_empty() {
+        eprintln!(
+            "Warning: writing read-only fields of {name} has no effect: {}",
+            fields.join(", ")
+        );
+    }
+}
+
+/// Returns what in changing `old` to `new` is against the USB4 spec.
+fn access_problems(vendor_defined: u32, reserved_zero: u32, old: u32, new: u32) -> Vec<String> {
+    let changed = old ^ new;
+    let mut problems = Vec::new();
+
+    if changed & vendor_defined != 0 {
+        problems.push(format!(
+            "changes vendor defined bits {:#x}",
+            changed & vendor_defined
+        ));
+    }
+    // Do not complain about the ones that the hardware has set.
+    if changed & new & reserved_zero != 0 {
+        problems.push(format!(
+            "sets reserved bits {:#x}",
+            changed & new & reserved_zero
+        ));
+    }
+
+    problems
+}
+
+/// Sets value of the register or its field, and warns if the USB4 spec does not allow that.
+fn set_register(reg: &mut Register, field: Option<&str>, value: u32, is_usb4: bool) {
+    let old = reg.value();
+
+    match field {
+        Some(field) if !reg.has_field(field) => {
+            eprintln!("Warning: field name {field} not found!");
+            return;
+        }
+        Some(field) => reg.set_field(field, value),
+        None => reg.set_value(value),
+    }
+
+    // The access types are not valid for Thunderbolt 3 routers.
+    if !is_usb4 {
+        return;
+    }
+
+    let Some(name) = reg.name() else {
+        return;
+    };
+    let new = reg.value();
+
+    warn_read_only(
+        name,
+        &read_only_fields(reg, |bit| (old ^ new) >> bit & 1 != 0),
+    );
+
+    // DP_LOCAL_CAP is supposed to be copied here as is, and that can have these set.
+    let reserved_zero = if name == "DP_REMOTE_CAP" {
+        0
+    } else {
+        reg.access().reserved_zero()
+    };
+    for problem in access_problems(reg.access().vendor_defined(), reserved_zero, old, new) {
+        eprintln!("Warning: writing {name} {problem}");
+    }
+}
+
 fn write_router(device: &mut Device, values: &Vec<(String, u32)>) -> io::Result<()> {
     device.read_registers()?;
+    let is_usb4 = device.usb4_version().is_some();
 
     for value in values {
         match util::parse_hex::<u16>(&value.0) {
             Some(offset) => {
                 if let Some(reg) = device.register_by_offset_mut(offset) {
-                    reg.set_value(value.1);
+                    set_register(reg, None, value.1, is_usb4);
                 } else {
                     eprintln!("Warning: invalid offset {offset}!");
                 }
@@ -54,15 +136,7 @@ fn write_router(device: &mut Device, values: &Vec<(String, u32)>) -> io::Result<
                 let name: Vec<_> = value.0.split('.').collect();
 
                 if let Some(reg) = device.register_by_name_mut(name[0]) {
-                    if name.len() > 1 {
-                        if reg.has_field(name[1]) {
-                            reg.set_field(name[1], value.1);
-                        } else {
-                            eprintln!("Warning: field name {} not found!", name[1]);
-                        }
-                    } else {
-                        reg.set_value(value.1);
-                    }
+                    set_register(reg, name.get(1).copied(), value.1, is_usb4);
                 } else {
                     eprintln!("Warning: register name {} not found!", name[0]);
                 }
@@ -80,6 +154,7 @@ fn write_adapter(
     args: &Args,
 ) -> io::Result<()> {
     device.read_adapters()?;
+    let is_usb4 = device.usb4_version().is_some();
 
     if let Some(adapter) = device.adapter_mut(adapter) {
         if args.counters {
@@ -101,7 +176,7 @@ fn write_adapter(
                         };
 
                         if let Some(reg) = reg {
-                            reg.set_value(value.1);
+                            set_register(reg, None, value.1, is_usb4);
                         } else {
                             eprintln!("Warning: invalid offset {offset}!");
                         }
@@ -114,15 +189,7 @@ fn write_adapter(
                             let name: Vec<_> = value.0.split('.').collect();
 
                             if let Some(reg) = adapter.register_by_name_mut(name[0]) {
-                                if name.len() > 1 {
-                                    if reg.has_field(name[1]) {
-                                        reg.set_field(name[1], value.1);
-                                    } else {
-                                        eprintln!("Warning: field name {} not found!", name[1]);
-                                    }
-                                } else {
-                                    reg.set_value(value.1);
-                                }
+                                set_register(reg, name.get(1).copied(), value.1, is_usb4);
                             } else {
                                 eprintln!("Warning: register name {} not found!", name[0]);
                             }
@@ -216,5 +283,22 @@ fn main() {
             eprintln!("Device does not support register access");
         }
         process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn problems() {
+        let problems = |old, new| access_problems(0xf0, 0x0f, old, new);
+
+        assert!(problems(0x000, 0x100).is_empty());
+        assert_eq!(problems(0x30, 0x10), ["changes vendor defined bits 0x20"]);
+        assert_eq!(problems(0x0, 0x3), ["sets reserved bits 0x3"]);
+        assert_eq!(problems(0x1, 0x3), ["sets reserved bits 0x2"]);
+        assert!(problems(0x3, 0x0).is_empty());
+        assert_eq!(problems(0x0, 0x11).len(), 2);
     }
 }
