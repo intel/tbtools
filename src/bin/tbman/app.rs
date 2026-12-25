@@ -79,6 +79,7 @@ const VIEW_FILTER_LOG: &str = "view.filter.log";
 const VIEW_FILTER_CONTROL: &str = "view.filter.control";
 const VIEW_FILTER_OTHER: &str = "view.filter.other";
 const VIEW_FILTER_PROBLEMS: &str = "view.filter.problems";
+const VIEW_FILTER_DOMAIN: &str = "view.filter.domain";
 const VIEW_FILTER_ROUTE: &str = "view.filter.route";
 
 // The footer has an indicator next to this command when tracing is enabled.
@@ -216,6 +217,7 @@ struct TraceFilter {
     control: bool,
     other: bool,
     problems: bool,
+    domain: Option<u32>,
     route: Option<Route>,
 }
 
@@ -226,12 +228,17 @@ impl Default for TraceFilter {
             control: true,
             other: true,
             problems: false,
+            domain: None,
             route: None,
         }
     }
 }
 
 impl TraceFilter {
+    fn is_domain(&self, domain: u32) -> bool {
+        self.domain.is_none_or(|d| d == domain)
+    }
+
     fn matches(&self, trace: &Trace, index: usize) -> bool {
         if self.problems && trace.analysis.problem(index).is_none() {
             return false;
@@ -240,6 +247,7 @@ impl TraceFilter {
         match &trace.records[index] {
             Record::Control(entry) => {
                 self.control
+                    && self.is_domain(entry.domain_index())
                     && self
                         .route
                         .is_none_or(|route| route == (entry.domain_index(), entry.route()))
@@ -2970,6 +2978,26 @@ fn jump_trace(siv: &mut Cursive) {
     ));
 }
 
+/// Lists the routers of `domain`, or all of them if it is [`None`].
+fn fill_routes(
+    routes: &mut SelectView<Option<Route>>,
+    known: &BTreeSet<Route>,
+    domain: Option<u32>,
+    selected: Option<Route>,
+) {
+    routes.clear();
+    routes.add_item("All", None);
+    for route in known.iter().filter(|(d, _)| domain.is_none_or(|n| n == *d)) {
+        routes.add_item(
+            format!("Domain {} Route {:x}", route.0, route.1),
+            Some(*route),
+        );
+        if selected == Some(*route) {
+            routes.set_selection(routes.len() - 1);
+        }
+    }
+}
+
 fn filter_trace(siv: &mut Cursive) {
     let trace = current_trace(siv);
     let filter = trace_state(siv).filter.clone();
@@ -2977,8 +3005,6 @@ fn filter_trace(siv: &mut Cursive) {
     let checkbox =
         |checked: bool, name: &str| Checkbox::new().with_checked(checked).with_name(name);
 
-    let mut routes = SelectView::<Option<Route>>::new().popup();
-    routes.add_item("All", None);
     let mut known: BTreeSet<Route> = trace
         .records
         .iter()
@@ -2989,17 +3015,38 @@ fn filter_trace(siv: &mut Cursive) {
         .collect();
     // The filter stays when the trace is read again.
     known.extend(filter.route);
-    for (domain, route) in &known {
-        routes.add_item(
-            format!("Domain {domain} Route {route:x}"),
-            Some((*domain, *route)),
-        );
+
+    let mut domains = SelectView::<Option<u32>>::new().popup();
+    domains.add_item("All", None);
+    let known_domains: BTreeSet<_> = known
+        .iter()
+        .map(|(domain, _)| *domain)
+        .chain(filter.domain)
+        .collect();
+    for domain in &known_domains {
+        domains.add_item(format!("Domain {domain}"), Some(*domain));
     }
     let selected = filter
-        .route
-        .and_then(|route| known.iter().position(|r| *r == route))
+        .domain
+        .and_then(|domain| known_domains.iter().position(|d| *d == domain))
         .map_or(0, |i| i + 1);
-    let routes = routes.selected(selected).with_name(VIEW_FILTER_ROUTE);
+
+    let mut routes = SelectView::new().popup();
+    fill_routes(&mut routes, &known, filter.domain, filter.route);
+
+    let domains = domains
+        .selected(selected)
+        .on_submit(move |s, domain| {
+            s.call_on_name(
+                VIEW_FILTER_ROUTE,
+                |routes: &mut SelectView<Option<Route>>| {
+                    let selected = routes.selection().and_then(|route| *route);
+                    fill_routes(routes, &known, *domain, selected);
+                },
+            );
+        })
+        .with_name(VIEW_FILTER_DOMAIN);
+    let routes = routes.with_name(VIEW_FILTER_ROUTE);
 
     let list = ListView::new()
         .child("Kernel log", checkbox(filter.log, VIEW_FILTER_LOG))
@@ -3009,6 +3056,7 @@ fn filter_trace(siv: &mut Cursive) {
         )
         .child("Other events", checkbox(filter.other, VIEW_FILTER_OTHER))
         .delimiter()
+        .child("Domain", domains)
         .child("Control packets of", routes)
         .child(
             "Only problems",
@@ -3030,6 +3078,13 @@ fn filter_trace(siv: &mut Cursive) {
                             control: checked(VIEW_FILTER_CONTROL).unwrap(),
                             other: checked(VIEW_FILTER_OTHER).unwrap(),
                             problems: checked(VIEW_FILTER_PROBLEMS).unwrap(),
+                            domain: s
+                                .call_on_name(
+                                    VIEW_FILTER_DOMAIN,
+                                    |domains: &mut SelectView<Option<u32>>| domains.selection(),
+                                )
+                                .unwrap()
+                                .and_then(|domain| *domain),
                             route: s
                                 .call_on_name(
                                     VIEW_FILTER_ROUTE,
