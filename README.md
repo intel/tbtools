@@ -286,7 +286,7 @@ after the kernel has enumerated the retimers. The receiver needs to have a
 signal all the time so the CL states must be disabled as well, for example
 with `thunderbolt.clx=0` in the kernel command line.
 
-There are two example scripts. [ber-test.sh](scripts/ber-test.sh) runs the
+There are two example scripts. [ber-test.py](scripts/ber-test.py) runs the
 receiver test and calculates the error rate, and
 [tx-compliance.sh](scripts/tx-compliance.sh) goes through the transmitter
 presets.
