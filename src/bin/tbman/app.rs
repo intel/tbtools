@@ -66,6 +66,7 @@ const FOOTER: &str = "main.footer";
 const DIALOG_NO_DEVICES: &str = "dialog.no_devices";
 const DIALOG_READING: &str = "dialog.reading";
 const DIALOG_READING_TUNNELS: &str = "dialog.reading_tunnels";
+const DIALOG_SAVING: &str = "dialog.saving";
 const DIALOG_ADAPTERS: &str = "dialog.adapters";
 const DIALOG_PATHS: &str = "dialog.paths";
 const DIALOG_TUNNELS: &str = "dialog.tunnels";
@@ -1346,12 +1347,7 @@ fn set_tunnels(siv: &mut Cursive, tunnels: io::Result<Vec<TunnelEntry>>) {
     let again = state.again;
     state.again = false;
 
-    if let Some(layer) = siv
-        .screen_mut()
-        .find_layer_from_name(DIALOG_READING_TUNNELS)
-    {
-        siv.screen_mut().remove_layer(layer);
-    }
+    remove_progress(siv, DIALOG_READING_TUNNELS);
 
     // The dialog may be closed already.
     let Some(mut list) = siv.find_name::<SelectView<Arc<TunnelEntry>>>(VIEW_TUNNELS) else {
@@ -1424,6 +1420,49 @@ fn update_tunnel_view(siv: &mut Cursive) {
     });
 }
 
+/// Shows a dialog while something runs in another thread. Runs `close` if the user does not want to
+/// wait for it.
+fn add_progress(siv: &mut Cursive, name: &str, text: &str, close: fn(&mut Cursive)) {
+    siv.add_layer(ThemedView::new(
+        theme::dialog(),
+        Layer::new(
+            OnEventView::new(Dialog::around(TextView::new(text)).with_name(name))
+                .on_pre_event(EventTrigger::any(), |_| ())
+                .on_pre_event('q', close)
+                .on_pre_event(Key::Esc, close),
+        ),
+    ));
+}
+
+fn remove_progress(siv: &mut Cursive, name: &str) {
+    if let Some(layer) = siv.screen_mut().find_layer_from_name(name) {
+        siv.screen_mut().remove_layer(layer);
+    }
+}
+
+/// Runs `save` in another thread because reading the registers takes a while. Shows what it returns
+/// when it is done, also if the user closed the dialog already.
+fn save_in_background(
+    siv: &mut Cursive,
+    what: &str,
+    save: impl FnOnce() -> String + Send + 'static,
+) {
+    add_progress(siv, DIALOG_SAVING, &format!("Saving {what}..."), |s| {
+        s.pop_layer();
+    });
+
+    let sink = siv.cb_sink().clone();
+
+    thread::spawn(move || {
+        let text = save();
+        // Fails only if we are exiting.
+        let _ = sink.send(Box::new(move |s: &mut Cursive| {
+            remove_progress(s, DIALOG_SAVING);
+            show_info(s, &text);
+        }));
+    });
+}
+
 /// Same as [`update_tunnel_view()`] but this is for when the user asked for it. The view is also
 /// updated when devices come and go, and a dialog would only be in the way then.
 fn read_tunnel_view(siv: &mut Cursive) {
@@ -1439,18 +1478,7 @@ fn read_tunnel_view(siv: &mut Cursive) {
     }
     set_tunnel_status(siv, "");
 
-    siv.add_layer(ThemedView::new(
-        theme::dialog(),
-        Layer::new(
-            OnEventView::new(
-                Dialog::around(TextView::new("Reading tunnels..."))
-                    .with_name(DIALOG_READING_TUNNELS),
-            )
-            .on_pre_event(EventTrigger::any(), |_| ())
-            .on_pre_event('q', close)
-            .on_pre_event(Key::Esc, close),
-        ),
-    ));
+    add_progress(siv, DIALOG_READING_TUNNELS, "Reading tunnels...", close);
 }
 
 fn build_tunnels(siv: &mut Cursive) {
@@ -4163,17 +4191,13 @@ fn save_trace(siv: &mut Cursive) {
         siv.pop_layer();
 
         let trace = current_trace(siv);
-        let sink = siv.cb_sink().clone();
         let name = name.to_string();
 
-        // Reading the registers takes a while.
-        thread::spawn(move || {
-            let text = match write_page(&trace, Path::new(&name)) {
+        save_in_background(siv, "trace", move || {
+            match write_page(&trace, Path::new(&name)) {
                 Ok(()) => format!("Trace saved to {name}"),
                 Err(err) => format!("Failed to save trace to {name}: {err}"),
-            };
-            // Fails only if we are exiting.
-            let _ = sink.send(Box::new(move |s: &mut Cursive| show_info(s, &text)));
+            }
         });
     }
 
@@ -5280,18 +5304,14 @@ fn save_state(siv: &mut Cursive) {
         };
         siv.pop_layer();
 
-        let sink = siv.cb_sink().clone();
         let name = name.to_string();
 
-        // Reading everything takes a while.
-        thread::spawn(move || {
-            let text = match write_state(Path::new(&name), &options) {
+        save_in_background(siv, "state", move || {
+            match write_state(Path::new(&name), &options) {
                 Ok(0) => format!("State saved to {name}"),
                 Ok(errors) => format!("State saved to {name}, {errors} reads failed"),
                 Err(err) => format!("Failed to save state to {name}: {err}"),
-            };
-            // Fails only if we are exiting.
-            let _ = sink.send(Box::new(move |s: &mut Cursive| show_info(s, &text)));
+            }
         });
     }
 
