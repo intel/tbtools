@@ -135,6 +135,31 @@ impl Sideband {
         self.inner.is_retimer()
     }
 
+    /// True if the kernel uses the USB4 port, False if it was told not to.
+    ///
+    /// None if the kernel does not support this, or it does not apply to the port.
+    #[getter]
+    fn managed(&self) -> Option<bool> {
+        self.inner.is_managed()
+    }
+
+    /// Tells the kernel if it can use the USB4 port.
+    ///
+    /// This resets the port, and disconnects everything behind it. Retimers must be opened again
+    /// after this.
+    fn set_managed(&self, py: Python<'_>, managed: bool) -> PyResult<()> {
+        py.detach(|| self.inner.set_managed(managed))
+            .map_err(to_py_err)
+    }
+
+    /// Tells the kernel to leave the USB4 port alone, and waits for the link to come back up.
+    ///
+    /// Returns False if the link did not come up. This is expected with some test equipment.
+    /// Everything behind the port is disconnected. Call set_managed(True) once done.
+    fn reserve(&mut self, py: Python<'_>) -> PyResult<bool> {
+        py.detach(|| self.inner.reserve()).map_err(to_py_err)
+    }
+
     /// Reads all the registers again.
     fn read(&mut self, py: Python<'_>) -> PyResult<()> {
         py.detach(|| self.inner.read()).map_err(to_py_err)
@@ -209,6 +234,10 @@ impl Sideband {
     ///
     /// This is either name of the operation or its FourCC. The parameters are the same as in the
     /// tbsb tool, see port_operations(). Raises OSError if the operation fails.
+    ///
+    /// The compliance operations reserve the port first if the kernel supports it, see reserve().
+    /// If the operation fails the port is returned back to the kernel, otherwise call
+    /// set_managed(True) when all the testing is done.
     ///
     ///     sideband.run("START_BER_TEST", {"adapter": "rx0", "pattern": "prbs31"})
     #[pyo3(signature = (operation, params=BTreeMap::new(), metadata=None, data=vec![], timeout=None))]

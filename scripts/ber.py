@@ -3,7 +3,6 @@
 # Copyright (C) 2026, Intel Corporation
 # Author: Mika Westerberg <westeri@kernel.org>
 
-import contextlib
 import signal
 import sys
 import time
@@ -43,7 +42,8 @@ def check_adapter(adapter):
     for state in ("CL0s", "CL1", "CL2"):
         if register[f"{state} Enable"]:
             raise BerError(
-                f"{state} is enabled, disable CL states first (thunderbolt.clx=0)"
+                f"{state} is enabled, run for example SET_TX_COMPLIANCE on the port "
+                "first, or use thunderbolt.clx=0"
             )
 
     return generation
@@ -62,6 +62,7 @@ def run_test(adapter, rx, seconds, pattern=None, retimer=None, burst=False):
         pattern = "prts19-pre-coded" if is_gen4 else "prbs31"
 
     sideband = adapter.sideband(retimer)
+    was_managed = sideband.managed
     running = False
 
     print(f"Running {pattern} on {rx} for {seconds} s", flush=True)
@@ -80,10 +81,15 @@ def run_test(adapter, rx, seconds, pattern=None, retimer=None, burst=False):
             result = sideband.run("END_BER_TEST", {"adapter": rx})
         running = False
     finally:
-        # No other port operations are allowed until the test is stopped.
-        if running:
-            with contextlib.suppress(OSError):
+        try:
+            # No other port operations are allowed until the test is stopped.
+            if running:
                 sideband.run("END_BER_TEST", {"adapter": rx})
+        except OSError:
+            pass
+        finally:
+            if was_managed and sideband.managed is False:
+                sideband.set_managed(True)
 
     if burst:
         return print_burst_result(result, link)

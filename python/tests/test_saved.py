@@ -303,6 +303,11 @@ class SavedState(unittest.TestCase):
             sideband.register("Vendor ID", cached=False).dwords, register.dwords
         )
 
+        self.assertIsNone(sideband.managed)
+        with self.assertRaises(OSError):
+            sideband.reserve()
+        with self.assertRaises(OSError):
+            sideband.set_managed(True)
         with self.assertRaises(OSError):
             sideband.write("Metadata", 0)
         with self.assertRaises(OSError):

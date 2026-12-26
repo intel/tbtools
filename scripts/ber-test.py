@@ -4,29 +4,18 @@
 #
 # The link must be up, and the other end must transmit the same pattern.
 #
+# With older kernels, and with upstream ports, the router can suspend in the
+# middle if this takes long. Write "on" to its power/control first in that case.
+#
 # Copyright (C) 2026, Intel Corporation
 # Author: Mika Westerberg <westeri@kernel.org>
 #
 
 import argparse
-import contextlib
-import pathlib
 import sys
 
 import ber
 import tbtools
-
-
-@contextlib.contextmanager
-def keep_awake(router):
-    """Nothing accesses the router during the test so keep it from suspending."""
-    control = pathlib.Path(router.sysfs_path) / "power/control"
-    saved = control.read_text()
-    control.write_text("on")
-    try:
-        yield
-    finally:
-        control.write_text(saved)
 
 
 def main():
@@ -84,12 +73,10 @@ def main():
     ber.exit_cleanly()
     try:
         tbtools.mount_debugfs()
-        router = tbtools.find_device(args.route, args.domain)
-        adapter = router.adapter(args.adapter)
-        with keep_awake(router):
-            passed = ber.run_test(
-                adapter, args.rx, args.seconds, args.pattern, args.index, args.burst
-            )
+        adapter = tbtools.find_device(args.route, args.domain).adapter(args.adapter)
+        passed = ber.run_test(
+            adapter, args.rx, args.seconds, args.pattern, args.index, args.burst
+        )
     except (OSError, KeyError, ValueError, ber.BerError) as err:
         sys.exit(f"Error: {err}")
     sys.exit(not passed)
