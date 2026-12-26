@@ -380,6 +380,14 @@ Pass the file to `tblist`, `tbadapters`, `tbdump`, `tbget` or `tbtunnels` with
   $ tbtunnels --input state.json -v
   $ tbdump --input state.json -r 1 -a 9 -N 1 -vv ADP_PCIE_CS_0
 ```
+
+`tbman` can view the file too. It shows at the bottom of the screen that this is
+a saved state, and commands that need the hardware are not available:
+```
+  $ tbman --input state.json
+```
+On a live system press <kbd>e</kbd> in `tbman` to save the state.
+
 Sideband registers are not saved. Note the file has UUIDs and DROMs of the
 devices so check it before sharing.
 

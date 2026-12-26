@@ -161,6 +161,21 @@ pub fn footer() -> Theme {
     }
 }
 
+/// Theme for the line that tells this is not a live system.
+pub fn saved() -> Theme {
+    let (front, back) = if is_dark() {
+        (PAGE, YELLOW)
+    } else {
+        (BaseColor::Black.dark(), BaseColor::Yellow.dark())
+    };
+
+    footer().with(|theme| {
+        theme.palette[PaletteColor::View] = back;
+        theme.palette[PaletteColor::Primary] = front;
+        theme.palette[PaletteStyle::Primary] = ColorStyle::new(front, back).into();
+    })
+}
+
 pub fn dialog() -> Theme {
     if is_dark() {
         return dark(SURFACE);

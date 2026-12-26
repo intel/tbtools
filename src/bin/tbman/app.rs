@@ -37,6 +37,7 @@ use tbtools::{
     monitor::{self, ChangeEvent},
     operation::Operations,
     sideband::{self, Opcode, Sideband, SidebandRegister},
+    state as saved,
     trace::{
         self, Analysis, Entry, HtmlInfo, HtmlPage, OtherEntry, Record, Registers, RouterOperation,
         RouterOperationDecoder, SidebandAccess, SidebandDecoder,
@@ -93,7 +94,10 @@ const VIEW_FILTER_ROUTE: &str = "view.filter.route";
 // The footer has an indicator next to this command when tracing is enabled.
 const TRACE: &str = "Trace";
 
-const MAIN_COMMANDS: [Command; 18] = [
+// These need the hardware so they are not available if viewing a saved state.
+const LIVE_COMMANDS: [&str; 6] = ["Auth", TRACE, "Entries", "Refresh", "Events", "Export"];
+
+const MAIN_COMMANDS: [Command; 19] = [
     Command {
         key: "q/ESC",
         desc: "Quit",
@@ -202,7 +206,47 @@ const MAIN_COMMANDS: [Command; 18] = [
         help: "Show tunnels of all domains",
         menu: true,
     },
+    Command {
+        key: "e",
+        desc: "Export",
+        help: "Save state of all devices to a file",
+        menu: true,
+    },
 ];
+
+/// State that is viewed instead of this system.
+struct Saved {
+    state: saved::State,
+    description: String,
+}
+
+static SAVED: OnceLock<Saved> = OnceLock::new();
+
+/// Views `state` that was read from `path` instead of this system. Call before [`run()`].
+pub fn set_saved(path: &Path, state: saved::State) {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let mut description = format!(
+        "SAVED STATE {} · kernel {}",
+        name.to_string_lossy(),
+        state.kernel()
+    );
+    if let Ok(time) = util::format_local_time(state.time()) {
+        description.push_str(&format!(" · {time}"));
+    }
+
+    let _ = SAVED.set(Saved {
+        state,
+        description: printable(&description),
+    });
+}
+
+fn saved() -> Option<&'static Saved> {
+    SAVED.get()
+}
+
+fn is_available(command: &Command) -> bool {
+    saved().is_none() || !LIVE_COMMANDS.contains(&command.desc)
+}
 
 /// Contents of the trace view. The list only has indexes to the records.
 #[derive(Default)]
@@ -496,18 +540,33 @@ fn state(siv: &mut Cursive) -> &mut State {
 /// Lays out the commands in one row, or in two if there are too many of them to fit in 80 columns.
 fn footer_rows<'a, 'b>(commands: &'b [Command<'a>]) -> Vec<Vec<Option<&'b Command<'a>>>> {
     const MAX_COMMANDS: usize = 8;
+    const MAX_COLUMNS: usize = 7;
 
-    let mut first: Vec<_> = commands.iter().filter(|c| c.menu).map(Some).collect();
+    let mut first: Vec<_> = commands
+        .iter()
+        .filter(|c| c.menu && is_available(c))
+        .map(Some)
+        .collect();
     if first.len() <= MAX_COMMANDS {
         return vec![first];
     }
 
-    // Keep the first column only for closing the view.
-    let mut second = vec![None];
+    // Keep the first column only for closing the view, unless the rest do not fit.
+    let last = if first.len() >= 2 * MAX_COLUMNS {
+        first.pop()
+    } else {
+        None
+    };
+    let mut second = vec![last.flatten()];
     second.extend(first.split_off(1 + first.len() / 2));
     second.resize(first.len(), None);
 
     vec![first, second]
+}
+
+/// Returns number of rows below the dialogs.
+fn footer_height(commands: &[Command]) -> usize {
+    footer_rows(commands).len() + usize::from(saved().is_some())
 }
 
 fn set_footer(siv: &mut Cursive, commands: &[Command]) {
@@ -556,7 +615,7 @@ fn set_footer(siv: &mut Cursive, commands: &[Command]) {
 fn build_help(siv: &mut Cursive, about: &str, commands: &[Command]) {
     let mut help = SpannedString::new();
 
-    for command in commands.iter() {
+    for command in commands.iter().filter(|c| is_available(c)) {
         help.append_styled(format!("{:<8} ", command.key), theme::dialog_label());
         help.append(command.help.to_string());
         help.append("\n");
@@ -754,7 +813,7 @@ fn build_adapters(siv: &mut Cursive) {
                 close_dialog(s, DIALOG_ADAPTERS);
             }),
         )
-        .wrap_with(|v| FitView::new(v, footer_rows(&COMMANDS).len())),
+        .wrap_with(|v| FitView::new(v, footer_height(&COMMANDS))),
     ));
 
     set_footer(siv, &COMMANDS);
@@ -1048,7 +1107,7 @@ fn build_paths(siv: &mut Cursive) {
                 close_dialog(s, DIALOG_PATHS);
             }),
         )
-        .wrap_with(|v| FitView::new(v, footer_rows(&COMMANDS).len())),
+        .wrap_with(|v| FitView::new(v, footer_height(&COMMANDS))),
     ));
 
     set_footer(siv, &COMMANDS);
@@ -1067,7 +1126,16 @@ fn short_name(device: &Device) -> String {
 }
 
 fn read_tunnels() -> io::Result<Vec<TunnelEntry>> {
-    let devices = Arc::new(tunnel::read_devices(None)?);
+    let devices = Arc::new(match saved() {
+        Some(saved) => {
+            let devices = saved.state.devices().iter();
+            devices
+                .filter(|d| d.is_router() || d.is_xdomain())
+                .cloned()
+                .collect()
+        }
+        None => tunnel::read_devices(None)?,
+    });
     let index = |device: &Device| devices.iter().position(|d| d == device).unwrap();
 
     Ok(Tunnel::discover_all(&devices)
@@ -1418,7 +1486,7 @@ fn build_tunnels(siv: &mut Cursive) {
                 close_dialog(s, DIALOG_TUNNELS);
             }),
         )
-        .wrap_with(|v| FitView::new(v, footer_rows(&COMMANDS).len())),
+        .wrap_with(|v| FitView::new(v, footer_height(&COMMANDS))),
     ));
 
     set_footer(siv, &COMMANDS);
@@ -2428,6 +2496,10 @@ fn build_registers(siv: &mut Cursive) {
             .selection()
             .is_some_and(|d| d.kind() == Kind::Retimer)
     };
+    if is_retimer && saved().is_some() {
+        show_info(siv, "Sideband registers are not part of the saved state");
+        return;
+    }
     if !is_retimer && !check_router(siv) {
         return;
     }
@@ -2473,7 +2545,7 @@ fn build_registers(siv: &mut Cursive) {
 
     set_footer(siv, &commands);
 
-    let footer = footer_rows(&commands).len();
+    let footer = footer_height(&commands);
     siv.add_layer(ThemedView::new(
         theme::dialog(),
         Layer::new(
@@ -2497,7 +2569,7 @@ fn build_registers(siv: &mut Cursive) {
             .on_event(Key::F5, read_registers)
             .on_event(Key::F6, search_registers)
             .on_event('f', search_registers)
-            .on_event(Key::F7, write_registers)
+            .on_event(Key::F7, live(write_registers))
             .on_event('q', |s| {
                 close_dialog(s, DIALOG_REGISTERS);
             })
@@ -2560,7 +2632,11 @@ fn read_tmu(siv: &mut Cursive) {
     // For device routers need to find the parent device too to be able to figure out the
     // unidirectional configuration.
     let parent = if device.is_device_router() {
-        if let Some(mut parent) = device.parent() {
+        let parent = match saved() {
+            Some(saved) => device.parent_from(saved.state.devices()).cloned(),
+            None => device.parent(),
+        };
+        if let Some(mut parent) = parent {
             if let Err(err) = parent.read_registers() {
                 siv.add_layer(ThemedView::new(
                     theme::dialog(),
@@ -3463,6 +3539,11 @@ fn printable(s: &str) -> String {
         .collect()
 }
 
+fn printable_lines(lines: &[String]) -> String {
+    let lines: Vec<_> = lines.iter().map(|line| printable(line)).collect();
+    lines.join("\n")
+}
+
 fn trace_record(record: &Record, problem: bool) -> SpannedString<Style> {
     let mut line = trace_mark(problem);
 
@@ -3993,6 +4074,38 @@ fn search_trace(siv: &mut Cursive) {
     ));
 }
 
+fn build_save_dialog(siv: &mut Cursive, title: &str, name: String, save: fn(&mut Cursive, &str)) {
+    siv.add_layer(ThemedView::new(
+        theme::dialog(),
+        Layer::new(
+            OnEventView::new(
+                Dialog::new()
+                    .title(title)
+                    .content(
+                        EditView::new()
+                            .content(name)
+                            .on_submit(save)
+                            .with_name("filename")
+                            .fixed_width(40),
+                    )
+                    .button("Save", move |s| {
+                        if let Some(name) =
+                            s.call_on_name("filename", |ev: &mut EditView| ev.get_content())
+                        {
+                            save(s, &name);
+                        }
+                    })
+                    .button("Cancel", |s| {
+                        s.pop_layer();
+                    }),
+            )
+            .on_event(Key::Esc, |s| {
+                s.pop_layer();
+            }),
+        ),
+    ));
+}
+
 /// Writes the same page as `tbtrace dump --html`.
 fn write_page(trace: &Trace, path: &Path) -> io::Result<()> {
     // The trace view only has part of the log but the page needs all of it for the device names.
@@ -4057,35 +4170,7 @@ fn save_trace(siv: &mut Cursive) {
         Err(_) => "trace.html".to_string(),
     };
 
-    siv.add_layer(ThemedView::new(
-        theme::dialog(),
-        Layer::new(
-            OnEventView::new(
-                Dialog::new()
-                    .title("Save as HTML page")
-                    .content(
-                        EditView::new()
-                            .content(name)
-                            .on_submit(save)
-                            .with_name("filename")
-                            .fixed_width(40),
-                    )
-                    .button("Save", |s| {
-                        if let Some(name) =
-                            s.call_on_name("filename", |ev: &mut EditView| ev.get_content())
-                        {
-                            save(s, &name);
-                        }
-                    })
-                    .button("Cancel", |s| {
-                        s.pop_layer();
-                    }),
-            )
-            .on_event(Key::Esc, |s| {
-                s.pop_layer();
-            }),
-        ),
-    ));
+    build_save_dialog(siv, "Save as HTML page", name, save);
 }
 
 fn build_trace(siv: &mut Cursive) {
@@ -4142,7 +4227,7 @@ fn build_trace(siv: &mut Cursive) {
                 close_dialog(s, DIALOG_TRACE);
             }),
         )
-        .wrap_with(|v| FitView::new(v, footer_rows(&TRACE_COMMANDS).len())),
+        .wrap_with(|v| FitView::new(v, footer_height(&TRACE_COMMANDS))),
     ));
 
     read_entries(siv);
@@ -4747,7 +4832,7 @@ fn build_drom(siv: &mut Cursive) {
             })
             .min_width(60),
         )
-        .wrap_with(|v| FitView::new(v, footer_rows(&COMMANDS).len())),
+        .wrap_with(|v| FitView::new(v, footer_height(&COMMANDS))),
     ));
 
     set_footer(siv, &COMMANDS);
@@ -4871,7 +4956,7 @@ fn build_events(siv: &mut Cursive) {
             })
             .min_width(60),
         )
-        .wrap_with(|v| FitView::new(v, footer_rows(&COMMANDS).len())),
+        .wrap_with(|v| FitView::new(v, footer_height(&COMMANDS))),
     ));
 
     set_footer(siv, &COMMANDS);
@@ -4983,6 +5068,11 @@ fn add_service_details(l: &mut LinearLayout, service: &Device) {
             "Protocol settings:",
             format!("{settings:08x}"),
         ));
+    }
+
+    // This is not saved.
+    if service.is_saved() {
+        return;
     }
 
     let driver = fs::read_link(service.sysfs_path().join("driver"))
@@ -5129,22 +5219,71 @@ fn refresh_devices(siv: &mut Cursive) {
         });
 }
 
+fn write_state(path: &Path) -> io::Result<usize> {
+    let state = saved::State::capture()?;
+    // We are running as root so be careful not to overwrite anything.
+    state.write(File::create_new(path)?)?;
+    Ok(state.errors().len())
+}
+
+fn save_state(siv: &mut Cursive) {
+    fn save(siv: &mut Cursive, name: &str) {
+        if name.is_empty() {
+            return;
+        }
+        siv.pop_layer();
+
+        let sink = siv.cb_sink().clone();
+        let name = name.to_string();
+
+        // Reading everything takes a while.
+        thread::spawn(move || {
+            let text = match write_state(Path::new(&name)) {
+                Ok(0) => format!("State saved to {name}"),
+                Ok(errors) => format!("State saved to {name}, {errors} reads failed"),
+                Err(err) => format!("Failed to save state to {name}: {err}"),
+            };
+            // Fails only if we are exiting.
+            let _ = sink.send(Box::new(move |s: &mut Cursive| show_info(s, &text)));
+        });
+    }
+
+    let name = match util::local_time_for_file_name() {
+        Ok(time) => format!("state-{time}.json"),
+        Err(_) => "state.json".to_string(),
+    };
+
+    build_save_dialog(siv, "Save state of all devices", name, save);
+}
+
+/// Returns callback that calls `f` only if there is hardware behind the devices.
+fn live(f: fn(&mut Cursive)) -> impl Fn(&mut Cursive) {
+    move |siv| {
+        if saved().is_some() {
+            show_info(siv, "Not available because this is a saved state");
+        } else {
+            f(siv);
+        }
+    }
+}
+
 fn build_devices() -> impl View {
     let mut devices: SelectView<Device> = SelectView::new();
 
     devices.set_on_select(build_details);
     scroll_list(NamedView::new(DEVICES, devices))
-        .on_event(Key::F2, authorize_device)
-        .on_event(Key::F3, enable_trace)
-        .on_event(Key::F4, build_trace)
-        .on_event(Key::F5, refresh_devices)
+        .on_event(Key::F2, live(authorize_device))
+        .on_event(Key::F3, live(enable_trace))
+        .on_event(Key::F4, live(build_trace))
+        .on_event(Key::F5, live(refresh_devices))
         .on_event(Key::F6, build_adapters)
         .on_event(Key::F7, build_paths)
         .on_event(Key::F8, build_registers)
         .on_event(Key::F9, build_tmu)
         .on_event(Key::F10, build_drom)
-        .on_event(Key::F11, build_events)
+        .on_event(Key::F11, live(build_events))
         .on_event(Key::F12, build_tunnels)
+        .on_event('e', live(save_state))
 }
 
 fn build_device_list(siv: &mut Cursive) {
@@ -5153,6 +5292,20 @@ fn build_device_list(siv: &mut Cursive) {
         theme::footer(),
         Layer::new(TextView::new("").center().with_name(FOOTER)),
     );
+
+    // The dialogs do not cover this so it is always visible.
+    let mut banner = LinearLayout::vertical();
+    if let Some(saved) = saved() {
+        banner.add_child(ThemedView::new(
+            theme::saved(),
+            Layer::new(
+                TextView::new(saved.description.as_str())
+                    .no_wrap()
+                    .center()
+                    .full_width(),
+            ),
+        ));
+    }
 
     siv.add_fullscreen_layer(ThemedView::new(
         theme::device_list(),
@@ -5173,6 +5326,7 @@ fn build_device_list(siv: &mut Cursive) {
                     .title("Details")
                     .full_height(),
                 )
+                .child(banner)
                 .child(footer),
         ),
     ));
@@ -5393,13 +5547,30 @@ fn start_monitor(siv: &mut Cursive) {
     });
 }
 
+fn add_saved_devices(siv: &mut Cursive, state: &saved::State) {
+    for device in state.devices().iter().filter(|d| is_shown(d)) {
+        add_device(siv, device.clone());
+    }
+
+    if !state.errors().is_empty() {
+        let errors = printable_lines(state.errors());
+        show_info(
+            siv,
+            &format!("Could not read these when the state was saved:\n\n{errors}"),
+        );
+    }
+}
+
 pub fn run() {
     let mut siv = cursive::default();
     siv.set_theme(theme::screen());
 
     build_device_list(&mut siv);
     add_keys(&mut siv);
-    start_monitor(&mut siv);
+    match saved() {
+        Some(saved) => add_saved_devices(&mut siv, &saved.state),
+        None => start_monitor(&mut siv),
+    }
 
     siv.run();
 }

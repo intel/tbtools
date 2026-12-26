@@ -226,21 +226,39 @@ pub fn system_current_timestamp() -> TimeVal {
     )
 }
 
-/// Returns current local time in a format that can be used in file names (`YYYYMMDD-HHMMSS`).
-pub fn local_time_for_file_name() -> io::Result<String> {
-    let now = clock_gettime(ClockId::CLOCK_REALTIME)?.tv_sec();
+fn local_time(seconds: time::time_t) -> io::Result<libc::tm> {
     let mut tm = MaybeUninit::<libc::tm>::uninit();
 
     // SAFETY: Both pointers are valid, and `tm` is only used if it was filled in.
-    let tm = unsafe {
-        if libc::localtime_r(&now, tm.as_mut_ptr()).is_null() {
+    unsafe {
+        if libc::localtime_r(&seconds, tm.as_mut_ptr()).is_null() {
             return Err(Error::last_os_error());
         }
-        tm.assume_init()
-    };
+        Ok(tm.assume_init())
+    }
+}
+
+/// Returns current local time in a format that can be used in file names (`YYYYMMDD-HHMMSS`).
+pub fn local_time_for_file_name() -> io::Result<String> {
+    let tm = local_time(clock_gettime(ClockId::CLOCK_REALTIME)?.tv_sec())?;
 
     Ok(format!(
         "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    ))
+}
+
+/// Formats seconds since the Unix epoch as local time (`YYYY-MM-DD HH:MM:SS`).
+pub fn format_local_time(seconds: i64) -> io::Result<String> {
+    let tm = local_time(seconds as time::time_t)?;
+
+    Ok(format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
         tm.tm_year + 1900,
         tm.tm_mon + 1,
         tm.tm_mday,
