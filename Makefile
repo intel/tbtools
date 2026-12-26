@@ -25,7 +25,9 @@ PYTHON_LIB = libtbtools.$(if $(filter Darwin,$(shell uname -s)),dylib,so)
 PYTHON_BUILD_DIR = target/$(if $(CARGO_BUILD_TARGET),$(CARGO_BUILD_TARGET)/)$(if $(filter -r --release,$(CFLAGS)),release,debug)
 
 TOOLS = tbadapters tbauth tbdump tbget tblist tbmargin tbmonitor tbsb tbset tbstream tbtunnels tbtrace
-SCRIPTS = ber-test.sh nvm-version.sh pcie-downstream-mapping.sh reset-port.sh tb-bandwidth.sh tx-compliance.sh
+SCRIPTS = ber-test.sh nvm-version.sh reset-port.sh tb-bandwidth.sh tx-compliance.sh
+# These need the Python module
+PYTHON_SCRIPTS = pcie-downstream-mapping.py
 
 build:
 	$(CARGO) build $(CFLAGS)
@@ -71,9 +73,12 @@ check-python-site:
 install-python: check-python-site build-python
 	$(INSTALL) -d $(PYTHON_SITE)
 	$(INSTALL) -m 0755 $(PYTHON_BUILD_DIR)/$(PYTHON_LIB) $(PYTHON_SITE)/$(PYTHON_MODULE)
+	$(INSTALL) -d $(PREFIX)/share/tbtools/scripts
+	$(foreach script, $(PYTHON_SCRIPTS), $(INSTALL) -m 0755 scripts/$(script) $(PREFIX)/share/tbtools/scripts/$(script);)
 
 uninstall-python:
 	$(foreach site, $(PYTHON_SITE), $(RM) -f $(site)/$(PYTHON_MODULE);)
+	$(foreach script, $(PYTHON_SCRIPTS), $(RM) -f $(PREFIX)/share/tbtools/scripts/$(script);)
 
 skip-python:
 	@echo "Note: no Python in $(PREFIX), not installing the Python module"

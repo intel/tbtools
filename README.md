@@ -377,9 +377,9 @@ more fields will be added in the future at the end.
 
 ## Python
 
-The library can be used from Python 3.9 and later too. The module is
-installed as part of `make install` if there is Python in `PREFIX`, or
-separately. For example for the current user only:
+The library can be used from Python 3.9 and later too. The module and the
+scripts using it are installed as part of `make install` if there is Python in
+`PREFIX`, or separately. For example for the current user only:
 ```
 $ make install-python PREFIX=~/.local PYTHON_SITE=$(python3 -m site --user-site)
 ```
@@ -397,7 +397,7 @@ print(router.adapter(3).register("LANE_ADP_CS_1")["Current Link Speed"])
 router.adapter(4).write("LANE_ADP_CS_1", {"Lane Disable": 1})
 ```
 
-See `help(tbtools)` for more.
+See `help(tbtools)` and the Python [scripts](scripts) for more.
 
 ## Saving state of the system
 
