@@ -37,7 +37,7 @@ use tbtools::{
     monitor::{self, ChangeEvent},
     operation::Operations,
     sideband::{self, Opcode, Sideband, SidebandRegister},
-    state as saved,
+    state::{self as saved, CaptureOptions},
     trace::{
         self, Analysis, Entry, HtmlInfo, HtmlPage, OtherEntry, Record, Registers, RouterOperation,
         RouterOperationDecoder, SidebandAccess, SidebandDecoder,
@@ -1670,18 +1670,26 @@ fn populate_targets(siv: &mut Cursive) {
     }
 }
 
+fn retimer_sideband(device: &Device) -> io::Result<Sideband> {
+    let address = Address::Retimer {
+        domain: device.domain_index() as u8,
+        route: device.route(),
+        adapter: device.adapter_num(),
+        index: device.index(),
+    };
+    match saved() {
+        Some(saved) => saved.state.sideband(&address),
+        None => Sideband::new(&address),
+    }
+}
+
 fn read_sideband(siv: &mut Cursive, device: &mut Device) -> io::Result<Sideband> {
     let Some(targets) = siv.find_name::<SelectView<Option<u8>>>("targets") else {
         // The selection may have moved to another device if the retimer was unplugged.
         if device.kind() != Kind::Retimer {
             return Err(io::Error::other("the retimer is gone"));
         }
-        return Sideband::new(&Address::Retimer {
-            domain: device.domain_index() as u8,
-            route: device.route(),
-            adapter: device.adapter_num(),
-            index: device.index(),
-        });
+        return retimer_sideband(device);
     };
 
     let adapter = selected_adapter(siv, device);
@@ -2442,10 +2450,6 @@ fn build_registers(siv: &mut Cursive) {
             .selection()
             .is_some_and(|d| d.kind() == Kind::Retimer)
     };
-    if is_retimer && saved().is_some() {
-        show_info(siv, "Sideband registers are not part of the saved state");
-        return;
-    }
     if !is_retimer && !check_router(siv) {
         return;
     }
@@ -2456,6 +2460,15 @@ fn build_registers(siv: &mut Cursive) {
         return;
     }
     let device = devices.get_item_mut(index.unwrap()).unwrap().1;
+
+    // There is nothing else to show for the retimers.
+    if is_retimer
+        && saved().is_some()
+        && let Err(err) = retimer_sideband(device)
+    {
+        show_info(siv, &format!("Failed to read sideband registers: {err}"));
+        return;
+    }
 
     // Only allow writing if `CONFIG_USB4_DEBUGFS_WRITE=y` is set in the kernel configuration.
     let writable = !is_retimer && device.registers_writable();
@@ -3990,7 +4003,13 @@ fn search_trace(siv: &mut Cursive) {
     ));
 }
 
-fn build_save_dialog(siv: &mut Cursive, title: &str, name: String, save: fn(&mut Cursive, &str)) {
+fn build_save_dialog(
+    siv: &mut Cursive,
+    title: &str,
+    name: String,
+    options: impl View,
+    save: fn(&mut Cursive, &str),
+) {
     siv.add_layer(ThemedView::new(
         theme::dialog(),
         Layer::new(
@@ -3998,11 +4017,15 @@ fn build_save_dialog(siv: &mut Cursive, title: &str, name: String, save: fn(&mut
                 Dialog::new()
                     .title(title)
                     .content(
-                        EditView::new()
-                            .content(name)
-                            .on_submit(save)
-                            .with_name("filename")
-                            .fixed_width(40),
+                        LinearLayout::vertical()
+                            .child(
+                                EditView::new()
+                                    .content(name)
+                                    .on_submit(save)
+                                    .with_name("filename")
+                                    .fixed_width(40),
+                            )
+                            .child(options),
                     )
                     .button("Save", move |s| {
                         if let Some(name) =
@@ -4086,7 +4109,13 @@ fn save_trace(siv: &mut Cursive) {
         Err(_) => "trace.html".to_string(),
     };
 
-    build_save_dialog(siv, "Save as HTML page", name, save);
+    build_save_dialog(
+        siv,
+        "Save as HTML page",
+        name,
+        DummyView.fixed_height(0),
+        save,
+    );
 }
 
 fn build_trace(siv: &mut Cursive) {
@@ -5129,8 +5158,8 @@ fn refresh_devices(siv: &mut Cursive) {
         });
 }
 
-fn write_state(path: &Path) -> io::Result<usize> {
-    let state = saved::State::capture()?;
+fn write_state(path: &Path, options: &CaptureOptions) -> io::Result<usize> {
+    let state = saved::State::capture_with(options)?;
     // We are running as root so be careful not to overwrite anything.
     state.write(File::create_new(path)?)?;
     Ok(state.errors().len())
@@ -5141,6 +5170,11 @@ fn save_state(siv: &mut Cursive) {
         if name.is_empty() {
             return;
         }
+        let options = CaptureOptions {
+            sideband: siv
+                .call_on_name("sideband", |c: &mut Checkbox| c.is_checked())
+                .unwrap_or(false),
+        };
         siv.pop_layer();
 
         let sink = siv.cb_sink().clone();
@@ -5148,7 +5182,7 @@ fn save_state(siv: &mut Cursive) {
 
         // Reading everything takes a while.
         thread::spawn(move || {
-            let text = match write_state(Path::new(&name)) {
+            let text = match write_state(Path::new(&name), &options) {
                 Ok(0) => format!("State saved to {name}"),
                 Ok(errors) => format!("State saved to {name}, {errors} reads failed"),
                 Err(err) => format!("Failed to save state to {name}: {err}"),
@@ -5163,7 +5197,11 @@ fn save_state(siv: &mut Cursive) {
         Err(_) => "state.json".to_string(),
     };
 
-    build_save_dialog(siv, "Save state of all devices", name, save);
+    let options = LinearLayout::horizontal()
+        .child(Checkbox::new().with_name("sideband"))
+        .child(TextView::new(" Include sideband registers"));
+
+    build_save_dialog(siv, "Save state of all devices", name, options, save);
 }
 
 /// Returns callback that calls `f` only if there is hardware behind the devices.

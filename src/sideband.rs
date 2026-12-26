@@ -11,6 +11,7 @@
 use crate::{
     Address,
     debugfs::{self, BitField, BitFields, DATA_DIR, Name},
+    device::saved_error,
     util,
 };
 use serde_json::Value;
@@ -315,7 +316,8 @@ impl BitFields<u32> for SidebandRegister {
 /// ```
 #[derive(Clone, Debug)]
 pub struct Sideband {
-    path: PathBuf,
+    // Not set if this is part of a saved state.
+    path: Option<PathBuf>,
     target: &'static str,
     regs: Vec<SidebandRegister>,
 }
@@ -361,13 +363,30 @@ impl Sideband {
         }
 
         let mut sideband = Self {
-            path,
+            path: Some(path),
             target,
             regs: Vec::new(),
         };
         sideband.read()?;
 
         Ok(sideband)
+    }
+
+    pub(crate) fn from_saved(retimer: bool, regs: Vec<(u8, Vec<u8>)>) -> Self {
+        let target = if retimer { "retimer" } else { "port" };
+
+        Self {
+            path: None,
+            target,
+            regs: regs
+                .into_iter()
+                .map(|(offset, bytes)| SidebandRegister::new(offset, bytes, target))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn set_saved(&mut self) {
+        self.path = None;
     }
 
     /// Returns `true` if these are registers of a retimer.
@@ -377,12 +396,21 @@ impl Sideband {
 
     /// Returns `true` if the registers can be written.
     pub fn is_writable(&self) -> bool {
-        fs::metadata(&self.path).is_ok_and(|m| !m.permissions().readonly())
+        self.path
+            .as_ref()
+            .and_then(|path| fs::metadata(path).ok())
+            .is_some_and(|m| !m.permissions().readonly())
     }
 
     /// Reads all the registers again from the hardware.
+    ///
+    /// If they are part of a saved state this keeps what was saved.
     pub fn read(&mut self) -> Result<()> {
-        self.regs = fs::read_to_string(&self.path)?
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+
+        self.regs = fs::read_to_string(path)?
             .lines()
             .filter_map(|line| SidebandRegister::parse_debugfs(line, self.target))
             .collect();
@@ -462,7 +490,7 @@ impl Sideband {
     pub fn write(&self, regs: &[(u8, Vec<u8>)]) -> Result<()> {
         OpenOptions::new()
             .write(true)
-            .open(&self.path)?
+            .open(self.path.as_ref().ok_or_else(saved_error)?)?
             .write_all(format_debugfs(regs).as_bytes())
     }
 
@@ -504,6 +532,8 @@ impl Sideband {
     /// Returns [`ErrorKind::TimedOut`] if this takes longer than `timeout`. Call
     /// [`read()`](Self::read) after this to get the completion metadata and data.
     pub fn wait(&mut self, opcode: Opcode, timeout: Duration) -> Result<Completion> {
+        self.path.as_ref().ok_or_else(saved_error)?;
+
         let start = Instant::now();
 
         loop {
@@ -682,7 +712,7 @@ mod test {
 
     fn parse_values(values: &[&str]) -> Result<Vec<(u8, Vec<u8>)>> {
         let sideband = Sideband {
-            path: PathBuf::new(),
+            path: None,
             target: "port",
             regs: vec![
                 parse("0x05 0x05 0x00 0x00 0x00"),

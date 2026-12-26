@@ -15,6 +15,9 @@
 //! values are used, and the fields come from the register descriptions of this library. Registers
 //! that could not be read are left out.
 //!
+//! The sideband registers are only there if they were asked for with [`CaptureOptions`]. These have
+//! the contents as hexadecimal string, starting from the first byte.
+//!
 //! The challenge keys of the routers are never saved. The file still has information that identifies
 //! the devices, such as their UUIDs.
 //!
@@ -55,6 +58,7 @@ use crate::{
     debugfs::{self, Adapter, BitFields, Name, Register, Type},
     device::{Address, Device, Kind, LinkMode, SecurityLevel, Version, find_devices},
     drom::Drom,
+    sideband::{Sideband, SidebandRegister},
 };
 use serde::{Deserialize, Serialize, Serializer};
 use std::{
@@ -129,6 +133,33 @@ struct SavedAdapter {
     registers: Option<Vec<SavedRegister>>,
     paths: Option<Vec<SavedRegister>>,
     counters: Option<Vec<SavedRegister>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sideband: Option<Vec<SavedSidebandRegister>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    retimers: Vec<SavedRetimer>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedRetimer {
+    index: u8,
+    sideband: Vec<SavedSidebandRegister>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedSidebandRegister {
+    offset: u8,
+    /// Hexadecimal string, starting from the first byte.
+    bytes: String,
+    /// Only for the other users.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    /// Only for the other users.
+    #[serde(
+        skip_deserializing,
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_fields"
+    )]
+    fields: Vec<(String, u32)>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -216,6 +247,45 @@ impl From<SavedRegister> for Register {
     }
 }
 
+impl From<&SidebandRegister> for SavedSidebandRegister {
+    fn from(reg: &SidebandRegister) -> Self {
+        Self {
+            offset: reg.offset(),
+            bytes: to_hex(reg.bytes()),
+            name: reg.name().map(String::from),
+            fields: reg
+                .fields()
+                .into_iter()
+                .flatten()
+                .map(|f| (f.name().to_string(), reg.field_value(f)))
+                .collect(),
+        }
+    }
+}
+
+fn save_sideband(sideband: &Sideband) -> Vec<SavedSidebandRegister> {
+    sideband
+        .registers()
+        .iter()
+        .map(SavedSidebandRegister::from)
+        .collect()
+}
+
+fn load_sideband(retimer: bool, regs: Vec<SavedSidebandRegister>) -> Result<Sideband> {
+    let regs = regs
+        .into_iter()
+        .map(|reg| match from_hex(&reg.bytes) {
+            Some(bytes) if !bytes.is_empty() => Ok((reg.offset, bytes)),
+            _ => Err(invalid_data(format!(
+                "invalid sideband register {:#04x}",
+                reg.offset
+            ))),
+        })
+        .collect::<Result<_>>()?;
+
+    Ok(Sideband::from_saved(retimer, regs))
+}
+
 fn save_registers(regs: Option<&Vec<Register>>) -> Option<Vec<SavedRegister>> {
     regs.map(|regs| regs.iter().map(SavedRegister::from).collect())
 }
@@ -232,6 +302,21 @@ impl From<&Adapter> for SavedAdapter {
             registers: save_registers(adapter.registers()),
             paths: save_registers(adapter.path_registers()),
             counters: save_registers(adapter.counter_registers()),
+            sideband: adapter
+                .saved_sideband()
+                .iter()
+                .find(|(retimer, _)| retimer.is_none())
+                .map(|(_, sideband)| save_sideband(sideband)),
+            retimers: adapter
+                .saved_sideband()
+                .iter()
+                .filter_map(|(retimer, sideband)| {
+                    Some(SavedRetimer {
+                        index: (*retimer)?,
+                        sideband: save_sideband(sideband),
+                    })
+                })
+                .collect(),
         }
     }
 }
@@ -258,6 +343,13 @@ impl SavedAdapter {
         }
         if let Some(regs) = self.counters {
             adapter.set_counter_registers(load_registers(regs));
+        }
+        if let Some(regs) = self.sideband {
+            adapter.add_saved_sideband(None, load_sideband(false, regs)?);
+        }
+        for retimer in self.retimers {
+            let sideband = load_sideband(true, retimer.sideband)?;
+            adapter.add_saved_sideband(Some(retimer.index), sideband);
         }
 
         Ok(adapter)
@@ -360,6 +452,16 @@ impl SavedDevice {
     }
 }
 
+/// What to include in the state in addition to the devices and their registers.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CaptureOptions {
+    /// Sideband registers of the USB4 ports and their retimers.
+    ///
+    /// Unlike the other registers, reading these from the retimers causes transactions on the
+    /// sideband channel.
+    pub sideband: bool,
+}
+
 /// State of all the devices at some point of time.
 #[derive(Clone, Debug)]
 pub struct State {
@@ -376,9 +478,21 @@ impl State {
     /// Reads all the registers and DROMs so this may take several seconds. User must be `root` and
     /// `debugfs` must be mounted. If something cannot be read it is left out and added to
     /// [`errors()`](Self::errors).
+    ///
+    /// This does not include everything, see [`capture_with()`](Self::capture_with).
     pub fn capture() -> Result<Self> {
+        Self::capture_with(&CaptureOptions::default())
+    }
+
+    /// Same as [`capture()`](Self::capture) but includes also what is selected in `options`.
+    pub fn capture_with(options: &CaptureOptions) -> Result<Self> {
         let mut devices = find_devices(None)?;
         let mut errors = Vec::new();
+        let retimers: Vec<_> = devices
+            .iter()
+            .filter(|d| options.sideband && d.kind() == Kind::Retimer)
+            .map(|d| (d.domain_index(), d.route(), d.adapter_num(), d.index()))
+            .collect();
 
         // Fail early if there is no access to debugfs.
         debugfs::path_buf()?;
@@ -389,6 +503,12 @@ impl State {
 
             if device.is_router() {
                 Self::capture_router(device, &mut errors);
+                if options.sideband {
+                    Self::capture_sideband(device, &retimers, &mut errors);
+                }
+                for adapter in device.adapters_mut().into_iter().flatten() {
+                    adapter.set_saved();
+                }
             }
             device.set_saved(link_mode);
         }
@@ -439,7 +559,39 @@ impl State {
                     }
                 }
             }
-            adapter.set_saved();
+        }
+    }
+
+    fn capture_sideband(
+        device: &mut Device,
+        retimers: &[(u32, u64, u8, u8)],
+        errors: &mut Vec<String>,
+    ) {
+        let name = device.kernel_name();
+        let (domain, route) = (device.domain_index(), device.route());
+
+        for adapter in device.adapters_mut().into_iter().flatten() {
+            if !adapter.has_sideband() {
+                continue;
+            }
+
+            let port = adapter.adapter();
+
+            match adapter.sideband() {
+                Ok(sideband) => adapter.add_saved_sideband(None, sideband),
+                Err(err) => errors.push(format!("{name} adapter {port} sideband: {err}")),
+            }
+
+            for index in retimers
+                .iter()
+                .filter(|(d, r, a, _)| (*d, *r, *a) == (domain, route, port))
+                .map(|(_, _, _, index)| *index)
+            {
+                match adapter.retimer_sideband(index) {
+                    Ok(sideband) => adapter.add_saved_sideband(Some(index), sideband),
+                    Err(err) => errors.push(format!("{name}:{port}.{index} sideband: {err}")),
+                }
+            }
         }
     }
 
@@ -529,6 +681,39 @@ impl State {
             }
             _ => false,
         })
+    }
+
+    /// Returns the saved sideband registers in the same way as [`Sideband::new()`].
+    pub fn sideband(&self, address: &Address) -> Result<Sideband> {
+        let (domain, route, adapter, retimer) = match *address {
+            Address::Adapter {
+                domain,
+                route,
+                adapter,
+            } => (domain, route, adapter, None),
+            Address::Retimer {
+                domain,
+                route,
+                adapter,
+                index,
+            } => (domain, route, adapter, Some(index)),
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "USB4 port or retimer expected",
+                ));
+            }
+        };
+
+        let adapter = self
+            .find_device(&Address::Router { domain, route })
+            .and_then(|device| device.adapter(adapter))
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "no such adapter found"))?;
+
+        match retimer {
+            Some(index) => adapter.retimer_sideband(index),
+            None => adapter.sideband(),
+        }
     }
 
     /// Consumes the state and returns the devices.
@@ -723,6 +908,79 @@ mod test {
         assert!(!adapter.has_sideband());
         assert!(adapter.sideband().is_err());
         assert!(adapter.retimer_sideband(1).is_err());
+    }
+
+    #[test]
+    fn sideband() {
+        let port = Address::Adapter {
+            domain: 0,
+            route: 1,
+            adapter: 1,
+        };
+        let retimer = |index| Address::Retimer {
+            domain: 0,
+            route: 1,
+            adapter: 1,
+            index,
+        };
+
+        // Not saved by default.
+        let without = State::parse(&state().to_string()).unwrap();
+        assert_eq!(
+            without.sideband(&port).unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+        let mut out = Vec::new();
+        without.write(&mut out).unwrap();
+        let out: Value = serde_json::from_slice(&out).unwrap();
+        let adapter = out["devices"][0]["adapters"][0].as_object().unwrap();
+        assert!(!adapter.contains_key("sideband") && !adapter.contains_key("retimers"));
+
+        let mut state = state();
+        let adapter = &mut state["devices"][0]["adapters"][0];
+        adapter["sideband"] = json!([
+            { "offset": 0, "bytes": "87800000" },
+            { "offset": 12, "bytes": "03f303" },
+        ]);
+        adapter["retimers"] = json!([
+            { "index": 2, "sideband": [{ "offset": 0, "bytes": "86800000" }] },
+        ]);
+
+        let mut out = Vec::new();
+        let state = State::parse(&state.to_string()).unwrap();
+        state.write(&mut out).unwrap();
+        let mut value: Value = serde_json::from_slice(&out).unwrap();
+        let state = State::parse(&value.to_string()).unwrap();
+
+        let mut sideband = state.sideband(&port).unwrap();
+        assert!(!sideband.is_retimer());
+        sideband.read().unwrap();
+        let reg = sideband.register_by_name("Link Configuration").unwrap();
+        assert_eq!(reg.bytes(), [0x03, 0xf3, 0x03]);
+        assert!(state.devices()[0].adapter(1).unwrap().has_sideband());
+        assert!(!state.devices()[0].adapter(9).unwrap().has_sideband());
+
+        // No access to the hardware.
+        let opcode = "LAST".parse().unwrap();
+        let timeout = std::time::Duration::ZERO;
+        assert!(!sideband.is_writable());
+        assert!(sideband.write(&[(8, vec![0; 4])]).is_err());
+        assert!(sideband.run(opcode, 0, &[], timeout).is_err());
+        let err = sideband.wait(opcode, timeout).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+
+        let sideband = state.sideband(&retimer(2)).unwrap();
+        assert!(sideband.is_retimer());
+        assert_eq!(sideband.find("0").unwrap().field("Vendor ID"), 0x8086);
+        assert!(state.sideband(&retimer(1)).is_err());
+
+        let saved = &mut value["devices"][0]["adapters"][0]["sideband"][1];
+        assert_eq!(saved["name"], "Link Configuration");
+        assert_eq!(saved["fields"]["Bonding Support"], 1);
+        for invalid in ["", "0", "0x"] {
+            value["devices"][0]["adapters"][0]["sideband"][1]["bytes"] = json!(invalid);
+            assert!(State::parse(&value.to_string()).is_err());
+        }
     }
 
     #[test]

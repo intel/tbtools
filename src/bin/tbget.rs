@@ -48,7 +48,7 @@ struct Args {
     #[arg(short, long, requires = "adapter", conflicts_with_all = ["path", "counters"])]
     sideband: bool,
     /// Read from file saved with tbdump --export instead of this system
-    #[arg(short = 'I', long, value_name = "FILE", conflicts_with = "sideband")]
+    #[arg(short = 'I', long, value_name = "FILE")]
     input: Option<PathBuf>,
     /// Output in binary instead of hex
     #[arg(short = 'B', long, group = "output")]
@@ -359,7 +359,10 @@ fn read_sideband(adapter: u8, args: &Args) -> io::Result<()> {
         }
     };
 
-    let sideband = Sideband::new(&address)?;
+    let sideband = match &args.input {
+        Some(input) => State::read(input)?.sideband(&address)?,
+        None => Sideband::new(&address)?,
+    };
 
     if args.query {
         return query_register(sideband.registers(), |r| r.offset().into(), args);

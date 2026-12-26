@@ -1085,6 +1085,8 @@ pub struct Adapter {
     path_regs: Option<Vec<Register>>,
     paths: Option<Vec<PathEntry>>,
     counter_regs: Option<Vec<Register>>,
+    // Only used if the adapter is saved. The port itself does not have the retimer index.
+    sideband: Vec<(Option<u8>, Sideband)>,
     usb4: bool,
     upstream: bool,
 }
@@ -1116,6 +1118,7 @@ impl Adapter {
             path_regs: None,
             paths: None,
             counter_regs: None,
+            sideband: Vec::new(),
             usb4,
             upstream,
         }
@@ -1157,6 +1160,28 @@ impl Adapter {
 
     pub(crate) fn set_saved(&mut self) {
         self.debugfs_path = None;
+    }
+
+    pub(crate) fn add_saved_sideband(&mut self, retimer: Option<u8>, mut sideband: Sideband) {
+        sideband.set_saved();
+        self.sideband.push((retimer, sideband));
+    }
+
+    pub(crate) fn saved_sideband(&self) -> &[(Option<u8>, Sideband)] {
+        &self.sideband
+    }
+
+    fn find_saved_sideband(&self, retimer: Option<u8>) -> Result<Sideband> {
+        self.sideband
+            .iter()
+            .find(|(index, _)| *index == retimer)
+            .map(|(_, sideband)| sideband.clone())
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::NotFound,
+                    "registers are not part of the saved state",
+                )
+            })
     }
 
     fn check_saved(&self, has_regs: bool) -> Result<()> {
@@ -1713,8 +1738,10 @@ impl Adapter {
     ///
     /// Only the lane 0 adapters of USB4 ports have sideband registers.
     pub fn has_sideband(&self) -> bool {
-        self.port_path()
-            .is_some_and(|path| path.join("sb_regs").exists())
+        match self.port_path() {
+            Some(path) => path.join("sb_regs").exists(),
+            None => self.sideband.iter().any(|(retimer, _)| retimer.is_none()),
+        }
     }
 
     /// Reads the sideband registers of the USB4 port.
@@ -1723,7 +1750,9 @@ impl Adapter {
     /// [`write_changed()`](Self::write_changed) does not write them, use the returned [`Sideband`]
     /// instead.
     pub fn sideband(&self) -> Result<Sideband> {
-        self.port_path().ok_or_else(saved_error)?;
+        if self.port_path().is_none() {
+            return self.find_saved_sideband(None);
+        }
         Sideband::new(&Address::Adapter {
             domain: self.domain as u8,
             route: self.route,
@@ -1735,7 +1764,9 @@ impl Adapter {
     ///
     /// This must be lane 0 adapter of a USB4 port. See also [`sideband()`](Self::sideband).
     pub fn retimer_sideband(&self, index: u8) -> Result<Sideband> {
-        self.port_path().ok_or_else(saved_error)?;
+        if self.port_path().is_none() {
+            return self.find_saved_sideband(Some(index));
+        }
         Sideband::new(&Address::Retimer {
             domain: self.domain as u8,
             route: self.route,

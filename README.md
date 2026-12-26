@@ -388,8 +388,14 @@ a saved state, and commands that need the hardware are not available:
 ```
 On a live system press <kbd>e</kbd> in `tbman` to save the state.
 
-Sideband registers are not saved. Note the file has UUIDs and DROMs of the
-devices so check it before sharing.
+Sideband registers of the USB4 ports and retimers are not saved by default. Add
+`--sideband` (or select it in the `tbman` dialog) to include them:
+```
+  # tbdump --export state.json --sideband
+  $ tbdump --input state.json -r 0 -a 1 --sideband -vv
+```
+
+Note the file has UUIDs and DROMs of the devices so check it before sharing.
 
 The file is JSON and it has names and fields of the registers so it can be used
 with custom scripts:

@@ -18,7 +18,7 @@ use tbtools::{
     debugfs::{self, BitField, BitFields, Name, Register},
     drom::{Drom, DromEntry, RankType, SingleDataPathPreference, TmuMode, TmuRate},
     sideband::Sideband,
-    state::State,
+    state::{CaptureOptions, State},
     usb4, util,
 };
 
@@ -43,7 +43,7 @@ struct Args {
     /// Select counters config space of an adapter
     #[arg(short, long)]
     counters: bool,
-    /// Select sideband registers of a USB4 port or retimer
+    /// Select sideband registers of a USB4 port or retimer, or include all of them with --export
     #[arg(short, long, requires = "adapter", conflicts_with_all = ["path", "counters", "cap", "drom"])]
     sideband: bool,
     /// Verbose output (use multiple times to get more detailed output)
@@ -59,10 +59,11 @@ struct Args {
     #[arg(short = 'R', long)]
     drom: bool,
     /// Save everything that can be read from all devices to FILE, or standard output if it is "-"
-    #[arg(long, value_name = "FILE", exclusive = true)]
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["domain", "route", "adapter",
+          "index", "path", "counters", "verbose", "cap", "drom", "input", "nregs", "offset"])]
     export: Option<PathBuf>,
     /// Read from file saved with --export instead of this system
-    #[arg(short = 'I', long, value_name = "FILE", conflicts_with = "sideband")]
+    #[arg(short = 'I', long, value_name = "FILE")]
     input: Option<PathBuf>,
     /// Number of double words to read
     #[arg(short = 'N', long)]
@@ -606,7 +607,10 @@ fn dump_sideband(route: u64, adapter: u8, args: &Args) -> io::Result<()> {
         }
     };
 
-    let sideband = Sideband::new(&address)?;
+    let sideband = match &args.input {
+        Some(input) => State::read(input)?.sideband(&address)?,
+        None => Sideband::new(&address)?,
+    };
     let offset = match &args.offset {
         Some(offset) => sideband.find(offset)?.offset(),
         None => 0,
@@ -656,8 +660,8 @@ fn dump_sideband(route: u64, adapter: u8, args: &Args) -> io::Result<()> {
     Ok(())
 }
 
-fn export(path: &Path) -> io::Result<()> {
-    let state = State::capture()?;
+fn export(path: &Path, options: &CaptureOptions) -> io::Result<()> {
+    let state = State::capture_with(options)?;
 
     for err in state.errors() {
         eprintln!("Warning: {err}");
@@ -672,7 +676,12 @@ fn export(path: &Path) -> io::Result<()> {
 
 fn dump(args: &Args) -> io::Result<()> {
     if let Some(path) = &args.export {
-        return export(path);
+        return export(
+            path,
+            &CaptureOptions {
+                sideband: args.sideband,
+            },
+        );
     }
 
     // Always there because it is only optional with --export.
