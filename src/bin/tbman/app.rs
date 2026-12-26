@@ -11,13 +11,14 @@ use cursive::{
     Cursive, View, With,
     align::HAlign,
     direction::Orientation,
-    event::{Callback, Event, EventResult, Key},
+    event::{Callback, Event, EventResult, EventTrigger, Key},
     theme::Style,
     utils::span::SpannedString,
     view::{Finder, Nameable, Resizable},
     views::{
-        Checkbox, Dialog, DialogFocus, DummyView, EditView, HideableView, Layer, LinearLayout,
-        ListView, NamedView, OnEventView, Panel, ScrollView, SelectView, TextView, ThemedView,
+        Canvas, Checkbox, Dialog, DialogFocus, DummyView, EditView, HideableView, Layer,
+        LinearLayout, ListView, NamedView, OnEventView, Panel, ScrollView, SelectView, TextView,
+        ThemedView,
     },
 };
 use nix::sys::time::{TimeVal, TimeValLike};
@@ -26,7 +27,10 @@ use std::{
     fs::{self, File},
     io::{self, BufWriter, Write},
     path::Path,
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
 };
 use tbtools::{
@@ -60,6 +64,8 @@ const DETAILS: &str = "main.details";
 const FOOTER: &str = "main.footer";
 
 const DIALOG_NO_DEVICES: &str = "dialog.no_devices";
+const DIALOG_READING: &str = "dialog.reading";
+const DIALOG_READING_TUNNELS: &str = "dialog.reading_tunnels";
 const DIALOG_ADAPTERS: &str = "dialog.adapters";
 const DIALOG_PATHS: &str = "dialog.paths";
 const DIALOG_TUNNELS: &str = "dialog.tunnels";
@@ -683,6 +689,9 @@ fn close_any_dialog(siv: &mut Cursive) {
         DIALOG_DROM,
     ];
 
+    // This can be on top of the others.
+    close_dialog(siv, DIALOG_READING);
+
     for dialog in dialogs {
         if close_dialog(siv, dialog) {
             break;
@@ -805,7 +814,7 @@ fn build_adapters(siv: &mut Cursive) {
             .on_event(Key::F1, |s| {
                 build_help(s, "Show adapters and their current states", &COMMANDS);
             })
-            .on_event(Key::F5, update_adapter_view)
+            .on_event(Key::F5, reading("adapters", update_adapter_view))
             .on_event('q', |s| {
                 close_dialog(s, DIALOG_ADAPTERS);
             })
@@ -1094,7 +1103,7 @@ fn build_paths(siv: &mut Cursive) {
             .on_event(Key::F1, |s| {
                 build_help(s, "Show paths through this device", &COMMANDS);
             })
-            .on_event(Key::F5, update_path_view)
+            .on_event(Key::F5, reading("paths", update_path_view))
             .on_event('q', |s| {
                 close_dialog(s, DIALOG_PATHS);
             })
@@ -1337,6 +1346,13 @@ fn set_tunnels(siv: &mut Cursive, tunnels: io::Result<Vec<TunnelEntry>>) {
     let again = state.again;
     state.again = false;
 
+    if let Some(layer) = siv
+        .screen_mut()
+        .find_layer_from_name(DIALOG_READING_TUNNELS)
+    {
+        siv.screen_mut().remove_layer(layer);
+    }
+
     // The dialog may be closed already.
     let Some(mut list) = siv.find_name::<SelectView<Arc<TunnelEntry>>>(VIEW_TUNNELS) else {
         return;
@@ -1390,7 +1406,7 @@ fn update_tunnel_view(siv: &mut Cursive) {
         return;
     }
 
-    set_tunnel_status(siv, "Reading the routers...");
+    set_tunnel_status(siv, "Reading tunnels...");
 
     let state = &mut state(siv).tunnels;
     if state.reading {
@@ -1406,6 +1422,35 @@ fn update_tunnel_view(siv: &mut Cursive) {
         // Fails only if we are exiting.
         let _ = sink.send(Box::new(move |s: &mut Cursive| set_tunnels(s, tunnels)));
     });
+}
+
+/// Same as [`update_tunnel_view()`] but this is for when the user asked for it. The view is also
+/// updated when devices come and go, and a dialog would only be in the way then.
+fn read_tunnel_view(siv: &mut Cursive) {
+    fn close(siv: &mut Cursive) {
+        siv.pop_layer();
+        close_dialog(siv, DIALOG_TUNNELS);
+    }
+
+    update_tunnel_view(siv);
+
+    if saved().is_some() {
+        return;
+    }
+    set_tunnel_status(siv, "");
+
+    siv.add_layer(ThemedView::new(
+        theme::dialog(),
+        Layer::new(
+            OnEventView::new(
+                Dialog::around(TextView::new("Reading tunnels..."))
+                    .with_name(DIALOG_READING_TUNNELS),
+            )
+            .on_pre_event(EventTrigger::any(), |_| ())
+            .on_pre_event('q', close)
+            .on_pre_event(Key::Esc, close),
+        ),
+    ));
 }
 
 fn build_tunnels(siv: &mut Cursive) {
@@ -1473,7 +1518,7 @@ fn build_tunnels(siv: &mut Cursive) {
             .on_event(Key::F1, |s| {
                 build_help(s, "Show tunnels of all domains", &COMMANDS);
             })
-            .on_event(Key::F5, update_tunnel_view)
+            .on_event(Key::F5, read_tunnel_view)
             .on_event('q', |s| {
                 close_dialog(s, DIALOG_TUNNELS);
             })
@@ -1485,7 +1530,7 @@ fn build_tunnels(siv: &mut Cursive) {
     ));
 
     set_footer(siv, &COMMANDS);
-    update_tunnel_view(siv);
+    read_tunnel_view(siv);
 }
 
 /// What the register view shows.
@@ -2403,7 +2448,7 @@ fn add_register_selectors(content: &mut LinearLayout, device: &Device) {
         .on_submit(|s, space: &RegisterSpace| {
             populate_adapters(s);
             populate_targets(s);
-            read_registers(s);
+            reading("registers", read_registers)(s);
 
             let adapters = space.has_adapters();
             let targets = *space == RegisterSpace::Sideband;
@@ -2430,12 +2475,12 @@ fn add_register_selectors(content: &mut LinearLayout, device: &Device) {
 
     let adapters = SelectView::<u8>::new().popup().on_submit(|s, _| {
         populate_targets(s);
-        read_registers(s);
+        reading("registers", read_registers)(s);
     });
 
     let targets = SelectView::<Option<u8>>::new()
         .popup()
-        .on_submit(|s, _| read_registers(s));
+        .on_submit(|s, _| reading("registers", read_registers)(s));
 
     content
         .add_child(ListView::new().child("Config space", spaces.with_name("spaces").max_width(15)));
@@ -2535,7 +2580,7 @@ fn build_registers(siv: &mut Cursive) {
             .on_event(Key::F1, move |s| {
                 build_help(s, help, &commands);
             })
-            .on_event(Key::F5, read_registers)
+            .on_event(Key::F5, reading("registers", read_registers))
             .on_event(Key::F6, search_registers)
             .on_event('f', search_registers)
             .on_event(Key::F7, live(write_registers))
@@ -2760,7 +2805,7 @@ fn build_tmu(siv: &mut Cursive) {
             .on_event(Key::F1, |s| {
                 build_help(s, "Show router TMU configuration", &COMMANDS);
             })
-            .on_event(Key::F5, read_tmu)
+            .on_event(Key::F5, reading("registers", read_tmu))
             .on_event('q', |s| {
                 close_dialog(s, DIALOG_TMU);
             })
@@ -4199,7 +4244,7 @@ fn build_trace(siv: &mut Cursive) {
                 build_help(s, title, &TRACE_COMMANDS);
             })
             .on_event(Key::F2, live(clear_trace))
-            .on_event(Key::F5, live(read_entries))
+            .on_event(Key::F5, live(reading("trace", read_entries)))
             .on_event('q', |s| {
                 close_dialog(s, DIALOG_TRACE);
             })
@@ -5269,13 +5314,54 @@ fn save_state(siv: &mut Cursive) {
 }
 
 /// Returns callback that calls `f` only if there is hardware behind the devices.
-fn live(f: fn(&mut Cursive)) -> impl Fn(&mut Cursive) {
+fn live(f: impl Fn(&mut Cursive)) -> impl Fn(&mut Cursive) {
     move |siv| {
         if saved().is_some() {
             show_info(siv, "Not available because this is a saved state");
         } else {
             f(siv);
         }
+    }
+}
+
+/// Tells the user what is being read while `f` runs.
+fn reading(what: &'static str, f: fn(&mut Cursive)) -> impl Fn(&mut Cursive) {
+    move |siv| {
+        // This does not access the hardware so it is fast.
+        if saved().is_some() {
+            f(siv);
+            return;
+        }
+
+        let text = format!("Reading {what}...");
+        let size = (text.len(), 1);
+        let sink = siv.cb_sink().clone();
+        let started = AtomicBool::new(false);
+
+        // Nothing is drawn while `f` runs so start it only when this is on the screen.
+        let text = Canvas::new(text)
+            .with_draw(move |text, printer| {
+                printer.print((0, 0), text);
+                if !started.swap(true, Ordering::Relaxed) {
+                    // Fails only if we are exiting.
+                    let _ = sink.send(Box::new(move |s: &mut Cursive| {
+                        // The device can be gone already.
+                        if s.find_name::<Dialog>(DIALOG_READING).is_some() {
+                            s.pop_layer();
+                            f(s);
+                        }
+                    }));
+                }
+            })
+            .with_required_size(move |_, _| size.into());
+
+        siv.add_layer(ThemedView::new(
+            theme::dialog(),
+            Layer::new(
+                OnEventView::new(Dialog::around(text).with_name(DIALOG_READING))
+                    .on_pre_event(EventTrigger::any(), |_| ()),
+            ),
+        ));
     }
 }
 
@@ -5286,13 +5372,13 @@ fn build_devices() -> impl View {
     scroll_list(NamedView::new(DEVICES, devices))
         .on_event(Key::F2, live(authorize_device))
         .on_event(Key::F3, live(enable_trace))
-        .on_event(Key::F4, build_trace)
+        .on_event(Key::F4, reading("trace", build_trace))
         .on_event(Key::F5, live(refresh_devices))
-        .on_event(Key::F6, build_adapters)
-        .on_event(Key::F7, build_paths)
-        .on_event(Key::F8, build_registers)
-        .on_event(Key::F9, build_tmu)
-        .on_event(Key::F10, build_drom)
+        .on_event(Key::F6, reading("adapters", build_adapters))
+        .on_event(Key::F7, reading("paths", build_paths))
+        .on_event(Key::F8, reading("registers", build_registers))
+        .on_event(Key::F9, reading("registers", build_tmu))
+        .on_event(Key::F10, reading("DROM", build_drom))
         .on_event(Key::F11, live(build_events))
         .on_event(Key::F12, build_tunnels)
         .on_event('e', live(save_state))
