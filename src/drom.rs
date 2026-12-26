@@ -159,7 +159,7 @@ pub struct DptxRank {
 /// All known entry types.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DromEntry<'a> {
-    /// Entry is not known.
+    /// Entry is not known, or it is not valid.
     Unknown(&'a [u8]),
     /// Uknnown adapter entry.
     Adapter {
@@ -290,13 +290,18 @@ impl<'a> DromEntry<'a> {
     }
 
     fn parse(bytes: &'a [u8], adapters: &[Adapter]) -> Self {
+        Self::decode(bytes, adapters).unwrap_or(Self::Unknown(bytes))
+    }
+
+    /// Returns `None` if the entry is too short, or otherwise not valid.
+    fn decode(bytes: &'a [u8], adapters: &[Adapter]) -> Option<Self> {
         if bytes.len() < 2 {
-            return Self::Unknown(bytes);
+            return None;
         }
 
         let length: usize = bytes[0].into();
 
-        if (bytes[1] & DROM_AE) > 0 {
+        let entry = if (bytes[1] & DROM_AE) > 0 {
             if (bytes[1] & DROM_AD) > 0 {
                 Self::UnusedAdapter {
                     adapter_num: bytes[1] & DROM_AN_MASK,
@@ -308,38 +313,42 @@ impl<'a> DromEntry<'a> {
                     match adapter.kind() {
                         Type::DisplayPortIn | Type::DisplayPortOut => Self::DisplayPortAdapter {
                             adapter_num,
-                            preferred_lane_adapter_num: bytes[4] & DROM_DP_PA_MASK,
-                            preference_valid: bytes[4] & DROM_DP_PV > 0,
+                            preferred_lane_adapter_num: bytes.get(4)? & DROM_DP_PA_MASK,
+                            preference_valid: bytes.get(4)? & DROM_DP_PV > 0,
                         },
 
                         // Thunderbolt 3 compatible.
                         Type::Lane => Self::LaneAdapter {
                             adapter_num,
-                            lane_1_adapter: bytes[2] & DROM_LANE_L1A > 0,
-                            dual_lane_adapter: bytes[2] & DROM_LANE_DLC > 0,
-                            dual_lane_adapter_num: bytes[3] & DROM_LANE_DLA_MASK,
+                            lane_1_adapter: bytes.get(2)? & DROM_LANE_L1A > 0,
+                            dual_lane_adapter: bytes.get(2)? & DROM_LANE_DLC > 0,
+                            dual_lane_adapter_num: bytes.get(3)? & DROM_LANE_DLA_MASK,
                         },
 
                         Type::PcieUp => {
-                            let hi = (bytes[2] & DROM_PCIE_DEV_HI_MASK) >> DROM_PCIE_DEV_HI_SHIFT;
-                            let lo = (bytes[2] & DROM_PCIE_DEV_LO_MASK) >> DROM_PCIE_DEV_LO_SHIFT;
+                            let hi =
+                                (bytes.get(2)? & DROM_PCIE_DEV_HI_MASK) >> DROM_PCIE_DEV_HI_SHIFT;
+                            let lo =
+                                (bytes.get(2)? & DROM_PCIE_DEV_LO_MASK) >> DROM_PCIE_DEV_LO_SHIFT;
                             let device = (hi << 3) | lo;
 
                             Self::PcieUpAdapter {
                                 adapter_num,
-                                function_num: bytes[2] & DROM_PCIE_FN_MASK,
+                                function_num: bytes.get(2)? & DROM_PCIE_FN_MASK,
                                 device_num: device,
                             }
                         }
 
                         Type::PcieDown => {
-                            let hi = (bytes[2] & DROM_PCIE_DEV_HI_MASK) >> DROM_PCIE_DEV_HI_SHIFT;
-                            let lo = (bytes[2] & DROM_PCIE_DEV_LO_MASK) >> DROM_PCIE_DEV_LO_SHIFT;
+                            let hi =
+                                (bytes.get(2)? & DROM_PCIE_DEV_HI_MASK) >> DROM_PCIE_DEV_HI_SHIFT;
+                            let lo =
+                                (bytes.get(2)? & DROM_PCIE_DEV_LO_MASK) >> DROM_PCIE_DEV_LO_SHIFT;
                             let device = (hi << 3) | lo;
 
                             Self::PcieDownAdapter {
                                 adapter_num,
-                                function_num: bytes[2] & DROM_PCIE_FN_MASK,
+                                function_num: bytes.get(2)? & DROM_PCIE_FN_MASK,
                                 device_num: device,
                             }
                         }
@@ -358,33 +367,35 @@ impl<'a> DromEntry<'a> {
             }
         } else {
             let kind = bytes[1] & DROM_KIND_MASK;
+            // Language ID followed by the string.
+            let is_utf16 = bytes.len() >= 4 && bytes.len().is_multiple_of(2);
 
             match kind {
                 DROM_KIND_ASCII_VENDOR_NAME => {
-                    let cstr = CStr::from_bytes_until_nul(&bytes[2..]).unwrap();
-                    Self::AsciiVendorName(cstr.to_str().unwrap())
+                    let cstr = CStr::from_bytes_until_nul(&bytes[2..]).ok()?;
+                    Self::AsciiVendorName(cstr.to_str().ok()?)
                 }
 
                 DROM_KIND_ASCII_MODEL_NAME => {
-                    let cstr = CStr::from_bytes_until_nul(&bytes[2..]).unwrap();
-                    Self::AsciiModelName(cstr.to_str().unwrap())
+                    let cstr = CStr::from_bytes_until_nul(&bytes[2..]).ok()?;
+                    Self::AsciiModelName(cstr.to_str().ok()?)
                 }
 
                 DROM_KIND_TMU => Self::Tmu {
-                    mode: match bytes[2] & DROM_TMU_MODE_MASK {
+                    mode: match bytes.get(2)? & DROM_TMU_MODE_MASK {
                         DROM_TMU_MODE_OFF => TmuMode::Off,
                         DROM_TMU_MODE_UNI => TmuMode::Unidirectional,
                         DROM_TMU_MODE_BI => TmuMode::Bidirectional,
                         _ => TmuMode::Unknown,
                     },
-                    rate: match (bytes[2] & DROM_TMU_RATE_MASK) >> DROM_TMU_RATE_SHIFT {
+                    rate: match (bytes.get(2)? & DROM_TMU_RATE_MASK) >> DROM_TMU_RATE_SHIFT {
                         DROM_TMU_RATE_HIFI => TmuRate::HiFi,
                         DROM_TMU_MODE_LOWRES => TmuRate::LowRes,
                         _ => TmuRate::Unknown,
                     },
                 },
 
-                DROM_KIND_PRODUCT => Self::ProductDescriptor {
+                DROM_KIND_PRODUCT if bytes.len() >= 15 => Self::ProductDescriptor {
                     usb4_version: Version {
                         major: bytes[3],
                         minor: bytes[2],
@@ -399,7 +410,7 @@ impl<'a> DromEntry<'a> {
                     hw_revision: bytes[14],
                 },
 
-                DROM_KIND_SERIAL_NUMBER => Self::SerialNumber {
+                DROM_KIND_SERIAL_NUMBER if is_utf16 => Self::SerialNumber {
                     lang_id: u16::from_le_bytes(<[u8; 2]>::try_from(&bytes[2..=3]).unwrap()),
                     serial_number: util::bytes_to_utf16_ascii(&bytes[4..]),
                 },
@@ -422,15 +433,15 @@ impl<'a> DromEntry<'a> {
                     Self::Usb3PortMapping(mappings)
                 }
 
-                DROM_KIND_UTF16_VENDOR_NAME => {
+                DROM_KIND_UTF16_VENDOR_NAME if is_utf16 => {
                     Self::Utf16VendorName(util::bytes_to_utf16_ascii(&bytes[4..]))
                 }
 
-                DROM_KIND_UTF16_MODEL_NAME => {
+                DROM_KIND_UTF16_MODEL_NAME if is_utf16 => {
                     Self::Utf16ModelName(util::bytes_to_utf16_ascii(&bytes[4..]))
                 }
 
-                DROM_KIND_SINGLE_DATA_PATH => match bytes[2] & 0x3 {
+                DROM_KIND_SINGLE_DATA_PATH => match bytes.get(2)? & 0x3 {
                     0 => Self::SingleDataPath(SingleDataPathPreference::PcieTunneling),
                     1 => Self::SingleDataPath(SingleDataPathPreference::Usb3GenTTunneling),
                     v => Self::SingleDataPath(SingleDataPathPreference::Reserved(v)),
@@ -438,11 +449,11 @@ impl<'a> DromEntry<'a> {
 
                 DROM_KIND_DPTX_RANKING => {
                     let mut records = Vec::new();
-                    let adapter_num = bytes[2] & DROM_AN_MASK;
-                    let nrr = bytes[3] & 0xf;
+                    let adapter_num = bytes.get(2)? & DROM_AN_MASK;
+                    let nrr = bytes.get(3)? & 0xf;
                     let end: usize = (5 + nrr).into();
 
-                    bytes[5..end].iter().for_each(|r| {
+                    bytes.get(5..end)?.iter().for_each(|r| {
                         let record = DptxRank {
                             rank_type: match r & 0x1f {
                                 0 => RankType::Power,
@@ -466,7 +477,12 @@ impl<'a> DromEntry<'a> {
                     }
                 }
 
-                DROM_KIND_EMBEDDED_LINK => Self::EmbeddedLink(bytes[2] & DROM_AN_MASK),
+                DROM_KIND_EMBEDDED_LINK => Self::EmbeddedLink(bytes.get(2)? & DROM_AN_MASK),
+
+                DROM_KIND_PRODUCT
+                | DROM_KIND_SERIAL_NUMBER
+                | DROM_KIND_UTF16_VENDOR_NAME
+                | DROM_KIND_UTF16_MODEL_NAME => return None,
 
                 _ => Self::Generic {
                     length,
@@ -474,11 +490,16 @@ impl<'a> DromEntry<'a> {
                     data: &bytes[2..],
                 },
             }
-        }
+        };
+
+        Some(entry)
     }
 }
 
 /// An iterator over adapter and generic entries of the DROM.
+///
+/// If length of an entry is not valid there is no way to find the next one. In that case the rest of
+/// the DROM is returned as [`Unknown`](DromEntry::Unknown).
 pub struct DromEntries<'a> {
     start: usize,
     offset: usize,
@@ -492,7 +513,7 @@ impl<'a> DromEntries<'a> {
         Self {
             start,
             offset: start,
-            len: bytes[start].into(),
+            len: bytes.get(start).map_or(0, |&len| len.into()),
             bytes,
             adapters,
         }
@@ -529,6 +550,13 @@ impl<'a> Iterator for DromEntries<'a> {
 
         self.start = self.offset;
         self.len = self.bytes[self.start].into();
+
+        let rest = self.bytes.len() - self.start;
+        if self.len < 2 || self.len > rest {
+            self.len = rest;
+            self.offset = self.bytes.len();
+            return Some(DromEntry::Unknown(self.bytes()));
+        }
 
         let entry = DromEntry::parse(self.bytes(), self.adapters);
 
@@ -809,6 +837,54 @@ mod test {
             DromEntry::parse(&[0x8, 0xd, 0x41, 0x0, 0x54, 0x0, 0x42, 0x0], &[]),
             DromEntry::Utf16ModelName(String::from("TB"))
         );
+    }
+
+    #[test]
+    fn parse_invalid_entries() {
+        // Every entry cut to all the possible lengths.
+        for (drom, start) in [(&HOST_DROM[..], 16), (&DEVICE_DROM[..], 22)] {
+            let adapters: Vec<_> = (1..=14)
+                .map(|num| {
+                    let kind = match num {
+                        5 | 6 if start == 16 => Type::DisplayPortIn,
+                        1..=8 => Type::Lane,
+                        9 => Type::PcieUp,
+                        10..=12 => Type::PcieDown,
+                        _ => Type::DisplayPortOut,
+                    };
+                    Adapter::new(0, 0, 0, num, kind, None, true, false)
+                })
+                .collect();
+            let mut entries = DromEntries::new(start, drom, &adapters);
+            while entries.next().is_some() {
+                for len in 0..entries.length() {
+                    DromEntry::parse(&entries.bytes()[..len], &adapters);
+                }
+            }
+        }
+
+        for kind in 0..=0x3f {
+            for len in 0..20 {
+                let mut bytes = vec![0xff; len];
+                bytes.iter_mut().nth(1).into_iter().for_each(|b| *b = kind);
+                DromEntry::parse(&bytes, &[]);
+            }
+        }
+    }
+
+    #[test]
+    fn parse_invalid_length() {
+        for length in [0, 1, 0xff] {
+            let mut bytes = HOST_DROM;
+            // Second entry.
+            bytes[21] = length;
+            let drom = Drom::parse(&bytes, &[]).unwrap();
+            let mut entries = drom.entries();
+            assert!(entries.next().unwrap().is_adapter());
+            assert_eq!(entries.next().unwrap(), DromEntry::Unknown(&bytes[21..]));
+            assert_eq!(entries.bytes(), &bytes[21..]);
+            assert_eq!(entries.next(), None);
+        }
     }
 
     #[test]
