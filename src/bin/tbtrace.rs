@@ -366,8 +366,11 @@ fn dump(
         .transpose()?;
     let mut router_decoder = router_operations.then(RouterOperationDecoder::default);
     let mut line = 0;
+    let mut is_empty = true;
 
     for record in trace::skip_duplicates(trace_buf.records()) {
+        is_empty = false;
+
         if let Some(ref mut page) = page {
             page.add(&record, &mut devices)?;
             continue;
@@ -453,6 +456,10 @@ fn dump(
             text.add_message(message)?;
         }
         text.finish()?;
+    }
+
+    if is_empty {
+        eprintln!("Note the trace is empty, use 'tbtrace enable' to enable tracing first");
     }
 
     Ok(())
