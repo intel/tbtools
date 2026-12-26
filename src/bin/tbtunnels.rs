@@ -11,11 +11,13 @@ use nu_ansi_term::{
 };
 use std::{
     io::{self, ErrorKind, IsTerminal},
+    path::PathBuf,
     process,
 };
 
 use tbtools::{
     debugfs,
+    state::State,
     tunnel::{self, Details, Hop, Path, Tunnel},
 };
 
@@ -26,6 +28,9 @@ struct Args {
     /// Domain number
     #[arg(short, long, default_value_t = 0)]
     domain: u8,
+    /// Read from file saved with tbdump --export instead of this system
+    #[arg(short = 'I', long, value_name = "FILE")]
+    input: Option<PathBuf>,
     /// Verbose output (use multiple times to get more detailed output)
     #[arg(short, long, action = clap::ArgAction::Count)]
     verbose: u8,
@@ -190,7 +195,14 @@ fn dump_tunnel(tunnel: &Tunnel, args: &Args) {
 }
 
 fn dump(args: &Args) -> io::Result<()> {
-    let devices = tunnel::read_devices(Some(args.domain.into()))?;
+    let devices = match &args.input {
+        Some(input) => {
+            let mut devices = State::read(input)?.into_devices();
+            devices.retain(|d| d.domain_index() == u32::from(args.domain));
+            devices
+        }
+        None => tunnel::read_devices(Some(args.domain.into()))?,
+    };
     let tunnels = Tunnel::discover_all(&devices);
 
     if tunnels.is_empty() {
@@ -211,14 +223,17 @@ fn dump(args: &Args) -> io::Result<()> {
 fn main() {
     let args = Args::parse();
 
-    if !Uid::current().is_root() {
-        eprintln!("Error: debugfs access requires root permissions");
-        process::exit(1);
-    }
+    // Saved state can be looked at by anybody.
+    if args.input.is_none() {
+        if !Uid::current().is_root() {
+            eprintln!("Error: debugfs access requires root permissions");
+            process::exit(1);
+        }
 
-    if let Err(err) = debugfs::mount() {
-        eprintln!("Error: failed to mount debugfs: {err}");
-        process::exit(1);
+        if let Err(err) = debugfs::mount() {
+            eprintln!("Error: failed to mount debugfs: {err}");
+            process::exit(1);
+        }
     }
 
     if let Err(err) = dump(&args) {

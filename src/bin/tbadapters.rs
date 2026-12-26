@@ -10,13 +10,16 @@ use nu_ansi_term::{
     Color::{Green, Red, White, Yellow},
     Style,
 };
-use std::io::{self, ErrorKind, IsTerminal, Write};
-use std::process;
+use std::{
+    io::{self, ErrorKind, IsTerminal, Write},
+    path::PathBuf,
+    process,
+};
 
 use tbtools::{
     self, Address, Device,
     debugfs::{self, Adapter, BitFields, State, Type},
-    util,
+    state, util,
 };
 
 #[derive(Parser, Debug)]
@@ -32,6 +35,9 @@ struct Args {
     /// Select only specific adapters
     #[arg(short, long, value_parser = clap::value_parser!(u8).range(1..64))]
     adapter: Option<Vec<u8>>,
+    /// Read from file saved with tbdump --export instead of this system
+    #[arg(short = 'I', long, value_name = "FILE")]
+    input: Option<PathBuf>,
     /// Output suitable for scripting
     #[arg(short = 'S', long)]
     script: bool,
@@ -199,7 +205,11 @@ fn dump(args: &Args) -> io::Result<()> {
         domain: args.domain,
         route: args.route,
     };
-    let mut device = match tbtools::find_device(&address)? {
+    let device = match &args.input {
+        Some(input) => state::State::read(input)?.find_device(&address).cloned(),
+        None => tbtools::find_device(&address)?,
+    };
+    let mut device = match device {
         Some(device) => device,
         None => {
             eprintln!("Error: no such device found!");
@@ -215,14 +225,17 @@ fn dump(args: &Args) -> io::Result<()> {
 fn main() {
     let args = Args::parse();
 
-    if !Uid::current().is_root() {
-        eprintln!("Error: debugfs access requires root permissions");
-        process::exit(1);
-    }
+    // Saved state can be looked at by anybody.
+    if args.input.is_none() {
+        if !Uid::current().is_root() {
+            eprintln!("Error: debugfs access requires root permissions");
+            process::exit(1);
+        }
 
-    if let Err(err) = debugfs::mount() {
-        eprintln!("Error: failed to mount debugfs: {err}");
-        process::exit(1);
+        if let Err(err) = debugfs::mount() {
+            eprintln!("Error: failed to mount debugfs: {err}");
+            process::exit(1);
+        }
     }
 
     if let Err(err) = dump(&args) {

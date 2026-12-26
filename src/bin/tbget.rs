@@ -6,6 +6,7 @@
 use std::{
     io::{self, ErrorKind},
     ops::RangeInclusive,
+    path::PathBuf,
     process,
 };
 
@@ -17,6 +18,7 @@ use tbtools::{
     Address, Device,
     debugfs::{self, BitFields, Name, Register},
     sideband::Sideband,
+    state::State,
     util,
 };
 
@@ -45,6 +47,9 @@ struct Args {
     /// Select sideband registers of a USB4 port or retimer
     #[arg(short, long, requires = "adapter", conflicts_with_all = ["path", "counters"])]
     sideband: bool,
+    /// Read from file saved with tbdump --export instead of this system
+    #[arg(short = 'I', long, value_name = "FILE", conflicts_with = "sideband")]
+    input: Option<PathBuf>,
     /// Output in binary instead of hex
     #[arg(short = 'B', long, group = "output")]
     binary: bool,
@@ -403,7 +408,11 @@ fn read(args: &Args) -> io::Result<()> {
         domain: args.domain,
         route: args.route,
     };
-    let mut device = match tbtools::find_device(&address)? {
+    let device = match &args.input {
+        Some(input) => State::read(input)?.find_device(&address).cloned(),
+        None => tbtools::find_device(&address)?,
+    };
+    let mut device = match device {
         Some(device) => device,
         None => {
             eprintln!("Error: No such device found!");
@@ -431,14 +440,17 @@ fn read(args: &Args) -> io::Result<()> {
 fn main() {
     let args = Args::parse();
 
-    if !Uid::current().is_root() {
-        eprintln!("Error: debugfs access requires root permissions!");
-        process::exit(1);
-    }
+    // Saved state can be looked at by anybody.
+    if args.input.is_none() {
+        if !Uid::current().is_root() {
+            eprintln!("Error: debugfs access requires root permissions!");
+            process::exit(1);
+        }
 
-    if let Err(err) = debugfs::mount() {
-        eprintln!("Error: failed to mount debugfs: {err}");
-        process::exit(1);
+        if let Err(err) = debugfs::mount() {
+            eprintln!("Error: failed to mount debugfs: {err}");
+            process::exit(1);
+        }
     }
 
     if let Err(err) = read(&args) {

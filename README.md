@@ -360,6 +360,46 @@ domain,route,adapter,index,vendor,device,vendor_name,device_name,type
 The field ordering is guaranteed not to change but it is possible that
 more fields will be added in the future at the end.
 
+## Saving state of the system
+
+Registers and other information of all the devices can be saved to a file and
+looked at later, for example on another system. This is useful if you need to
+debug an issue on a system that you don't have access to:
+```
+  # tbdump --export state.json
+```
+Use `-` as the file name to write to the standard output instead:
+```
+  $ ssh root@host tbdump --export - > state.json
+```
+
+Pass the file to `tblist`, `tbadapters`, `tbdump`, `tbget` or `tbtunnels` with
+`--input` (or `-I`). This does not need `root` permissions, or the hardware:
+```
+  $ tblist --input state.json -tA
+  $ tbtunnels --input state.json -v
+  $ tbdump --input state.json -r 1 -a 9 -N 1 -vv ADP_PCIE_CS_0
+```
+Sideband registers are not saved. Note the file has UUIDs and DROMs of the
+devices so check it before sharing.
+
+The file is JSON and it has names and fields of the registers so it can be used
+with custom scripts:
+```python
+import json
+
+with open("state.json") as f:
+    state = json.load(f)
+
+for device in state["devices"]:
+    for adapter in device["adapters"] or []:
+        for reg in adapter["registers"] or []:
+            if reg.get("name") == "ADP_PCIE_CS_0":
+                enabled = reg["fields"]["Path Enable"]
+                print(device["name"], adapter["adapter"], enabled)
+```
+The same can be done with the `state` module of the library.
+
 ## Bash command line completion
 
 Bash command line completion is built on top of

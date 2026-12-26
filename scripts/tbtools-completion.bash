@@ -184,10 +184,14 @@ _tbadapters()
     _init_completion || return
 
     if [[ $cur == -* ]]; then
-        COMPREPLY+=($(compgen -W '--domain --route --adapter --script --help
-            --version' -- "$cur"))
+        COMPREPLY+=($(compgen -W '--domain --route --adapter --input --script
+            --help --version' -- "$cur"))
     else
         case $prev in
+            --input | -I)
+                _filedir
+                return
+                ;;
             --domain | -d)
                 _tbtools_complete_domains
                 return
@@ -242,9 +246,14 @@ _tbdump()
 
     if [[ $cur == -* ]]; then
         COMPREPLY+=($(compgen -W '--domain --route --adapter --index --path --counters
-            --sideband --verbose --cap-id --vs-cap-id --nregs --help --drom' -- "$cur"))
+            --sideband --verbose --cap-id --vs-cap-id --nregs --help --drom
+            --export --input' -- "$cur"))
     else
         case $prev in
+            --export | --input | -I)
+                _filedir
+                return
+                ;;
             --domain | -d)
                 _tbtools_complete_domains
                 return
@@ -277,9 +286,14 @@ _tbget()
 
     if [[ $cur == -* ]]; then
         COMPREPLY+=($(compgen -W '--domain --route --adapter --index --path --counters
-            --sideband --binary --decimal --query --help --verbose --version' -- "$cur"))
+            --sideband --binary --decimal --query --help --input --verbose
+            --version' -- "$cur"))
     else
         case $prev in
+            --input | -I)
+                _filedir
+                return
+                ;;
             --domain | -d)
                 _tbtools_complete_domains
                 return
@@ -311,8 +325,10 @@ _tblist()
     _init_completion || return
 
     if [[ $cur == -* ]]; then
-        COMPREPLY+=($(compgen -W '--all --script --tree --verbose --help
-            --version' -- "$cur"))
+        COMPREPLY+=($(compgen -W '--all --input --script --tree --verbose
+            --help --version' -- "$cur"))
+    elif [[ $prev == --input || $prev == -I ]]; then
+        _filedir
     fi
 } &&
     complete -F _tblist tblist
@@ -573,9 +589,13 @@ _tbtunnels()
     _init_completion || return
 
     if [[ $cur == -* ]]; then
-        COMPREPLY+=($(compgen -W '--domain --verbose --help --version' -- "$cur"))
+        COMPREPLY+=($(compgen -W '--domain --input --verbose --help --version' -- "$cur"))
     else
         case $prev in
+            --input | -I)
+                _filedir
+                return
+                ;;
             --domain | -d)
                 _tbtools_complete_domains
                 return

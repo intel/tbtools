@@ -7,9 +7,14 @@ use clap::Parser;
 use csv::Writer;
 use nu_ansi_term::Color::{Cyan, Green, Yellow};
 use nu_ansi_term::Style;
-use std::io::{self, IsTerminal};
+use std::{
+    io::{self, IsTerminal},
+    path::PathBuf,
+    process,
+};
 use tbtools::{
     self, Device, Kind, SecurityLevel,
+    state::State,
     tree::{self, Tree},
 };
 
@@ -20,6 +25,9 @@ struct Args {
     /// List all devices, not just routers
     #[arg(short = 'A', long)]
     all: bool,
+    /// Read from file saved with tbdump --export instead of this system
+    #[arg(short = 'I', long, value_name = "FILE")]
+    input: Option<PathBuf>,
     /// Output suitable for scripting
     #[arg(short = 'S', long, group = "output")]
     script: bool,
@@ -361,10 +369,11 @@ fn print_service(args: &Args, indent: &str, mut record: Option<&mut Vec<String>>
     }
 }
 
-fn main() -> io::Result<()> {
-    let args = Args::parse();
-
-    let devices = tbtools::find_devices(None)?;
+fn list(args: &Args) -> io::Result<()> {
+    let devices = match &args.input {
+        Some(input) => State::read(input)?.into_devices(),
+        None => tbtools::find_devices(None)?,
+    };
     let mut devices: Vec<_> = devices
         .iter()
         .filter(|d| match d.kind() {
@@ -418,11 +427,11 @@ fn main() -> io::Result<()> {
         };
 
         match device.kind() {
-            Kind::Domain => print_domain(&args, record.as_mut(), device),
-            Kind::Xdomain => print_router(&args, &indent, record.as_mut(), device),
-            Kind::Router => print_router(&args, &indent, record.as_mut(), device),
-            Kind::Retimer => print_retimer(&args, &indent, record.as_mut(), device),
-            Kind::Service => print_service(&args, &indent, record.as_mut(), device),
+            Kind::Domain => print_domain(args, record.as_mut(), device),
+            Kind::Xdomain => print_router(args, &indent, record.as_mut(), device),
+            Kind::Router => print_router(args, &indent, record.as_mut(), device),
+            Kind::Retimer => print_retimer(args, &indent, record.as_mut(), device),
+            Kind::Service => print_service(args, &indent, record.as_mut(), device),
             _ => (),
         }
 
@@ -436,4 +445,13 @@ fn main() -> io::Result<()> {
     }
 
     Ok(())
+}
+
+fn main() {
+    let args = Args::parse();
+
+    if let Err(err) = list(&args) {
+        eprintln!("Error: {err}");
+        process::exit(1);
+    }
 }

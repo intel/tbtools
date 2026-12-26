@@ -7,7 +7,9 @@ use clap::Parser;
 use nix::unistd::Uid;
 use nu_ansi_term::Color::{Cyan, Green, Red, White, Yellow};
 use std::{
+    fs::File,
     io::{self, ErrorKind, IsTerminal},
+    path::{Path, PathBuf},
     process,
 };
 
@@ -16,6 +18,7 @@ use tbtools::{
     debugfs::{self, BitField, BitFields, Name, Register},
     drom::{Drom, DromEntry, RankType, SingleDataPathPreference, TmuMode, TmuRate},
     sideband::Sideband,
+    state::State,
     usb4, util,
 };
 
@@ -26,8 +29,8 @@ struct Args {
     #[arg(short, long, default_value_t = 0)]
     domain: u8,
     /// Route string of the device
-    #[arg(value_parser = util::parse_route, short, long)]
-    route: u64,
+    #[arg(value_parser = util::parse_route, short, long, required = true)]
+    route: Option<u64>,
     /// Adapter number if accessing adapters
     #[arg(short, long, value_parser = clap::value_parser!(u8).range(1..64))]
     adapter: Option<u8>,
@@ -55,6 +58,12 @@ struct Args {
     /// Dump router DROM instead of registers
     #[arg(short = 'R', long)]
     drom: bool,
+    /// Save everything that can be read from all devices to FILE, or standard output if it is "-"
+    #[arg(long, value_name = "FILE", exclusive = true)]
+    export: Option<PathBuf>,
+    /// Read from file saved with --export instead of this system
+    #[arg(short = 'I', long, value_name = "FILE", conflicts_with = "sideband")]
+    input: Option<PathBuf>,
     /// Number of double words to read
     #[arg(short = 'N', long)]
     nregs: Option<usize>,
@@ -581,18 +590,18 @@ fn dump_adapter(device: &mut Device, adapter: u8, args: &Args) -> io::Result<()>
     Ok(())
 }
 
-fn dump_sideband(adapter: u8, args: &Args) -> io::Result<()> {
+fn dump_sideband(route: u64, adapter: u8, args: &Args) -> io::Result<()> {
     let address = if let Some(index) = args.index {
         Address::Retimer {
             domain: args.domain,
-            route: args.route,
+            route,
             adapter,
             index,
         }
     } else {
         Address::Adapter {
             domain: args.domain,
-            route: args.route,
+            route,
             adapter,
         }
     };
@@ -647,18 +656,43 @@ fn dump_sideband(adapter: u8, args: &Args) -> io::Result<()> {
     Ok(())
 }
 
+fn export(path: &Path) -> io::Result<()> {
+    let state = State::capture()?;
+
+    for err in state.errors() {
+        eprintln!("Warning: {err}");
+    }
+
+    if path == Path::new("-") {
+        state.write(io::stdout())
+    } else {
+        state.write(File::create(path)?)
+    }
+}
+
 fn dump(args: &Args) -> io::Result<()> {
+    if let Some(path) = &args.export {
+        return export(path);
+    }
+
+    // Always there because it is only optional with --export.
+    let route = args.route.unwrap_or_default();
+
     if args.sideband
         && let Some(adapter) = args.adapter
     {
-        return dump_sideband(adapter, args);
+        return dump_sideband(route, adapter, args);
     }
 
     let address = Address::Router {
         domain: args.domain,
-        route: args.route,
+        route,
     };
-    let mut device = match tbtools::find_device(&address)? {
+    let device = match &args.input {
+        Some(input) => State::read(input)?.find_device(&address).cloned(),
+        None => tbtools::find_device(&address)?,
+    };
+    let mut device = match device {
         Some(device) => device,
         None => {
             eprintln!("Error: No such device found!");
@@ -685,15 +719,18 @@ fn dump(args: &Args) -> io::Result<()> {
 fn main() {
     let args = Args::parse();
 
-    if !Uid::current().is_root() {
-        eprintln!("Error: debugfs access requires root permissions");
-        process::exit(1);
-    }
+    // Saved state can be looked at by anybody.
+    if args.input.is_none() {
+        if !Uid::current().is_root() {
+            eprintln!("Error: debugfs access requires root permissions");
+            process::exit(1);
+        }
 
-    debugfs::mount().unwrap_or_else(|e| {
-        eprintln!("Error: failed to mount debugfs: {e}");
-        process::exit(1);
-    });
+        debugfs::mount().unwrap_or_else(|e| {
+            eprintln!("Error: failed to mount debugfs: {e}");
+            process::exit(1);
+        });
+    }
 
     dump(&args).unwrap_or_else(|e| {
         eprintln!("Error: {e}");

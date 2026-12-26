@@ -53,7 +53,7 @@
 
 use crate::{
     debugfs::{self, Adapter, BitFields, Name, Register, Type},
-    device::{Device, Kind, LinkMode, SecurityLevel, Version, find_devices},
+    device::{Address, Device, Kind, LinkMode, SecurityLevel, Version, find_devices},
     drom::Drom,
 };
 use serde::{Deserialize, Serialize, Serializer};
@@ -505,6 +505,32 @@ impl State {
         &self.devices
     }
 
+    /// Finds a given device in the same way as [`find_device()`](crate::find_device).
+    pub fn find_device(&self, address: &Address) -> Option<&Device> {
+        self.devices.iter().find(|d| match *address {
+            Address::Domain { domain } => d.is_domain() && d.domain_index() == u32::from(domain),
+            Address::Router { domain, route } => {
+                d.is_router() && d.domain_index() == u32::from(domain) && d.route() == route
+            }
+            Address::Xdomain { domain, route } => {
+                d.is_xdomain() && d.domain_index() == u32::from(domain) && d.route() == route
+            }
+            Address::Retimer {
+                domain,
+                route,
+                adapter,
+                index,
+            } => {
+                d.kind() == Kind::Retimer
+                    && d.domain_index() == u32::from(domain)
+                    && d.route() == route
+                    && d.adapter_num() == adapter
+                    && d.index() == index
+            }
+            _ => false,
+        })
+    }
+
     /// Consumes the state and returns the devices.
     pub fn into_devices(self) -> Vec<Device> {
         self.devices
@@ -646,6 +672,28 @@ mod test {
         assert_eq!(device["registers"][0]["name"], "ROUTER_CS_0");
         assert_eq!(device["registers"][0]["fields"]["Vendor ID"], 0x8087);
         assert_eq!(device["adapters"][0]["type"], "Lane");
+    }
+
+    #[test]
+    fn find_device() {
+        let state = State::parse(&state().to_string()).unwrap();
+        let find = |address| state.find_device(&address).map(Device::kernel_name);
+
+        let route = 1;
+        assert_eq!(
+            find(Address::Router { domain: 0, route }).as_deref(),
+            Some("0-1")
+        );
+        assert!(find(Address::Router { domain: 1, route }).is_none());
+        assert!(
+            find(Address::Router {
+                domain: 0,
+                route: 0
+            })
+            .is_none()
+        );
+        assert!(find(Address::Xdomain { domain: 0, route }).is_none());
+        assert!(find(Address::Domain { domain: 0 }).is_none());
     }
 
     #[test]
