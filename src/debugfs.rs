@@ -1611,8 +1611,10 @@ impl Adapter {
     }
 
     /// Returns downstream route from this lane adapter.
+    ///
+    /// Only works for downstream adapters. Devices are always behind the lane 0 adapter.
     pub fn downstream_route(&self) -> Option<u64> {
-        if self.is_lane() {
+        if self.is_lane() && !self.is_upstream() {
             Some(self.route | (self.adapter as u64) << (self.depth * usb4::ROUTE_SHIFT))
         } else {
             None
@@ -1631,9 +1633,6 @@ impl Adapter {
     ///
     /// Returns `None` if there is another router or nothing at all behind this adapter.
     pub fn downstream_xdomain<'a>(&self, devices: &'a [Device]) -> Option<&'a Device> {
-        if self.is_upstream() {
-            return None;
-        }
         let downstream_route = self.downstream_route()?;
         devices.iter().find(|d| {
             d.is_xdomain() && d.domain_index() == self.domain && d.route() == downstream_route
@@ -1997,7 +1996,7 @@ impl Device {
             self.adapter(self.upstream_adapter()?)?
                 .upstream_device(devices)
         } else if self.is_xdomain() {
-            let parent_route = self.route() & ((1 << ((self.depth() - 1) * usb4::ROUTE_SHIFT)) - 1);
+            let parent_route = self.parent_route()?;
             devices.iter().find(|d| {
                 d.is_router()
                     && d.domain_index() == self.domain_index()

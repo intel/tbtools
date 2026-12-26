@@ -371,6 +371,20 @@ impl Device {
         (u64::BITS - self.route.leading_zeros()).div_ceil(usb4::ROUTE_SHIFT)
     }
 
+    /// Returns route string of the router this device is connected to, or is part of.
+    ///
+    /// Returns `None` for domains and host routers.
+    pub fn parent_route(&self) -> Option<u64> {
+        match self.kind {
+            Kind::Router | Kind::Xdomain => {
+                let depth = self.depth().checked_sub(1)?;
+                Some(self.route & ((1 << (depth * usb4::ROUTE_SHIFT)) - 1))
+            }
+            Kind::Retimer | Kind::Service => Some(self.route),
+            Kind::Domain | Kind::Unknown => None,
+        }
+    }
+
     /// Returns Rx speed of the device in Mb/s.
     pub fn rx_speed(&self) -> Option<u32> {
         self.rx_speed
@@ -450,6 +464,7 @@ impl Device {
             return Err(Error::from(ErrorKind::InvalidData));
         } else {
             self.udev()?.set_attribute_value("key", key)?;
+            self.key = Some(key.to_string());
         }
 
         Ok(())
@@ -461,7 +476,9 @@ impl Device {
             Err(Error::from(ErrorKind::InvalidData))
         } else {
             self.udev()?
-                .set_attribute_value("authorized", format!("{authorize}"))
+                .set_attribute_value("authorized", format!("{authorize}"))?;
+            self.authorized = Some(authorize != 0);
+            Ok(())
         }
     }
 
