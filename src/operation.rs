@@ -170,6 +170,7 @@ pub struct Operation {
     target: Option<String>,
     vendor_ids: Vec<u16>,
     timeout: Option<Duration>,
+    exclusive: bool,
     metadata: Vec<Field>,
     completion_metadata: Option<Vec<Field>>,
     completion_data: Option<Vec<Field>>,
@@ -237,6 +238,10 @@ impl Operation {
                 .map(|t| t.as_u64().ok_or_else(|| error("invalid timeout")))
                 .transpose()?
                 .map(Duration::from_millis),
+            exclusive: match value.get("exclusive") {
+                None => false,
+                Some(e) => e.as_bool().ok_or_else(|| error("invalid exclusive"))?,
+            },
             metadata,
             completion_metadata: fields("completion_metadata", 32)?,
             completion_data: fields("completion_data", 256)?,
@@ -266,6 +271,13 @@ impl Operation {
     /// Returns how long to wait for the completion if something else than the default is needed.
     pub fn timeout(&self) -> Option<Duration> {
         self.timeout
+    }
+
+    /// Returns `true` if nothing else should use the port once the operation is started.
+    ///
+    /// This lasts until all the testing is done, not just until the operation completes.
+    pub fn is_exclusive(&self) -> bool {
+        self.exclusive
     }
 
     /// Returns fields of the operation metadata.
@@ -422,13 +434,44 @@ impl<'a> Request<'a> {
             .then(|| format!("opcode {} is reserved in the USB4 spec", self.opcode))
     }
 
+    /// Returns `true` if [`run()`](Self::run) reserves the USB4 port first.
+    ///
+    /// This is the case if the operation is [exclusive](Operation::is_exclusive), and the kernel
+    /// uses the port.
+    pub fn needs_reserve(&self, sideband: &Sideband) -> bool {
+        self.operation.is_some_and(|o| o.exclusive) && sideband.is_managed() == Some(true)
+    }
+
     /// Runs the operation and waits for it to complete.
     ///
     /// Returns error if the operation did not succeed. The `sideband` must be the one this was
     /// prepared for.
+    ///
+    /// If the port is [reserved](Self::needs_reserve) and this fails it is returned back to the
+    /// kernel. Otherwise call [`Sideband::set_managed()`] when all the testing is done.
     pub fn run(&self, sideband: &mut Sideband) -> Result<Response<'a>> {
         sideband.check_writable()?;
 
+        if !self.needs_reserve(sideband) {
+            return self.execute(sideband);
+        }
+
+        let link_up = sideband.reserve()?;
+
+        // The result is not valid if nothing is received. For the others it is fine because test
+        // equipment does not necessarily bring the link up.
+        let result = if self.opcode == START_BER_TEST && !link_up {
+            Err(Error::other("link is not up"))
+        } else {
+            self.execute(sideband)
+        };
+        if result.is_err() {
+            sideband.set_managed(true)?;
+        }
+        result
+    }
+
+    fn execute(&self, sideband: &mut Sideband) -> Result<Response<'a>> {
         // If nothing is received the sideband can get stuck until the router is power cycled.
         if let Some(lane) = self.receiver_lane()
             && sideband.lane_state(lane)? == State::Cld
@@ -937,5 +980,20 @@ mod test {
 
         // No access to the hardware.
         assert!(request.run(&mut sideband.clone()).is_err());
+    }
+
+    #[test]
+    fn exclusive() {
+        let operations = Operations::new().unwrap();
+        let exclusive: Vec<_> = operations
+            .all()
+            .iter()
+            .filter(|o| o.is_exclusive() && o.vendor_ids().is_empty())
+            .map(|o| o.opcode().to_string())
+            .collect();
+        assert_eq!(exclusive, ["TXCM", "RXCM", "SBER", "EEIT", "LFPT"]);
+
+        let invalid = r#"[{"name": "A", "opcode": "AaAA", "exclusive": 1}]"#;
+        assert!(parse_operations(invalid).is_err());
     }
 }

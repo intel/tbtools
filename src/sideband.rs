@@ -53,6 +53,12 @@ const DATA_SIZE: usize = 64;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
+/// How long to wait for the link after the port is reset.
+const LINK_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the link must stay up before it is used.
+const LINK_STABLE: Duration = Duration::from_secs(1);
+const LINK_POLL_INTERVAL: Duration = Duration::from_millis(200);
+
 /// Registers of a retimer and their sizes. This is the same list the kernel uses.
 const RETIMER_REGS: &[(u8, u8)] = &[
     (0, 4),
@@ -670,6 +676,77 @@ impl Sideband {
         Ok(device
             .adapter(adapter + lane)
             .map_or(State::Unknown, |lane| lane.state()))
+    }
+
+    /// Tells the kernel connection manager if it can use the USB4 port.
+    ///
+    /// This resets the port, and disconnects everything behind it. The link comes back up a bit
+    /// later, also when the port is not managed. Retimers must be opened again after this. Fails
+    /// if [`is_managed()`](Self::is_managed) returns `None`.
+    pub fn set_managed(&self, managed: bool) -> Result<()> {
+        self.check_access()?;
+        OpenOptions::new()
+            .write(true)
+            .open(self.port.join(DEBUGFS_MANAGED))?
+            .write_all(if managed { b"1" } else { b"0" })
+    }
+
+    /// Tells the kernel to leave the USB4 port alone, and waits for the link to come back up.
+    ///
+    /// This can be used with retimers too. Returns `false` if the link did not come up. This can be
+    /// expected if there is test equipment connected. If this fails the port is returned back to
+    /// the kernel, otherwise call [`set_managed()`](Self::set_managed) once done.
+    pub fn reserve(&mut self) -> Result<bool> {
+        let address = self.address.ok_or_else(saved_error)?;
+        self.check_writable()?;
+
+        self.set_managed(false)?;
+        let result = self.reopen(&address);
+        if result.is_err() {
+            self.set_managed(true)?;
+        }
+        result
+    }
+
+    fn reopen(&mut self, address: &Address) -> Result<bool> {
+        let (mut device, adapter) = read_router(address)?;
+        let start = Instant::now();
+        let mut up_since = None;
+        let link_up = loop {
+            let mut up = true;
+            for lane in [adapter, adapter + 1] {
+                up &= match device.adapter_mut(lane) {
+                    Some(lane) => {
+                        lane.read_registers()?;
+                        lane.state() == State::Cl0
+                    }
+                    None => false,
+                };
+            }
+
+            // It can go down again when it is still being initialized.
+            if !up {
+                up_since = None;
+            } else if up_since.get_or_insert_with(Instant::now).elapsed() >= LINK_STABLE {
+                break true;
+            }
+            if !up && start.elapsed() >= LINK_TIMEOUT {
+                break false;
+            }
+            thread::sleep(LINK_POLL_INTERVAL);
+        };
+
+        // Retimers respond only when the sideband of the other end is up.
+        loop {
+            match Self::new(address) {
+                Err(_) if start.elapsed() < LINK_TIMEOUT => thread::sleep(LINK_POLL_INTERVAL),
+                Err(err) => return Err(err),
+                Ok(sideband) => {
+                    *self = sideband;
+                    return Ok(link_up);
+                }
+            }
+        }
     }
 
     /// Returns error that tells what is missing if the registers cannot be written.

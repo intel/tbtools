@@ -56,8 +56,11 @@ struct Args {
     /// Output suitable for scripting
     #[arg(short = 'S', long)]
     script: bool,
+    /// Return the port back to normal when all the operations are done
+    #[arg(long, conflicts_with_all = ["list", "index", "dry_run", "operation"])]
+    release: bool,
     /// Name or opcode of the operation
-    #[arg(required_unless_present = "list")]
+    #[arg(required_unless_present_any = ["list", "release"])]
     operation: Option<String>,
     /// Parameters of the operation in format name=value
     ///
@@ -284,8 +287,32 @@ fn run(
         return Ok(());
     }
 
-    let response = request.run(&mut sideband)?;
-    output(&request, response, args)
+    let reserve = request.needs_reserve(&sideband);
+    if reserve {
+        eprintln!("Reserving port {adapter}, run with --release when done");
+    }
+    let result = request.run(&mut sideband);
+    if result.is_err() && reserve && sideband.is_managed() == Some(true) {
+        eprintln!("Released port {adapter}");
+    }
+    output(&request, result?, args)
+}
+
+fn release(route: u64, adapter: u8, args: &Args) -> io::Result<()> {
+    let sideband = Sideband::new(&Address::Adapter {
+        domain: args.domain,
+        route,
+        adapter,
+    })?;
+
+    match sideband.is_managed() {
+        Some(true) => Ok(()),
+        Some(false) => sideband.set_managed(true),
+        None => Err(Error::new(
+            ErrorKind::Unsupported,
+            "the kernel does not support reserving this port",
+        )),
+    }
 }
 
 fn tbsb(args: &Args) -> io::Result<()> {
@@ -303,8 +330,7 @@ fn tbsb(args: &Args) -> io::Result<()> {
     }
 
     // These are always there without --list.
-    let (Some(route), Some(adapter), Some(name)) = (args.route, args.adapter, &args.operation)
-    else {
+    let (Some(route), Some(adapter)) = (args.route, args.adapter) else {
         return Err(invalid_input(String::from("missing parameters")));
     };
 
@@ -316,7 +342,11 @@ fn tbsb(args: &Args) -> io::Result<()> {
     }
     debugfs::mount()?;
 
-    run(&operations, route, adapter, name, args)
+    match &args.operation {
+        Some(name) => run(&operations, route, adapter, name, args),
+        // Only possible with --release.
+        None => release(route, adapter, args),
+    }
 }
 
 fn main() {

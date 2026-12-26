@@ -1,5 +1,5 @@
 [
-  {"name": "SET_TX_COMPLIANCE", "opcode": "TXCM", "metadata": [
+  {"name": "SET_TX_COMPLIANCE", "opcode": "TXCM", "exclusive": true, "metadata": [
     {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
     {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
       {"name": "Local", "value": 0},
@@ -51,7 +51,7 @@
     {"start_bit": 28, "end_bit": 28, "name": "SSC", "target": "port"},
     {"start_bit": 28, "end_bit": 28, "name": "Forward", "target": "retimer"}
   ], "completion_metadata": [], "completion_data": []},
-  {"name": "SET_RX_COMPLIANCE", "opcode": "RXCM", "metadata": [
+  {"name": "SET_RX_COMPLIANCE", "opcode": "RXCM", "exclusive": true, "metadata": [
     {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
     {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
       {"name": "Local", "value": 0},
@@ -81,7 +81,7 @@
       {"name": "Ready for Clock Switch", "value": 2}
     ]}
   ]},
-  {"name": "START_BER_TEST", "opcode": "SBER", "metadata": [
+  {"name": "START_BER_TEST", "opcode": "SBER", "exclusive": true, "metadata": [
     {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
     {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
       {"name": "Local", "value": 0},
@@ -152,7 +152,7 @@
     {"start_bit": 48, "end_bit": 63, "name": "Burst Restart Count"},
     {"start_bit": 64, "end_bit": 95, "name": "Error Capture Count"}
   ]},
-  {"name": "ENTER_EI_TEST", "opcode": "EEIT", "metadata": [
+  {"name": "ENTER_EI_TEST", "opcode": "EEIT", "exclusive": true, "metadata": [
     {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
     {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
       {"name": "Local", "value": 0},
@@ -164,7 +164,7 @@
       {"name": "TX2", "value": 2}
     ]}
   ], "completion_metadata": [], "completion_data": []},
-  {"name": "LFPS_TEST", "opcode": "LFPT", "metadata": [
+  {"name": "LFPS_TEST", "opcode": "LFPT", "exclusive": true, "metadata": [
     {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "port", "default": "adapter"},
     {"start_bit": 0, "end_bit": 5, "name": "Port", "target": "retimer", "values": [
       {"name": "Local", "value": 0},
