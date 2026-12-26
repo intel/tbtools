@@ -699,18 +699,10 @@ fn authorize_device(siv: &mut Cursive) {
         if let Some(authorized) = device.authorized() {
             if authorized && device.domain().unwrap().deauthorization().unwrap_or(false) {
                 if let Err(err) = tbtools::authorize_device(device, 0) {
-                    siv.add_layer(ThemedView::new(
-                        theme::dialog(),
-                        Layer::new(Dialog::info(format!(
-                            "Device de-authorization failed: {err}"
-                        ))),
-                    ));
+                    show_info(siv, &format!("Device de-authorization failed: {err}"));
                 }
             } else if !authorized && let Err(err) = tbtools::authorize_device(device, 1) {
-                siv.add_layer(ThemedView::new(
-                    theme::dialog(),
-                    Layer::new(Dialog::info(format!("Device authorization failed: {err}"))),
-                ));
+                show_info(siv, &format!("Device authorization failed: {err}"));
             }
         }
     }
@@ -748,12 +740,7 @@ fn update_adapter_view(siv: &mut Cursive) {
         siv.call_on_name(VIEW_ADAPTERS, |av: &mut AdapterView| {
             if let Err(err) = device.read_adapters() {
                 sink.send(Box::new(move |s: &mut Cursive| {
-                    s.add_layer(ThemedView::new(
-                        theme::dialog(),
-                        Layer::new(Dialog::info(format!(
-                            "Failed to read device adapters: {err}"
-                        ))),
-                    ));
+                    show_info(s, &format!("Failed to read device adapters: {err}"));
                 }))
                 .unwrap();
             } else if let Some(adapters) = device.adapters() {
@@ -1010,12 +997,7 @@ fn update_path_view(siv: &mut Cursive) {
         siv.call_on_name(VIEW_PATHS, |paths: &mut SelectView<PathEntry>| {
             if let Err(err) = device.read_adapters() {
                 sink.send(Box::new(move |s: &mut Cursive| {
-                    s.add_layer(ThemedView::new(
-                        theme::dialog(),
-                        Layer::new(Dialog::info(format!(
-                            "Failed to read device adapters: {err}"
-                        ))),
-                    ));
+                    show_info(s, &format!("Failed to read device adapters: {err}"));
                 }))
                 .unwrap();
             } else if let Some(adapters) = device.adapters_mut() {
@@ -1716,12 +1698,7 @@ fn read_sideband_registers(siv: &mut Cursive, device: &mut Device) {
     let regs = match sideband {
         Ok(sideband) => sideband.registers().to_vec(),
         Err(err) => {
-            siv.add_layer(ThemedView::new(
-                theme::dialog(),
-                Layer::new(Dialog::info(format!(
-                    "Failed to read sideband registers: {err}"
-                ))),
-            ));
+            show_info(siv, &format!("Failed to read sideband registers: {err}"));
             // Do not leave registers of another target there.
             Vec::new()
         }
@@ -1772,12 +1749,7 @@ fn read_registers(siv: &mut Cursive) {
 
             ConfigSpace::Router => {
                 if let Err(err) = device.read_registers() {
-                    siv.add_layer(ThemedView::new(
-                        theme::dialog(),
-                        Layer::new(Dialog::info(format!(
-                            "Failed to read device registers: {err}"
-                        ))),
-                    ));
+                    show_info(siv, &format!("Failed to read device registers: {err}"));
                     return;
                 }
 
@@ -1786,12 +1758,7 @@ fn read_registers(siv: &mut Cursive) {
 
             ConfigSpace::Adapter => {
                 if let Err(err) = adapter.read_registers() {
-                    siv.add_layer(ThemedView::new(
-                        theme::dialog(),
-                        Layer::new(Dialog::info(format!(
-                            "Failed to read adapter registers: {err}"
-                        ))),
-                    ));
+                    show_info(siv, &format!("Failed to read adapter registers: {err}"));
                     return;
                 }
 
@@ -1800,12 +1767,7 @@ fn read_registers(siv: &mut Cursive) {
 
             ConfigSpace::Path => {
                 if let Err(err) = adapter.read_paths() {
-                    siv.add_layer(ThemedView::new(
-                        theme::dialog(),
-                        Layer::new(Dialog::info(format!(
-                            "Failed to read adapter paths : {err}"
-                        ))),
-                    ));
+                    show_info(siv, &format!("Failed to read adapter paths : {err}"));
                     return;
                 }
 
@@ -1814,12 +1776,7 @@ fn read_registers(siv: &mut Cursive) {
 
             ConfigSpace::Counters => {
                 if let Err(err) = adapter.read_counters() {
-                    siv.add_layer(ThemedView::new(
-                        theme::dialog(),
-                        Layer::new(Dialog::info(format!(
-                            "Failed to read adapter counters : {err}"
-                        ))),
-                    ));
+                    show_info(siv, &format!("Failed to read adapter counters : {err}"));
                     return;
                 }
 
@@ -1899,22 +1856,14 @@ fn write_changed(siv: &mut Cursive) -> bool {
 
     if selected_space(siv) == RegisterSpace::Config(ConfigSpace::Router) {
         if let Err(err) = device.write_changed() {
-            siv.add_layer(ThemedView::new(
-                theme::dialog(),
-                Layer::new(Dialog::info(format!("Failed to write registers: {err}",))),
-            ));
+            show_info(siv, &format!("Failed to write registers: {err}"));
             return false;
         }
     } else {
         let adapter = selected_adapter(siv, device);
 
         if let Err(err) = adapter.write_changed() {
-            siv.add_layer(ThemedView::new(
-                theme::dialog(),
-                Layer::new(Dialog::info(format!(
-                    "Failed to write adapter registers: {err}",
-                ))),
-            ));
+            show_info(siv, &format!("Failed to write adapter registers: {err}"));
             return false;
         }
     }
@@ -1924,10 +1873,7 @@ fn write_changed(siv: &mut Cursive) -> bool {
 
 fn write_registers(siv: &mut Cursive) {
     if selected_space(siv) == RegisterSpace::Sideband {
-        siv.add_layer(ThemedView::new(
-            theme::dialog(),
-            Layer::new(Dialog::info("Sideband registers are read-only")),
-        ));
+        show_info(siv, "Sideband registers are read-only");
         return;
     }
 
@@ -2520,10 +2466,7 @@ fn build_registers(siv: &mut Cursive) {
 
     if !is_retimer {
         if let Err(err) = device.read_adapters() {
-            siv.add_layer(ThemedView::new(
-                theme::dialog(),
-                Layer::new(Dialog::info(format!("Device adapters read failed: {err}",))),
-            ));
+            show_info(siv, &format!("Device adapters read failed: {err}"));
             return;
         };
         add_register_selectors(&mut content, device);
@@ -2610,22 +2553,12 @@ fn read_tmu(siv: &mut Cursive) {
     let device = devices.get_item_mut(index).unwrap().1;
 
     if let Err(err) = device.read_registers() {
-        siv.add_layer(ThemedView::new(
-            theme::dialog(),
-            Layer::new(Dialog::info(format!(
-                "Failed to read device TMU registers: {err}"
-            ))),
-        ));
+        show_info(siv, &format!("Failed to read device TMU registers: {err}"));
         return;
     }
 
     if let Err(err) = device.read_adapters() {
-        siv.add_layer(ThemedView::new(
-            theme::dialog(),
-            Layer::new(Dialog::info(format!(
-                "Failed to read device adapters: {err}"
-            ))),
-        ));
+        show_info(siv, &format!("Failed to read device adapters: {err}"));
         return;
     }
 
@@ -2638,19 +2571,14 @@ fn read_tmu(siv: &mut Cursive) {
         };
         if let Some(mut parent) = parent {
             if let Err(err) = parent.read_registers() {
-                siv.add_layer(ThemedView::new(
-                    theme::dialog(),
-                    Layer::new(Dialog::info(format!("Failed to read parent device: {err}"))),
-                ));
+                show_info(siv, &format!("Failed to read parent device: {err}"));
                 return;
             }
             if let Err(err) = parent.read_adapters() {
-                siv.add_layer(ThemedView::new(
-                    theme::dialog(),
-                    Layer::new(Dialog::info(format!(
-                        "Failed to read parent device adapters: {err}"
-                    ))),
-                ));
+                show_info(
+                    siv,
+                    &format!("Failed to read parent device adapters: {err}"),
+                );
                 return;
             }
             Some(parent)
@@ -2822,18 +2750,12 @@ fn build_tmu(siv: &mut Cursive) {
 
 fn trace_supported(siv: &mut Cursive) -> bool {
     if let Err(err) = trace::mount() {
-        siv.add_layer(ThemedView::new(
-            theme::dialog(),
-            Layer::new(Dialog::info(format!("Failed to mount tracefs: {err}"))),
-        ));
+        show_info(siv, &format!("Failed to mount tracefs: {err}"));
         return false;
     }
 
     if !trace::supported() {
-        siv.add_layer(ThemedView::new(
-            theme::dialog(),
-            Layer::new(Dialog::info("Kernel driver tracing is not supported")),
-        ));
+        show_info(siv, "Kernel driver tracing is not supported");
         return false;
     }
 
@@ -2847,18 +2769,12 @@ fn enable_trace(siv: &mut Cursive) {
 
     if trace::enabled() {
         if let Err(err) = trace::disable() {
-            siv.add_layer(ThemedView::new(
-                theme::dialog(),
-                Layer::new(Dialog::info(format!("Failed to disable tracing: {err}"))),
-            ));
+            show_info(siv, &format!("Failed to disable tracing: {err}"));
         } else {
             set_footer(siv, &MAIN_COMMANDS);
         }
     } else if let Err(err) = trace::enable() {
-        siv.add_layer(ThemedView::new(
-            theme::dialog(),
-            Layer::new(Dialog::info(format!("Failed to enable tracing: {err}"))),
-        ));
+        show_info(siv, &format!("Failed to enable tracing: {err}"));
     } else {
         set_footer(siv, &MAIN_COMMANDS);
     }
@@ -4730,19 +4646,13 @@ fn build_drom(siv: &mut Cursive) {
     let device = devices.get_item_mut(index).unwrap().1;
 
     if let Err(err) = device.read_drom() {
-        siv.add_layer(ThemedView::new(
-            theme::dialog(),
-            Layer::new(Dialog::info(format!("Failed to read device DROM: {err}"))),
-        ));
+        show_info(siv, &format!("Failed to read device DROM: {err}"));
         return;
     }
 
     let drom = device.drom();
     if drom.is_none() {
-        siv.add_layer(ThemedView::new(
-            theme::dialog(),
-            Layer::new(Dialog::info("No DROM found for device")),
-        ));
+        show_info(siv, "No DROM found for device");
         return;
     }
     let drom = drom.unwrap();
