@@ -164,7 +164,7 @@ router can also be done like this:
 ```
 # tbdump -r 0 -N 1 -a 3 PORT_CS_18 -vv
 0x00a2 0x00000410 0b00000000 00000000 00000100 00010000 PORT_CS_18
-  [00:07]       0x10 Cable USB4 Version
+  [00:07]       0x10 Cable USB4 Support → Cable supports USB4
   [08:08]        0x0 Bonding Enabled (BE)
   [09:09]        0x0 TBT3-Compatible Mode (TCM)
   [10:10]        0x1 CLx Protocol Support (CPS)

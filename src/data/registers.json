@@ -1350,7 +1350,25 @@
       {"start_bit": 0, "end_bit": 31, "name": "Data[15]", "access": "R/W"}
     ]},
     {"offset": 18, "cap_id": 6, "adapter_type": ["Lane"], "name": "PORT_CS_18", "bitfields": [
-      {"start_bit": 0, "end_bit": 7, "name": "Cable USB4 Version", "access": "RO"},
+      {"start_bit": 0, "end_bit": 7, "name": "Cable USB4 Support", "access": "RO", "values": [
+        {"name": "Cable does not support USB4", "value": 0},
+        {"name": "Cable does not support USB4", "value": 1},
+        {"name": "Cable does not support USB4", "value": 2},
+        {"name": "Cable does not support USB4", "value": 3},
+        {"name": "Cable does not support USB4", "value": 4},
+        {"name": "Cable does not support USB4", "value": 5},
+        {"name": "Cable does not support USB4", "value": 6},
+        {"name": "Cable does not support USB4", "value": 7},
+        {"name": "Cable does not support USB4", "value": 8},
+        {"name": "Cable does not support USB4", "value": 9},
+        {"name": "Cable does not support USB4", "value": 10},
+        {"name": "Cable does not support USB4", "value": 11},
+        {"name": "Cable does not support USB4", "value": 12},
+        {"name": "Cable does not support USB4", "value": 13},
+        {"name": "Cable does not support USB4", "value": 14},
+        {"name": "Cable does not support USB4", "value": 15},
+        {"name": "Cable supports USB4", "value": 16}
+      ]},
       {"start_bit": 8, "end_bit": 8, "name": "Bonding Enabled", "short_name": "BE", "access": "RO"},
       {"start_bit": 9, "end_bit": 9, "name": "TBT3-Compatible Mode", "short_name": "TCM", "access": "RO"},
       {"start_bit": 10, "end_bit": 10, "name": "CLx Protocol Support", "short_name": "CPS", "access": "RO"},
