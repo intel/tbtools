@@ -9,11 +9,19 @@
 
 use crate::{
     debugfs::{BitField, DATA_DIR},
-    sideband::{Opcode, extract_bits, invalid_input},
+    sideband::{self, Completion, Opcode, Sideband, extract_bits, invalid_input},
     util,
 };
 use serde_json::Value;
-use std::{fs, io::Result, path::Path, time::Duration};
+use std::{
+    fs,
+    io::{Error, Result},
+    path::Path,
+    time::Duration,
+};
+
+/// How long to wait for the completion if the operation does not need more.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Which sideband registers the operation is run through.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -353,6 +361,115 @@ impl Operation {
     }
 }
 
+/// What is passed to an operation.
+#[derive(Clone, Debug, Default)]
+pub struct Params {
+    /// Raw metadata. The fields are applied on top of it.
+    pub metadata: Option<u32>,
+    /// Raw data.
+    pub data: Vec<u32>,
+    /// Names and values of the metadata fields, see [`Operation::encode()`].
+    pub fields: Vec<(String, String)>,
+}
+
+/// Port operation with everything that is needed to run it.
+///
+/// Use [`Operations::prepare()`] to create one.
+#[derive(Clone, Debug)]
+pub struct Request<'a> {
+    operation: Option<&'a Operation>,
+    target: Target,
+    opcode: Opcode,
+    metadata: u32,
+    data: Vec<u32>,
+    timeout: Duration,
+}
+
+impl<'a> Request<'a> {
+    /// Returns the operation if it is known.
+    pub fn operation(&self) -> Option<&'a Operation> {
+        self.operation
+    }
+
+    /// Returns name of the operation, or the opcode if it is not known.
+    pub fn name(&self) -> String {
+        self.operation
+            .map_or_else(|| self.opcode.to_string(), |o| o.name.clone())
+    }
+
+    /// Returns opcode of the operation.
+    pub fn opcode(&self) -> Opcode {
+        self.opcode
+    }
+
+    /// Returns metadata of the operation.
+    pub fn metadata(&self) -> u32 {
+        self.metadata
+    }
+
+    /// Returns data of the operation. The rest of it is zeroes.
+    pub fn data(&self) -> &[u32] {
+        &self.data
+    }
+
+    /// Changes how long to wait for the completion.
+    pub fn set_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout;
+    }
+
+    /// Returns what in this is against the USB4 spec.
+    pub fn problem(&self) -> Option<String> {
+        (self.operation.is_none() && !self.opcode.is_vendor_specific())
+            .then(|| format!("opcode {} is reserved in the USB4 spec", self.opcode))
+    }
+
+    /// Runs the operation and waits for it to complete.
+    ///
+    /// Returns error if the operation did not succeed. The `sideband` must be the one this was
+    /// prepared for.
+    pub fn run(&self, sideband: &mut Sideband) -> Result<Response<'a>> {
+        sideband.check_writable()?;
+
+        match sideband.run(self.opcode, self.metadata, &self.data, self.timeout)? {
+            Completion::Success => self.response(sideband),
+            Completion::Failed => Err(Error::other(format!("{} failed", self.name()))),
+            Completion::NotSupported => {
+                Err(Error::other(format!("{} is not supported", self.name())))
+            }
+        }
+    }
+
+    fn response(&self, sideband: &Sideband) -> Result<Response<'a>> {
+        let register = |offset| {
+            sideband
+                .register_by_offset(offset)
+                .ok_or_else(|| Error::other("completion is not accessible"))
+        };
+        let metadata = register(sideband::METADATA)?;
+        let data = register(sideband::DATA)?;
+
+        Ok(Response {
+            fields: self
+                .operation
+                .map(|o| o.completion(self.target, metadata.bytes(), data.bytes()))
+                .unwrap_or_default(),
+            metadata: metadata.dwords()[0],
+            data: data.dwords(),
+        })
+    }
+}
+
+/// Completion of a successful operation.
+#[derive(Clone, Debug)]
+pub struct Response<'a> {
+    /// Raw metadata.
+    pub metadata: u32,
+    /// Raw data.
+    pub data: Vec<u32>,
+    /// Values of all the fields if contents of the completion are known.
+    pub fields: Vec<(&'a Field, u64)>,
+}
+
 /// All known port operations.
 ///
 /// # Examples
@@ -464,6 +581,53 @@ impl Operations {
         }
 
         Ok(Some(operation))
+    }
+
+    /// Prepares operation to be run through `sideband` of the given `target`.
+    ///
+    /// The `name` can be opcode as well. If the operation is not known only raw metadata and data
+    /// can be passed to it.
+    pub fn prepare(
+        &self,
+        name: &str,
+        sideband: &Sideband,
+        target: Target,
+        params: Params,
+    ) -> Result<Request<'_>> {
+        let vendor = sideband
+            .register_by_name("Vendor ID")
+            .map(|r| r.dwords()[0] as u16)
+            .unwrap_or_default();
+        let operation = self.find(name, target, vendor)?;
+
+        let (opcode, metadata) = match operation {
+            Some(operation) => (
+                operation.opcode,
+                operation.encode(target, params.metadata, &params.fields)?,
+            ),
+            None => {
+                let opcode: Opcode = name
+                    .parse()
+                    .map_err(|_| invalid_input(format!("unknown operation {name}")))?;
+
+                if let Some((field, _)) = params.fields.first() {
+                    return Err(invalid_input(format!(
+                        "{opcode} is not known, use metadata and data instead of {field}"
+                    )));
+                }
+
+                (opcode, params.metadata.unwrap_or(0))
+            }
+        };
+
+        Ok(Request {
+            operation,
+            target,
+            opcode,
+            metadata,
+            data: params.data,
+            timeout: operation.and_then(|o| o.timeout).unwrap_or(DEFAULT_TIMEOUT),
+        })
     }
 }
 
@@ -690,5 +854,44 @@ mod test {
                 "{to}"
             );
         }
+    }
+
+    #[test]
+    fn prepare() {
+        let operations = Operations::new().unwrap();
+        let sideband = Sideband::from_saved(false, vec![(0, vec![0x87, 0x80, 0, 0])]);
+        let target = Target::Port(1);
+        let prepare = |name, params| operations.prepare(name, &sideband, target, params);
+        let fields = |fields: &[(&str, &str)]| Params {
+            fields: fields
+                .iter()
+                .map(|(n, v)| (n.to_string(), v.to_string()))
+                .collect(),
+            ..Default::default()
+        };
+
+        let params = fields(&[("adapter", "rx0"), ("pattern", "prbs15")]);
+        let request = prepare("SBER", params).unwrap();
+        assert_eq!(request.name(), "START_BER_TEST");
+        assert_eq!(request.metadata(), 0x201);
+        assert_eq!(request.problem(), None);
+
+        // Not known.
+        let params = Params {
+            metadata: Some(1),
+            data: vec![2],
+            ..Default::default()
+        };
+        let request = prepare("ZZZZ", params).unwrap();
+        assert!(request.operation().is_none());
+        assert_eq!(request.name(), "ZZZZ");
+        assert_eq!((request.metadata(), request.data()), (1, &[2][..]));
+        assert!(request.problem().unwrap().contains("ZZZZ"));
+        assert_eq!(prepare("ZzZZ", Params::default()).unwrap().problem(), None);
+        assert!(prepare("ZZZZ", fields(&[("adapter", "rx0")])).is_err());
+        assert!(prepare("NOT_KNOWN", Params::default()).is_err());
+
+        // No access to the hardware.
+        assert!(request.run(&mut sideband.clone()).is_err());
     }
 }

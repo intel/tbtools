@@ -15,12 +15,10 @@ use nix::unistd::Uid;
 
 use tbtools::{
     Address, debugfs,
-    operation::{self, Operation, Operations, Target},
-    sideband::{self, Completion, Opcode, Sideband},
+    operation::{self, Operation, Operations, Params, Request, Response, Target},
+    sideband::{Opcode, Sideband},
     util,
 };
-
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Parser, Debug)]
 #[command(version)]
@@ -153,16 +151,11 @@ fn list_params(operations: &Operations, name: &str, args: &Args) -> io::Result<(
     Ok(())
 }
 
-type Param = (String, String);
-
-/// Splits `params` into raw metadata, raw data and the rest.
-fn parse_params(params: &[String]) -> io::Result<(Option<u32>, Vec<u32>, Vec<Param>)> {
+fn parse_params(params: &[String]) -> io::Result<Params> {
     let number = |s: &str| {
         operation::parse_number(s).ok_or_else(|| invalid_input(format!("invalid number {s}")))
     };
-    let mut metadata = None;
-    let mut data = Vec::new();
-    let mut rest = Vec::new();
+    let mut parsed = Params::default();
 
     for param in params {
         let (name, value) = param
@@ -170,13 +163,13 @@ fn parse_params(params: &[String]) -> io::Result<(Option<u32>, Vec<u32>, Vec<Par
             .ok_or_else(|| invalid_input(format!("{param} is not in format name=value")))?;
 
         match name.to_ascii_lowercase().as_str() {
-            "metadata" => metadata = Some(number(value)?),
-            "data" => data = value.split(',').map(number).collect::<io::Result<_>>()?,
-            _ => rest.push((name.to_string(), value.to_string())),
+            "metadata" => parsed.metadata = Some(number(value)?),
+            "data" => parsed.data = value.split(',').map(number).collect::<io::Result<_>>()?,
+            _ => parsed.fields.push((name.to_string(), value.to_string())),
         }
     }
 
-    Ok((metadata, data, rest))
+    Ok(parsed)
 }
 
 fn hex(values: &[u32]) -> String {
@@ -187,25 +180,11 @@ fn hex(values: &[u32]) -> String {
         .join(" ")
 }
 
-fn output(
-    sideband: &Sideband,
-    operation: Option<&Operation>,
-    name: &str,
-    target: Target,
-    args: &Args,
-) -> io::Result<()> {
-    let register = |offset| {
-        sideband
-            .register_by_offset(offset)
-            .ok_or_else(|| Error::other("completion is not accessible"))
-    };
-    let metadata = register(sideband::METADATA)?;
-    let data = register(sideband::DATA)?;
-
+fn output(request: &Request, response: Response, args: &Args) -> io::Result<()> {
     // Column, name and value.
-    let values: Vec<(String, String, String)> = match operation {
-        Some(operation) if operation.is_completion_known() => operation
-            .completion(target, metadata.bytes(), data.bytes())
+    let values: Vec<(String, String, String)> = match request.operation() {
+        Some(operation) if operation.is_completion_known() => response
+            .fields
             .into_iter()
             .map(|(field, value)| {
                 let text = match field.value_name(value) {
@@ -215,10 +194,13 @@ fn output(
                 (field.column(), field.name().to_string(), text)
             })
             .collect(),
-        _ => [("metadata", "Metadata", metadata), ("data", "Data", data)]
-            .into_iter()
-            .map(|(column, name, reg)| (column.into(), name.into(), hex(&reg.dwords())))
-            .collect(),
+        _ => [
+            ("metadata", "Metadata", vec![response.metadata]),
+            ("data", "Data", response.data),
+        ]
+        .into_iter()
+        .map(|(column, name, values)| (column.into(), name.into(), hex(&values)))
+        .collect(),
     };
 
     if args.script {
@@ -230,7 +212,7 @@ fn output(
             args.route.map(|r| format!("{r:x}")).unwrap_or_default(),
             args.adapter.map(|a| a.to_string()).unwrap_or_default(),
             args.index.map(|i| i.to_string()).unwrap_or_default(),
-            name.to_string(),
+            request.name(),
         ];
 
         for (column, _, value) in values {
@@ -278,70 +260,32 @@ fn run(
     };
 
     let mut sideband = Sideband::new(&address)?;
-    let vendor = sideband
-        .find("Vendor ID")
-        .map(|r| r.dwords()[0] as u16)
-        .unwrap_or_default();
-    let operation = operations.find(name, target, vendor)?;
-    let (metadata, data, params) = parse_params(&args.params)?;
+    let mut request = operations.prepare(name, &sideband, target, parse_params(&args.params)?)?;
 
-    let (opcode, metadata) = match operation {
-        Some(operation) => (
-            operation.opcode(),
-            operation.encode(target, metadata, &params)?,
-        ),
-        None => {
-            let opcode: Opcode = name
-                .parse()
-                .map_err(|_| invalid_input(format!("unknown operation {name}")))?;
-
-            if let Some((param, _)) = params.first() {
-                return Err(invalid_input(format!(
-                    "{opcode} is not known, use metadata and data instead of {param}"
-                )));
-            }
-            if !opcode.is_vendor_specific() {
-                eprintln!("Warning: opcode {opcode} is reserved in the USB4 spec!");
-            }
-
-            (opcode, metadata.unwrap_or(0))
-        }
-    };
+    if let Some(problem) = request.problem() {
+        eprintln!("Warning: {problem}!");
+    }
+    if let Some(timeout) = args.timeout {
+        request.set_timeout(Duration::from_millis(timeout));
+    }
 
     if args.dry_run {
+        let opcode = request.opcode();
         println!("Opcode: {:#010x} ({opcode})", opcode.0);
-        println!("Metadata: {metadata:#010x}");
+        println!("Metadata: {:#010x}", request.metadata());
         println!(
             "Data: {}",
-            if data.is_empty() {
+            if request.data().is_empty() {
                 "0".into()
             } else {
-                hex(&data)
+                hex(request.data())
             }
         );
         return Ok(());
     }
 
-    if !sideband.is_writable() {
-        return Err(Error::new(
-            ErrorKind::PermissionDenied,
-            "sideband registers are not writeable, is CONFIG_USB4_DEBUGFS_WRITE=y set?",
-        ));
-    }
-
-    let timeout = args
-        .timeout
-        .map(Duration::from_millis)
-        .or(operation.and_then(|o| o.timeout()))
-        .unwrap_or(DEFAULT_TIMEOUT);
-    let opcode_name = opcode.to_string();
-    let name = operation.map_or(opcode_name.as_str(), |o| o.name());
-
-    match sideband.run(opcode, metadata, &data, timeout)? {
-        Completion::Success => output(&sideband, operation, name, target, args),
-        Completion::Failed => Err(Error::other(format!("{name} failed"))),
-        Completion::NotSupported => Err(Error::other(format!("{name} is not supported"))),
-    }
+    let response = request.run(&mut sideband)?;
+    output(&request, response, args)
 }
 
 fn tbsb(args: &Args) -> io::Result<()> {

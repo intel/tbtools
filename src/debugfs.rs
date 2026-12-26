@@ -894,10 +894,7 @@ impl Register {
 
         let read_only = self.read_only_fields(&|bit| changed >> bit & 1 != 0);
         if !read_only.is_empty() {
-            problems.push(format!(
-                "writing read-only fields of {name} has no effect: {}",
-                read_only.join(", ")
-            ));
+            problems.push(read_only_problem(name, &read_only));
         }
 
         // DP_LOCAL_CAP is supposed to be copied here as is, and that can have these set.
@@ -951,6 +948,13 @@ impl BitFields<u32> for Register {
 }
 
 /// Returns what in changing `old` to `new` is against the USB4 spec.
+pub(crate) fn read_only_problem(register: &str, fields: &[&str]) -> String {
+    format!(
+        "writing read-only fields of {register} has no effect: {}",
+        fields.join(", ")
+    )
+}
+
 fn access_problems(vendor_defined: u32, reserved_zero: u32, old: u32, new: u32) -> Vec<String> {
     let changed = old ^ new;
     let mut problems = Vec::new();

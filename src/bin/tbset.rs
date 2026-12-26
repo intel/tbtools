@@ -56,15 +56,6 @@ struct Args {
     values: Vec<String>,
 }
 
-fn warn_read_only(name: &str, fields: &[&str]) {
-    if !fields.is_empty() {
-        eprintln!(
-            "Warning: writing read-only fields of {name} has no effect: {}",
-            fields.join(", ")
-        );
-    }
-}
-
 /// Sets value of the register or its field, and warns if the USB4 spec does not allow that.
 fn set_register(
     reg: &mut Register,
@@ -222,13 +213,6 @@ fn write_sideband(adapter: u8, args: &Args) -> io::Result<()> {
 
     let mut sideband = Sideband::new(&address)?;
 
-    if !sideband.is_writable() {
-        return Err(io::Error::new(
-            ErrorKind::PermissionDenied,
-            "sideband registers are not writeable, is CONFIG_USB4_DEBUGFS_WRITE=y set?",
-        ));
-    }
-
     let writes = sideband.parse_values(&args.values)?;
     let opcode = writes
         .iter()
@@ -242,16 +226,8 @@ fn write_sideband(adapter: u8, args: &Args) -> io::Result<()> {
         )));
     }
 
-    for (offset, bytes) in &writes {
-        if let Some(reg) = sideband.register_by_offset(*offset) {
-            let changed = |bit: u8| {
-                let byte = usize::from(bit / 8);
-                bytes
-                    .get(byte)
-                    .is_some_and(|b| (b ^ reg.bytes()[byte]) >> (bit % 8) & 1 != 0)
-            };
-            warn_read_only(&reg.to_string(), &reg.read_only_fields(&changed));
-        }
+    for problem in sideband.write_problems(&writes) {
+        eprintln!("Warning: {problem}");
     }
 
     sideband.write(&writes)?;

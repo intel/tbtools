@@ -10,7 +10,7 @@
 
 use crate::{
     Address,
-    debugfs::{self, BitField, BitFields, DATA_DIR, Name},
+    debugfs::{self, BitField, BitFields, DATA_DIR, Name, read_only_problem},
     device::saved_error,
     util,
 };
@@ -402,6 +402,18 @@ impl Sideband {
             .is_some_and(|m| !m.permissions().readonly())
     }
 
+    /// Returns error that tells what is missing if the registers cannot be written.
+    pub(crate) fn check_writable(&self) -> Result<()> {
+        self.path.as_ref().ok_or_else(saved_error)?;
+        if !self.is_writable() {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "sideband registers are not writable, is CONFIG_USB4_DEBUGFS_WRITE=y set?",
+            ));
+        }
+        Ok(())
+    }
+
     /// Reads all the registers again from the hardware.
     ///
     /// If they are part of a saved state this keeps what was saved.
@@ -482,12 +494,37 @@ impl Sideband {
         Ok(writes)
     }
 
+    /// Returns what in writing `regs` is against the USB4 spec. These are the same as for
+    /// [`write()`](Self::write).
+    pub fn write_problems(&self, regs: &[(u8, Vec<u8>)]) -> Vec<String> {
+        let mut problems = Vec::new();
+
+        for (offset, bytes) in regs {
+            let Some(reg) = self.register_by_offset(*offset) else {
+                continue;
+            };
+            let changed = |bit: u8| {
+                let byte = usize::from(bit / 8);
+                bytes
+                    .get(byte)
+                    .is_some_and(|b| (b ^ reg.bytes[byte]) >> (bit % 8) & 1 != 0)
+            };
+            let read_only = reg.read_only_fields(&changed);
+            if !read_only.is_empty() {
+                problems.push(read_only_problem(&reg.to_string(), &read_only));
+            }
+        }
+
+        problems
+    }
+
     /// Writes registers to the hardware in the given order.
     ///
     /// Each entry is register offset and the bytes to write starting from the beginning of the
     /// register. Everything is passed to the kernel at once so that it does not run its own port
     /// operations in the middle.
     pub fn write(&self, regs: &[(u8, Vec<u8>)]) -> Result<()> {
+        self.check_writable()?;
         OpenOptions::new()
             .write(true)
             .open(self.path.as_ref().ok_or_else(saved_error)?)?
