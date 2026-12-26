@@ -430,7 +430,7 @@ impl<'a> DromEntry<'a> {
                     Self::Utf16ModelName(util::bytes_to_utf16_ascii(&bytes[2..]))
                 }
 
-                DROM_KIND_SINGLE_DATA_PATH => match bytes[3] & 0x3 {
+                DROM_KIND_SINGLE_DATA_PATH => match bytes[2] & 0x3 {
                     0 => Self::SingleDataPath(SingleDataPathPreference::PcieTunneling),
                     1 => Self::SingleDataPath(SingleDataPathPreference::Usb3GenTTunneling),
                     v => Self::SingleDataPath(SingleDataPathPreference::Reserved(v)),
@@ -765,6 +765,14 @@ mod test {
             [
                 0xf, 0x9, 0x10, 0x4, 0x87, 0x80, 0xb2, 0x7e, 1, 9, 0, 0, 0, 0, 0
             ]
+        );
+    }
+
+    #[test]
+    fn parse_single_data_path() {
+        assert_eq!(
+            DromEntry::parse(&[0x3, 0xe, 0x1], &[]),
+            DromEntry::SingleDataPath(SingleDataPathPreference::Usb3GenTTunneling)
         );
     }
 
