@@ -368,10 +368,7 @@ debug an issue on a system that you don't have access to:
 ```
   # tbdump --export state.json
 ```
-Use `-` as the file name to write to the standard output instead:
-```
-  $ ssh root@host tbdump --export - > state.json
-```
+Use `-` as the file name to write to the standard output instead.
 
 Pass the file to `tblist`, `tbadapters`, `tbdump`, `tbget` or `tbtunnels` with
 `--input` (or `-I`). This does not need `root` permissions, or the hardware:
