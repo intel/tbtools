@@ -3553,18 +3553,9 @@ fn trace_entry(entry: &Entry, problem: bool) -> SpannedString<Style> {
     line
 }
 
-/// Adds the kernel log to the trace. If the trace is empty adds all of it.
+/// Adds the kernel log to the trace.
 fn merge_log(records: &mut Vec<Record>, messages: &[Message]) {
-    // The kernel log typically starts from boot so only take the part that the trace covers.
-    let start = records.first().map(|r| *r.timestamp());
-
-    records.extend(
-        messages
-            .iter()
-            .filter(|m| start.is_none_or(|start| *m.timestamp() >= start))
-            .cloned()
-            .map(Record::Log),
-    );
+    records.extend(messages.iter().cloned().map(Record::Log));
     // This is stable so entries with the same timestamp stay in order.
     records.sort_by_key(|r| *r.timestamp());
 }
@@ -3644,6 +3635,11 @@ fn set_records(siv: &mut Cursive, records: Vec<Record>, written: Option<(u64, u6
         .enumerate()
         .flat_map(|(i, access)| access.records.iter().map(move |record| (*record, i)))
         .collect();
+    // The kernel log typically starts from boot, long before the trace.
+    let first = records
+        .iter()
+        .position(|r| !matches!(r, Record::Log(_)))
+        .unwrap_or(0);
 
     trace_state(siv).trace = Arc::new(Trace {
         analysis,
@@ -3653,7 +3649,18 @@ fn set_records(siv: &mut Cursive, records: Vec<Record>, written: Option<(u64, u6
         written,
         names: OnceLock::new(),
     });
-    update_entries(siv, 0);
+    update_entries(siv, first);
+
+    // The list scrolls only as much as is needed, so come from the end to have the selected one at
+    // the top. This needs to know the size of the list.
+    let size = siv.screen_size();
+    siv.screen_mut().layout(size);
+    if let Some(selected) = selected_record(siv)
+        && let Some(last) = shown_records(siv).last()
+    {
+        select_record(siv, *last);
+        select_record(siv, selected);
+    }
 }
 
 /// Fills in the list and selects the given record, or the next one if it is not shown.
@@ -4073,12 +4080,6 @@ fn build_save_dialog(
 
 /// Writes the same page as `tbtrace dump --html`.
 fn write_page(trace: &Trace, path: &Path) -> io::Result<()> {
-    // The trace view only has part of the log but the page needs all of it for the device names.
-    // Read this first because reading the registers below can add more messages.
-    let log = match saved() {
-        Some(saved) => saved.state.dmesg().map(<[_]>::to_vec),
-        None => kmsg::live().ok(),
-    };
     let mut devices = match saved() {
         Some(saved) => saved.state.devices().to_vec(),
         None => tbtools::find_devices(None)?,
@@ -4087,18 +4088,14 @@ fn write_page(trace: &Trace, path: &Path) -> io::Result<()> {
 
     let mut page = HtmlPage::default();
     for record in trace::skip_duplicates(trace.records.iter()) {
-        if log.is_none() || !matches!(record, Record::Log(_)) {
-            page.add(record, &mut devices)?;
-        }
-    }
-    for message in log.iter().flatten() {
-        page.add_message(message);
+        page.add(record, &mut devices)?;
     }
 
+    let has_log = trace.records.iter().any(|r| matches!(r, Record::Log(_)));
     let source = saved().map_or("live", |saved| &saved.file_name);
     let info = HtmlInfo {
         source,
-        log: log.as_ref().map(|_| source),
+        log: has_log.then_some(source),
         boot: match saved() {
             Some(saved) => saved.state.boot_time(),
             None => util::system_boot_time().ok().map(|t| t.tv_sec()),
