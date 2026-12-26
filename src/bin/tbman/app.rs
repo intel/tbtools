@@ -550,6 +550,42 @@ fn scroll_list<V: SelectList>(list: V) -> OnEventView<ScrollView<V>> {
         .on_pre_event_inner('G', |l, _| moved(l, |l, _| l.last()))
 }
 
+/// Makes the view scrollable. The dialog should have [`scroll_keys()`] for the rest of the keys.
+fn scroll_view<V: View>(view: V) -> OnEventView<ScrollView<V>> {
+    fn half_page<V: View>(view: &mut ScrollView<V>, down: bool) -> Option<EventResult> {
+        let viewport = view.content_viewport();
+        let half = viewport.height().div_ceil(2);
+        let top = if down {
+            viewport.top() + half
+        } else {
+            viewport.top().saturating_sub(half)
+        };
+        Some(EventResult::consumed().and(view.set_offset((viewport.left(), top))))
+    }
+
+    OnEventView::new(ScrollView::new(view))
+        .on_event_inner(Event::CtrlChar('u'), |v, _| half_page(v, false))
+        .on_event_inner(Event::CtrlChar('d'), |v, _| half_page(v, true))
+}
+
+/// Same movement keys as in [`scroll_list()`] but for dialogs that have something else to scroll.
+fn scroll_keys<V: View>(mut view: OnEventView<V>) -> OnEventView<V> {
+    let keys = [
+        (Event::Char('k'), Key::Up),
+        (Event::Char('j'), Key::Down),
+        (Event::CtrlChar('b'), Key::PageUp),
+        (Event::CtrlChar('f'), Key::PageDown),
+        (Event::Char('g'), Key::Home),
+        (Event::Char('G'), Key::End),
+    ];
+
+    for (event, key) in keys {
+        view.set_on_event(event, move |s| s.on_event(Event::Key(key)));
+    }
+
+    view
+}
+
 fn state(siv: &mut Cursive) -> &mut State {
     if siv.user_data::<State>().is_none() {
         siv.set_user_data(State::default());
@@ -803,15 +839,15 @@ fn build_adapters(siv: &mut Cursive) {
     siv.add_layer(ThemedView::new(
         theme::dialog(),
         Layer::new(
-            OnEventView::new(
-                Dialog::around(ScrollView::new(AdapterView::new().with_name(VIEW_ADAPTERS)))
+            scroll_keys(OnEventView::new(
+                Dialog::around(scroll_view(AdapterView::new().with_name(VIEW_ADAPTERS)))
                     .button("Close", |s| {
                         close_dialog(s, DIALOG_ADAPTERS);
                     })
                     .title("Adapters")
                     .title_position(HAlign::Left)
                     .with_name(DIALOG_ADAPTERS),
-            )
+            ))
             .on_event(Key::F1, |s| {
                 build_help(s, "Show adapters and their current states", &COMMANDS);
             })
@@ -3176,11 +3212,11 @@ fn add_record_dialog(siv: &mut Cursive, dialog: Dialog) {
     siv.add_layer(ThemedView::new(
         theme::dialog(),
         Layer::new(
-            OnEventView::new(
+            scroll_keys(OnEventView::new(
                 dialog
                     .button("Close", close_record)
                     .title_position(HAlign::Left),
-            )
+            ))
             .on_event(Key::F1, |s| {
                 build_help(s, "View details of the trace entry", &RECORD_COMMANDS);
             })
@@ -3408,10 +3444,10 @@ fn view_packet(siv: &mut Cursive, trace: &Trace, index: usize, entry: &Entry) {
             LinearLayout::vertical()
                 .child(header)
                 .child(build_analysis(trace, index))
-                .child(ScrollView::new(details).max_height(8))
+                .child(scroll_view(details).max_height(8))
                 .child(DummyView)
                 .child(
-                    Panel::new(ScrollView::new(data).max_height(15))
+                    Panel::new(scroll_view(data).max_height(15))
                         .title("Fields")
                         .title_position(HAlign::Left),
                 ),
@@ -3466,7 +3502,7 @@ fn view_text(siv: &mut Cursive, title: &str, timestamp: &TimeVal, header: impl V
                 .child(header)
                 .child(DummyView)
                 .child(
-                    Panel::new(ScrollView::new(TextView::new(text.join("\n"))).max_height(15))
+                    Panel::new(scroll_view(TextView::new(text.join("\n"))).max_height(15))
                         .title("Message")
                         .title_position(HAlign::Left),
                 ),
@@ -4734,20 +4770,20 @@ fn view_drom_item(siv: &mut Cursive, item: &DromItem) {
             l.add_child(build_dialog_detail(&format!("{name}:"), longest + 2, value));
         }
 
-        content.add_child(ScrollView::new(l).max_height(20));
+        content.add_child(scroll_view(l).max_height(20));
     }
 
     siv.add_layer(ThemedView::new(
         theme::dialog(),
         Layer::new(
-            OnEventView::new(
+            scroll_keys(OnEventView::new(
                 Dialog::around(content)
                     .button("Close", |s| {
                         s.pop_layer();
                     })
                     .title(format!("{} @ {:#x}", item.name(), item.offset()))
                     .title_position(HAlign::Left),
-            )
+            ))
             .on_event('q', |s| {
                 s.pop_layer();
             })
