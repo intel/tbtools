@@ -17,7 +17,7 @@ use crate::{
     drom::Drom,
     genmask_t,
     sideband::Sideband,
-    usb4, util,
+    usb4, util, vendor,
 };
 use include_dir::{Dir, include_dir};
 use num_traits::Num;
@@ -259,6 +259,7 @@ pub struct BitField {
     name: String,
     short_name: Option<String>,
     value_names: Option<HashMap<u32, String>>,
+    usb_vendor_id: bool,
     access: Option<Access>,
 }
 
@@ -274,6 +275,7 @@ impl BitField {
             name: String::from(name),
             short_name: short_name.map(String::from),
             value_names,
+            usb_vendor_id: false,
             access: None,
         }
     }
@@ -295,12 +297,22 @@ impl BitField {
 
     /// Returns name for the value if it is known.
     pub fn value_name(&self, value: u32) -> Option<&str> {
+        if self.usb_vendor_id {
+            return vendor::name(value.try_into().ok()?);
+        }
         self.value_names.as_ref()?.get(&value).map(|s| s.as_str())
     }
 
     /// Returns all the known values and their names.
+    ///
+    /// For vendor IDs this returns `None`, see [`is_usb_vendor_id()`](Self::is_usb_vendor_id).
     pub fn value_names(&self) -> Option<&HashMap<u32, String>> {
         self.value_names.as_ref()
+    }
+
+    /// Returns `true` if the field is vendor ID assigned by the USB-IF.
+    pub fn is_usb_vendor_id(&self) -> bool {
+        self.usb_vendor_id
     }
 
     /// Returns how the field can be accessed if it is known.
@@ -347,6 +359,10 @@ impl BitField {
         let short_name = value.get("short_name").map(|c| c.as_str().unwrap());
 
         Some(BitField {
+            usb_vendor_id: value
+                .get("usb_vendor_id")
+                .and_then(Value::as_bool)
+                .unwrap_or_default(),
             access: Access::parse(value),
             ..BitField::new(range, name, short_name, value_names)
         })

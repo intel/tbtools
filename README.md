@@ -344,6 +344,21 @@ an array of decimal vendor IDs (this is matched with the
   ...
 ```
 
+## Vendor names
+
+The names of the most common USB4 vendors are shown next to the vendor
+IDs that are assigned by the USB-IF. These come from
+[vendors.json](src/data/vendors.json). To get names for all the vendors,
+download the list of vendor IDs from [USB-IF](https://www.usb.org/developers),
+convert it (this needs `pdftotext`) and build the tools again:
+
+```
+$ scripts/usb-if-vendors.py vendor_ids.pdf > src/data/usb-if-vendors.json
+$ cargo clean -p tbtools
+```
+
+The names in `vendors.json` are used first if the vendor is in both.
+
 ## Scripting
 
 Some of the tools, such as `tblist` and `tbadapters` accept `-S` option.

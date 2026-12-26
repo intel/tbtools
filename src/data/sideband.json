@@ -1,6 +1,6 @@
 [
   {"offset": 0, "name": "Vendor ID", "bitfields": [
-    {"start_bit": 0, "end_bit": 15, "name": "Vendor ID", "access": "RO"}
+    {"start_bit": 0, "end_bit": 15, "name": "Vendor ID", "usb_vendor_id": true, "access": "RO"}
   ]},
   {"offset": 1, "name": "Product ID", "bitfields": [
     {"start_bit": 0, "end_bit": 15, "name": "Product ID", "access": "RO"}

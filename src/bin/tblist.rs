@@ -16,6 +16,7 @@ use tbtools::{
     self, Device, Kind, SecurityLevel,
     state::State,
     tree::{self, Tree},
+    vendor,
 };
 
 #[derive(Parser, Debug)]
@@ -312,12 +313,16 @@ fn print_retimer(args: &Args, indent: &str, mut record: Option<&mut Vec<String>>
         if args.tree {
             print!("{indent}");
         }
-        println!(
+        print!(
             "{}: {:04x}:{:04x}",
             color_name(rt),
             rt.vendor(),
             rt.device()
         );
+        if let Some(vendor_name) = vendor::name(rt.vendor()) {
+            print!(" {vendor_name}");
+        }
+        println!();
 
         if args.verbose {
             println!("{}  Type: {}", indent, color_kind(rt));

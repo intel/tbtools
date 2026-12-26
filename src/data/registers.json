@@ -38,7 +38,7 @@
   ],
   "router": [
     {"offset": 0, "name": "ROUTER_CS_0", "bitfields": [
-      {"start_bit": 0, "end_bit": 15, "name": "Vendor ID", "access": "RO"},
+      {"start_bit": 0, "end_bit": 15, "name": "Vendor ID", "usb_vendor_id": true, "access": "RO"},
       {"start_bit": 16, "end_bit": 31, "name": "Product ID", "access": "RO"}
     ]},
     {"offset": 1, "name": "ROUTER_CS_1", "bitfields": [

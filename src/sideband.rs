@@ -679,6 +679,9 @@ mod test {
 
         let reg = parse("0x00 0x87 0x80 0x00 0x00");
         assert_eq!(reg.field("Vendor ID"), 0x8087);
+        let field = reg.field_by_name("Vendor ID").unwrap();
+        assert_eq!(field.value_name(0x8087), Some("Intel"));
+        assert_eq!(field.value_name(0xffff), None);
     }
 
     #[test]

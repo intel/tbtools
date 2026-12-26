@@ -79,9 +79,14 @@ impl HtmlPage {
             .flatten()
             .map(|f| {
                 // Sort to keep the output same between runs.
-                let values = f
-                    .value_names()
-                    .map(|v| v.iter().collect::<BTreeMap<_, _>>());
+                let values = if f.is_usb_vendor_id() {
+                    // There can be thousands of these so add only the one that is needed.
+                    let id = register.field_value(f);
+                    f.value_name(id).map(|name| BTreeMap::from([(id, name)]))
+                } else {
+                    f.value_names()
+                        .map(|v| v.iter().map(|(v, name)| (*v, name.as_str())).collect())
+                };
                 json!([
                     f.range().start(),
                     f.range().end(),

@@ -19,7 +19,7 @@ use tbtools::{
     drom::{Drom, DromEntry, RankType, SingleDataPathPreference, TmuMode, TmuRate},
     sideband::Sideband,
     state::{CaptureOptions, State},
-    trace, usb4, util,
+    trace, usb4, util, vendor,
 };
 
 #[derive(Parser, Debug)]
@@ -464,7 +464,11 @@ fn dump_drom(drom: &Drom, args: &Args) {
                     "    bcdUSBSpec: {}",
                     color_value(&format!("{usb4_major:x}.{usb4_minor:x}"))
                 );
-                println!("    idVendor: {}", color_value(&format!("{vendor:04x}")));
+                print!("    idVendor: {}", color_value(&format!("{vendor:04x}")));
+                if let Some(name) = vendor::name(vendor) {
+                    print!(" → {}", color_field_value_name(name));
+                }
+                println!();
                 println!("    idProduct: {}", color_value(&format!("{product:04x}")));
                 println!(
                     "    bcdProductFWRevision: {}",

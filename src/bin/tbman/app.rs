@@ -44,7 +44,7 @@ use tbtools::{
     },
     tree::{self, Tree},
     tunnel::{self, Details, Tunnel},
-    util, {self, ConfigSpace},
+    util, vendor, {self, ConfigSpace},
 };
 
 struct Command<'a> {
@@ -4475,7 +4475,10 @@ impl DromItem {
                 });
                 fields.push(DromField {
                     name: "idVendor".to_string(),
-                    value: format!("{vendor:04x}"),
+                    value: match vendor::name(*vendor) {
+                        Some(name) => format!("{vendor:04x} → {name}"),
+                        None => format!("{vendor:04x}"),
+                    },
                 });
                 fields.push(DromField {
                     name: "idProduct".to_string(),
@@ -5106,9 +5109,14 @@ fn build_details(siv: &mut Cursive, device: &Device) {
             let with_name = |id: u16, name: Option<String>| {
                 printable(format!("{id:04x} {}", name.unwrap_or_default()).trim_end())
             };
+            let vendor_name = if device.kind() == Kind::Retimer {
+                vendor::name(device.vendor()).map(String::from)
+            } else {
+                device.vendor_name()
+            };
             l.add_child(build_detail(
                 "Vendor:",
-                with_name(device.vendor(), device.vendor_name()),
+                with_name(device.vendor(), vendor_name),
             ));
             l.add_child(build_detail(
                 "Product:",
@@ -5368,6 +5376,9 @@ fn device_name(device: &Device) -> String {
     } else if let Some(service_key) = device.service_key() {
         name.push_str(&format!(" {}", printable(&service_key)));
     } else if device.kind() == Kind::Retimer {
+        if let Some(vendor_name) = vendor::name(device.vendor()) {
+            name.push_str(&format!(" {vendor_name}"));
+        }
         name.push_str(" Retimer");
     }
 

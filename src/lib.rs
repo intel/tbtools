@@ -32,3 +32,4 @@ pub mod typec;
 mod udev;
 pub mod usb4;
 pub mod util;
+pub mod vendor;
