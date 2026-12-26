@@ -397,6 +397,10 @@ print(router.adapter(3).register("LANE_ADP_CS_1")["Current Link Speed"])
 router.adapter(4).write("LANE_ADP_CS_1", {"Lane Disable": 1})
 ```
 
+`tbpy` starts a Python prompt with everything imported and with completion for
+the register names. Use `tbpy --input state.json` for a
+[saved state](#saving-state-of-the-system).
+
 See `help(tbtools)` and the Python [scripts](scripts) for more.
 
 ## Saving state of the system

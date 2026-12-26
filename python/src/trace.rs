@@ -5,7 +5,7 @@
 
 use crate::{
     device::Device,
-    register::{field, fields_dict, value_name},
+    register::{field, field_names, fields_dict, value_name},
     to_py_err,
 };
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
@@ -71,6 +71,11 @@ impl Field {
 
     fn __getitem__(&self, name: &str) -> PyResult<u32> {
         field(self, name)
+    }
+
+    // Completes names of the fields in IPython.
+    fn _ipython_key_completions_(&self) -> Vec<&str> {
+        field_names(self)
     }
 
     fn __contains__(&self, name: &str) -> bool {

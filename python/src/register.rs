@@ -108,6 +108,15 @@ pub fn field(fields: &impl BitFields<u32>, name: &str) -> PyResult<u32> {
         .ok_or_else(|| not_found("field", name))
 }
 
+pub fn field_names(fields: &impl BitFields<u32>) -> Vec<&str> {
+    fields
+        .fields()
+        .into_iter()
+        .flatten()
+        .map(|f| f.name())
+        .collect()
+}
+
 pub fn value_name(fields: &impl BitFields<u32>, name: &str) -> PyResult<Option<String>> {
     let field = fields
         .field_by_name(name)
@@ -187,6 +196,11 @@ impl Register {
 
     fn __getitem__(&self, name: &str) -> PyResult<u32> {
         field(&self.0, name)
+    }
+
+    // Completes names of the fields in IPython.
+    fn _ipython_key_completions_(&self) -> Vec<&str> {
+        field_names(&self.0)
     }
 
     fn __contains__(&self, name: &str) -> bool {

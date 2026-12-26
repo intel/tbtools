@@ -75,10 +75,13 @@ install-python: check-python-site build-python
 	$(INSTALL) -m 0755 $(PYTHON_BUILD_DIR)/$(PYTHON_LIB) $(PYTHON_SITE)/$(PYTHON_MODULE)
 	$(INSTALL) -d $(PREFIX)/share/tbtools/scripts
 	$(foreach script, $(PYTHON_SCRIPTS), $(INSTALL) -m 0755 scripts/$(script) $(PREFIX)/share/tbtools/scripts/$(script);)
+	$(INSTALL) -d $(PREFIX)/bin
+	$(INSTALL) -m 0755 scripts/tbpy $(PREFIX)/bin/tbpy
 
 uninstall-python:
 	$(foreach site, $(PYTHON_SITE), $(RM) -f $(site)/$(PYTHON_MODULE);)
 	$(foreach script, $(PYTHON_SCRIPTS), $(RM) -f $(PREFIX)/share/tbtools/scripts/$(script);)
+	$(RM) -f $(PREFIX)/bin/tbpy
 
 skip-python:
 	@echo "Note: no Python in $(PREFIX), not installing the Python module"

@@ -5,7 +5,7 @@
 
 use crate::{
     device, not_found,
-    register::{Key, NewValue, field, fields_dict, value_name},
+    register::{Key, NewValue, field, field_names, fields_dict, value_name},
     to_py_err, warn,
 };
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
@@ -60,6 +60,11 @@ impl SidebandRegister {
 
     fn __getitem__(&self, name: &str) -> PyResult<u32> {
         field(&self.0, name)
+    }
+
+    // Completes names of the fields in IPython.
+    fn _ipython_key_completions_(&self) -> Vec<&str> {
+        field_names(&self.0)
     }
 
     fn __contains__(&self, name: &str) -> bool {

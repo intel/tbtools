@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+#
+# Python prompt for accessing Thunderbolt/USB4 devices.
+#
+# Completes names of the registers, operations and fields too, for example
+#
+#   >>> adapter.register("PORT_CS_<Tab>
+#   >>> adapter.write("PORT_CS_19", {"Enable Wake on <Tab>
+#
+# Copyright (C) 2026, Intel Corporation
+# Author: Mika Westerberg <westeri@kernel.org>
+#
+
+import argparse
+import code
+import re
+import sys
+
+import tbtools
+from tbtools import kmsg, trace
+
+BANNER = """\
+Python {python}, tbtools {tbtools}{source}
+
+  router = find_device(0x1)
+  adapter = router.adapter(1)
+  adapter.register("LANE_ADP_CS_1").fields()
+
+Use help(tbtools) for the documentation."""
+
+# Only something that can be evaluated without side effects.
+OBJECT = r"(?P<owner>[A-Za-z_]\w*(?:\.adapter\(\w+\)|\.\w+|\[\w+\])*)"
+NAME = r"(?P<name_quote>[\"'])(?P<name>.*?)(?P=name_quote)"
+PARTIAL = r"(?P<quote>[\"'])(?P<typed>(?:(?!(?P=quote)).)*)$"
+
+# ["FIELD or .value_name("FIELD
+FIELD_ACCESS = r"(?:\[|\.value_name\()" + PARTIAL
+
+# adapter.write("NAME", {"FIELD": 1, "FIELD
+WRITE_FIELD = re.compile(OBJECT + r"\.write\(" + NAME + r",\s*\{(?:.*,)?\s*" + PARTIAL)
+# adapter.register("NAME")["FIELD
+REGISTER_FIELD = re.compile(OBJECT + r"\.register\(" + NAME + r"[^)]*\)" + FIELD_ACCESS)
+# adapter.register("NAME
+REGISTER = re.compile(OBJECT + r"\.(?:register|write)\(" + PARTIAL)
+# router.run_operation("NAME", {"FIELD": 1, "FIELD
+OPERATION_FIELD = re.compile(
+    r"\.run_operation\(" + NAME + r",\s*\{(?:.*,)?\s*" + PARTIAL
+)
+# router.run_operation("NAME
+OPERATION = re.compile(r"\.run_operation\(" + PARTIAL)
+# sideband.run("NAME", {"PARAMETER": 1, "PARAMETER
+PORT_PARAMETER = re.compile(OBJECT + r"\.run\(" + NAME + r",\s*\{(?:.*,)?\s*" + PARTIAL)
+# sideband.run("NAME
+PORT_OPERATION = re.compile(OBJECT + r"\.run\(" + PARTIAL)
+# register["FIELD
+FIELD = re.compile(OBJECT + FIELD_ACCESS)
+
+
+class Completer:
+    def __init__(self, readline, names):
+        import rlcompleter
+
+        self.readline = readline
+        self.names = names
+        self.default = rlcompleter.Completer(names)
+        self.matches = None
+
+    def find_names(self, line):
+        """Returns the quote used, what is typed so far, and all the names that can be there."""
+
+        def evaluate(expression):
+            return eval(expression, self.names)
+
+        for pattern in (WRITE_FIELD, REGISTER_FIELD):
+            if match := pattern.search(line):
+                fields = evaluate(match["owner"]).register(match["name"]).fields()
+                return match["quote"], match["typed"], fields
+        if match := REGISTER.search(line):
+            registers = evaluate(match["owner"]).registers
+            return match["quote"], match["typed"], {r.name for r in registers if r.name}
+        if match := OPERATION_FIELD.search(line):
+            fields = tbtools.router_operations()[match["name"]]
+            return match["quote"], match["typed"], fields
+        if match := OPERATION.search(line):
+            return match["quote"], match["typed"], tbtools.router_operations()
+        for pattern in (PORT_PARAMETER, PORT_OPERATION):
+            if match := pattern.search(line):
+                names = tbtools.port_operations(evaluate(match["owner"]).is_retimer)
+                if pattern is PORT_PARAMETER:
+                    names = names[match["name"]]
+                return match["quote"], match["typed"], names
+        if match := FIELD.search(line):
+            return match["quote"], match["typed"], evaluate(match["owner"]).fields()
+        return None
+
+    def find_matches(self, text):
+        line = self.readline.get_line_buffer()[: self.readline.get_endidx()]
+        try:
+            found = self.find_names(line)
+        except Exception:
+            # There is no such object, or it is something else.
+            return None
+        if not found:
+            return None
+
+        quote, typed, names = found
+        matches = [n for n in names if n.lower().startswith(typed.lower())]
+        # The field names have spaces so the text can be just the last word of it. Otherwise it
+        # starts with the quote.
+        prefix = quote if text.startswith(quote) else ""
+        start = len(typed) - len(text) + len(prefix)
+        end = quote if len(matches) == 1 else ""
+        return [prefix + name[start:] + end for name in matches]
+
+    def complete(self, text, state):
+        if state == 0:
+            self.matches = self.find_matches(text)
+        if self.matches is None:
+            return self.default.complete(text, state)
+        return self.matches[state] if state < len(self.matches) else None
+
+
+def enable_completion(names):
+    try:
+        import readline
+    except ImportError:
+        # Not necessarily there in small systems.
+        return
+
+    # Needed so that readline does not add the closing quote on its own.
+    delims = readline.get_completer_delims().replace('"', "").replace("'", "")
+    readline.set_completer_delims(delims)
+    readline.set_completer(Completer(readline, names).complete)
+    if "libedit" in (readline.__doc__ or ""):
+        # This is what macOS has, and the syntax is different.
+        readline.parse_and_bind("bind ^I rl_complete")
+    else:
+        readline.parse_and_bind("tab: complete")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Python prompt for accessing Thunderbolt/USB4 devices"
+    )
+    parser.add_argument(
+        "-I", "--input", metavar="FILE", help="Use saved state instead of the hardware"
+    )
+    args = parser.parse_args()
+
+    names = {"__name__": "__console__", "tbtools": tbtools, "kmsg": kmsg, "trace": trace}
+    source = ""
+    if args.input:
+        try:
+            state = tbtools.State.read(args.input)
+        except (OSError, ValueError) as err:
+            sys.exit(f"Error: {args.input}: {err}")
+        names["state"] = state
+        source = f", saved state {args.input}"
+    else:
+        try:
+            tbtools.mount_debugfs()
+        except OSError as err:
+            sys.exit(f"Error: failed to mount debugfs, are you root? {err}")
+
+    devices = state if args.input else tbtools
+    names["find_device"] = devices.find_device
+    names["find_devices"] = devices.find_devices
+    names["find_tunnels"] = devices.find_tunnels
+
+    enable_completion(names)
+    banner = BANNER.format(
+        python=sys.version.split()[0], tbtools=tbtools.__version__, source=source
+    )
+    code.interact(banner=banner, local=names, exitmsg="")
+
+
+if __name__ == "__main__":
+    main()

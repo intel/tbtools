@@ -143,6 +143,9 @@ class SavedState(unittest.TestCase):
             register.fields(), {"Vendor ID": 0x8087, "Product ID": 0xa001}
         )
         self.assertEqual(self.device.register(0).value, register.value)
+        self.assertEqual(
+            register._ipython_key_completions_(), ["Vendor ID", "Product ID"]
+        )
         # Reading a saved state again does not change anything.
         for device in (self.device, self.device.adapter(1)):
             again = device.register(0, cached=False)
