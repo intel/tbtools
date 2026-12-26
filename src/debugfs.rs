@@ -30,6 +30,8 @@ use std::{
     ops::RangeInclusive,
     path::PathBuf,
     sync::{LazyLock, Mutex},
+    thread,
+    time::{Duration, Instant},
 };
 
 pub(crate) static DATA_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/data");
@@ -63,6 +65,15 @@ const DEBUGFS_DROM: &str = "drom";
 const DEBUGFS_REGS: &str = "regs";
 const DEBUGFS_PATH: &str = "path";
 const DEBUGFS_COUNTERS: &str = "counters";
+
+// Router operation registers.
+const ROUTER_CS_9: u16 = 9;
+const ROUTER_CS_25: u16 = 25;
+const ROUTER_CS_26: u16 = 26;
+const ROUTER_CS_26_STATUS_SHIFT: u32 = 24;
+const ROUTER_CS_26_STATUS_MASK: u32 = 0x3f << ROUTER_CS_26_STATUS_SHIFT;
+const ROUTER_CS_26_ONS: u32 = 1 << 30;
+const ROUTER_CS_26_OV: u32 = 1 << 31;
 
 const DEBUGFS_HELP: &str = "Note debugfs may not be mounted. To do that manually
 you can run following command as root:
@@ -1021,6 +1032,18 @@ fn read(path_buf: &PathBuf, offset: Option<u16>, nregs: Option<usize>) -> Result
 }
 
 fn write_changed(path_buf: &PathBuf, regs: &mut [Register]) -> Result<()> {
+    if !regs.iter().any(Register::is_changed) {
+        return Ok(());
+    }
+
+    // Opening the file works for root even if the kernel does not support writing.
+    if std::fs::metadata(path_buf)?.permissions().readonly() {
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "registers are not writable, is CONFIG_USB4_DEBUGFS_WRITE=y set?",
+        ));
+    }
+
     let file = OpenOptions::new().write(true).open(path_buf)?;
     let mut writer = BufWriter::new(file);
 
@@ -1035,6 +1058,31 @@ fn write_changed(path_buf: &PathBuf, regs: &mut [Register]) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Result of a router operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouterCompletion {
+    status: u8,
+    metadata: u32,
+    data: Vec<u32>,
+}
+
+impl RouterCompletion {
+    /// Returns the `Status` field. Success is `0`, meaning of the others depends on the operation.
+    pub fn status(&self) -> u8 {
+        self.status
+    }
+
+    /// Returns completion metadata.
+    pub fn metadata(&self) -> u32 {
+        self.metadata
+    }
+
+    /// Returns all the completion data registers. How many are valid depends on the operation.
+    pub fn data(&self) -> &[u32] {
+        &self.data
+    }
 }
 
 /// Parsed enabled path configuration space entry.
@@ -2178,6 +2226,113 @@ impl Device {
         }
 
         Ok(())
+    }
+
+    /// Runs a router operation and waits for it to complete.
+    ///
+    /// The router can have only one operation running, and there is nothing that prevents the
+    /// kernel from starting its own in the middle. Fails with [`ErrorKind::Unsupported`] if the
+    /// router does not support the operation. Other failures are in
+    /// [`status()`](RouterCompletion::status).
+    ///
+    /// # Examples
+    /// Read the first 4 double words of the NVM.
+    /// ```no_run
+    /// # use std::{io, time::Duration};
+    /// # use tbtools::Address;
+    /// # fn main() -> io::Result<()> {
+    /// # if let Some(mut device) = tbtools::find_device(&Address::Router { domain: 0, route: 0 })? {
+    /// let result = device.run_operation(0x22, Some(4 << 24), &[], Duration::from_millis(500))?;
+    /// if result.status() == 0 {
+    ///     println!("{:x?}", &result.data()[..4]);
+    /// }
+    /// # }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn run_operation(
+        &mut self,
+        opcode: u16,
+        metadata: Option<u32>,
+        data: &[u32],
+        timeout: Duration,
+    ) -> Result<RouterCompletion> {
+        let invalid_input = |message| Error::new(ErrorKind::InvalidInput, message);
+
+        if !self.is_router() {
+            return Err(invalid_input("router expected"));
+        }
+        if self.is_saved() {
+            return Err(saved_error());
+        }
+        if self.usb4_version().is_none() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "only USB4 routers support router operations",
+            ));
+        }
+        if data.len() > usize::from(ROUTER_CS_25 - ROUTER_CS_9) {
+            return Err(invalid_input("too much data"));
+        }
+
+        self.read_registers()?;
+        if self.router_value(ROUTER_CS_26)? & ROUTER_CS_26_OV != 0 {
+            return Err(Error::new(
+                ErrorKind::ResourceBusy,
+                "another router operation is running",
+            ));
+        }
+
+        // These are written in this order so the operation is started last.
+        for (offset, value) in (ROUTER_CS_9..)
+            .zip(data.iter().copied())
+            .chain(metadata.map(|metadata| (ROUTER_CS_25, metadata)))
+            .chain([(ROUTER_CS_26, u32::from(opcode) | ROUTER_CS_26_OV)])
+        {
+            self.register_by_offset_mut(offset)
+                .ok_or_else(not_accessible)?
+                .set_value(value);
+        }
+        self.write_changed()?;
+
+        let start = Instant::now();
+        loop {
+            // Check this first so that there is always one read after the timeout.
+            let expired = start.elapsed() >= timeout;
+
+            self.read_registers()?;
+            let value = self.router_value(ROUTER_CS_26)?;
+
+            if value & ROUTER_CS_26_OV == 0 {
+                if value & ROUTER_CS_26_ONS != 0 {
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        format!("router operation {opcode:#x} is not supported"),
+                    ));
+                }
+                return Ok(RouterCompletion {
+                    status: ((value & ROUTER_CS_26_STATUS_MASK) >> ROUTER_CS_26_STATUS_SHIFT) as u8,
+                    metadata: self.router_value(ROUTER_CS_25)?,
+                    data: (ROUTER_CS_9..ROUTER_CS_25)
+                        .map(|offset| self.router_value(offset))
+                        .collect::<Result<_>>()?,
+                });
+            }
+            if expired {
+                return Err(Error::new(
+                    ErrorKind::TimedOut,
+                    format!("router operation {opcode:#x} timed out"),
+                ));
+            }
+
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn router_value(&self, offset: u16) -> Result<u32> {
+        self.register_by_offset(offset)
+            .map(Register::value)
+            .ok_or_else(not_accessible)
     }
 
     /// Reads device DROM and makes it available through [`drom()`](Self::drom).

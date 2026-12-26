@@ -1012,6 +1012,11 @@ mod test {
         assert!(!device.registers_writable());
         assert!(device.udev().is_err());
         assert!(device.write_changed().is_err());
+        assert!(
+            device
+                .run_operation(0x22, Some(0), &[], std::time::Duration::ZERO)
+                .is_err()
+        );
 
         let adapter = device.adapter_mut(1).unwrap();
         adapter.read_registers().unwrap();
