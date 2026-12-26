@@ -119,36 +119,19 @@ impl AdapterView {
 
             line.append(format!("{kind:<28}"));
 
-            match adapter.state() {
-                State::Disabled => {
-                    line.append(AdapterState::Disabled.format("Disabled"));
-                }
+            let state = adapter.state();
+            let style = match state {
                 State::Enabled => {
                     self.protocol_state(adapter, &mut line);
+                    return line;
                 }
-                State::Training => line.append(AdapterState::Training.format("Training/Bonding")),
-                State::Cl0 => {
-                    line.append(AdapterState::Active.format("CL0"));
-                }
-                State::Cl0sTx => {
-                    line.append(AdapterState::LowPower.format("CL0s Tx"));
-                }
-                State::Cl0sRx => {
-                    line.append(AdapterState::LowPower.format("CL0s Rx"));
-                }
-                State::Cl1 => {
-                    line.append(AdapterState::LowPower.format("CL1"));
-                }
-                State::Cl2 => {
-                    line.append(AdapterState::LowPower.format("CL2"));
-                }
-                State::Cld => {
-                    line.append(AdapterState::Inactive.format("CLd"));
-                }
-                _ => {
-                    line.append(AdapterState::Disabled.format("Unknown"));
-                }
-            }
+                State::Training => AdapterState::Training,
+                State::Cl0 => AdapterState::Active,
+                State::Cl0sTx | State::Cl0sRx | State::Cl1 | State::Cl2 => AdapterState::LowPower,
+                State::Cld => AdapterState::Inactive,
+                State::Disabled | State::Unknown => AdapterState::Disabled,
+            };
+            line.append(style.format(&state.to_string()));
         } else {
             line.append_styled("Not implemented", theme::adapter_not_implemented());
         }

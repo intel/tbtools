@@ -116,17 +116,14 @@ fn protocol_state(adapter: &Adapter) -> (&str, Style) {
 }
 
 fn dump_adapter_state(adapter: &Adapter, mut record: Option<&mut Vec<String>>) {
+    let state = adapter.state().to_string();
     let (name, style) = match adapter.state() {
-        State::Disabled => ("Disabled", Red.normal()),
         State::Enabled => protocol_state(adapter),
-        State::Training => ("Training/Bonding", Yellow.normal()),
-        State::Cl0 => ("CL0", Green.normal()),
-        State::Cl0sTx => ("CL0s Tx", Green.bold()),
-        State::Cl0sRx => ("CL0s Rx", Green.bold()),
-        State::Cl1 => ("CL1", Green.bold()),
-        State::Cl2 => ("CL2", Green.bold()),
-        State::Cld => ("CLd", Red.normal()),
-        _ => ("Unknown", White.dimmed()),
+        State::Disabled | State::Cld => (&*state, Red.normal()),
+        State::Training => (&*state, Yellow.normal()),
+        State::Cl0 => (&*state, Green.normal()),
+        State::Cl0sTx | State::Cl0sRx | State::Cl1 | State::Cl2 => (&*state, Green.bold()),
+        State::Unknown => (&*state, White.dimmed()),
     };
 
     if let Some(ref mut record) = record {

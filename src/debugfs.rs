@@ -1167,6 +1167,23 @@ pub enum State {
     Cld,
 }
 
+impl Display for State {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.pad(match self {
+            Self::Unknown => "Unknown",
+            Self::Disabled => "Disabled",
+            Self::Enabled => "Enabled",
+            Self::Training => "Training/Bonding",
+            Self::Cl0 => "CL0",
+            Self::Cl0sTx => "CL0s Tx",
+            Self::Cl0sRx => "CL0s Rx",
+            Self::Cl1 => "CL1",
+            Self::Cl2 => "CL2",
+            Self::Cld => "CLd",
+        })
+    }
+}
+
 /// USB4 link speed.
 ///
 /// Represents possible USB4 link speeds when the link is active.
