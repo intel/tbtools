@@ -149,7 +149,8 @@ fn dump_change_event(change_event: &ChangeEvent) {
                     eprintln!("Warning: failed to parse details {details}");
                     return;
                 };
-                if caps.len() > 2 {
+                // Routes are only there if the kernel knows both ends of the tunnel.
+                if caps.get(1).is_some() {
                     let src_route = format!("{:x}", util::parse_hex::<u64>(&caps[1]).unwrap());
                     let src_adapter = format!("{}", caps[2].parse::<u32>().unwrap());
                     let dst_route = format!("{:x}", util::parse_hex::<u64>(&caps[3]).unwrap());
@@ -163,7 +164,7 @@ fn dump_change_event(change_event: &ChangeEvent) {
                         color_type_name(&caps[5]),
                     );
                 } else {
-                    print!(" ({})", color_type_name(&caps[1]));
+                    print!(" ({})", color_type_name(&caps[5]));
                 }
             }
         }
