@@ -4983,6 +4983,10 @@ fn build_details(siv: &mut Cursive, device: &Device) {
             ));
         }
 
+        if let Some(link_mode) = device.link_mode() {
+            l.add_child(build_detail("Link:", link_mode.to_string()));
+        }
+
         if let Some(speed) = link_speed(device) {
             l.add_child(build_detail("Speed (Rx/Tx):", speed));
         }

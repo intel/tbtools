@@ -239,6 +239,10 @@ fn print_router(args: &Args, mut record: Option<&mut Vec<String>>, sw: &Device) 
         if args.verbose {
             println!("{}  Type: {}", indent, color_kind(sw));
 
+            if let Some(link_mode) = sw.link_mode() {
+                println!("{indent}  Link: {link_mode}");
+            }
+
             if sw.is_device_router() || sw.is_xdomain() {
                 print!("{indent}  Speed (Rx/Tx): ");
 

@@ -8,6 +8,7 @@ use std::{
     cmp::Ordering,
     ffi::OsStr,
     fmt::{self, Display},
+    fs,
     io::{self, Error, ErrorKind},
     path::PathBuf,
     sync::LazyLock,
@@ -125,6 +126,25 @@ impl Display for SecurityLevel {
             Self::UsbOnly => "USB and DisplayPort Only",
             Self::NoPcie => "PCIe tunneling disabled",
             Self::Unknown => "Unknown",
+        };
+        write!(f, "{s}")
+    }
+}
+
+/// Mode of the link between two routers or hosts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LinkMode {
+    /// USB4 link.
+    Usb4,
+    /// Thunderbolt link. USB4 routers can use this too.
+    Thunderbolt,
+}
+
+impl Display for LinkMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = match *self {
+            Self::Usb4 => "USB4",
+            Self::Thunderbolt => "Thunderbolt",
         };
         write!(f, "{s}")
     }
@@ -339,6 +359,34 @@ impl Device {
     /// Returns number of Tx lanes the device is using.
     pub fn tx_lanes(&self) -> Option<u32> {
         self.tx_lanes
+    }
+
+    // Lane 0 adapter of the parent router this one is connected to.
+    fn parent_adapter(&self) -> Option<u64> {
+        let depth = self.depth().checked_sub(1)?;
+        Some(self.route >> (depth * usb4::ROUTE_SHIFT) & 0x3f)
+    }
+
+    /// Returns mode of the link towards the parent router.
+    ///
+    /// This is read from the kernel each time. Returns `None` if this is not a device router or
+    /// XDomain, or if the parent is not a USB4 router.
+    pub fn link_mode(&self) -> Option<LinkMode> {
+        if !self.is_device_router() && !self.is_xdomain() {
+            return None;
+        }
+
+        // Use the parent side because only USB4 routers have the USB4 ports.
+        let path = self
+            .syspath
+            .parent()?
+            .join(format!("usb4_port{}/link", self.parent_adapter()?));
+
+        match fs::read_to_string(path).ok()?.trim() {
+            "usb4" => Some(LinkMode::Usb4),
+            "tbt" => Some(LinkMode::Thunderbolt),
+            _ => None,
+        }
     }
 
     /// Returns NVM firmare version of the device
