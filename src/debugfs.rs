@@ -588,6 +588,17 @@ pub trait BitFields<T: PartialOrd + Num> {
         panic!("BitField {name} does not exist\n");
     }
 
+    /// Returns names of the read-only fields that have any bits for which `changed` returns `true`.
+    fn read_only_fields(&self, changed: &dyn Fn(u8) -> bool) -> Vec<&str> {
+        self.fields()
+            .into_iter()
+            .flatten()
+            .filter(|f| f.access().is_some_and(|a| !a.is_writable()))
+            .filter(|f| f.range().clone().any(changed))
+            .map(|f| f.name())
+            .collect()
+    }
+
     /// Returns field value as bit flag by name or short name.
     ///
     /// # Panics
@@ -859,6 +870,45 @@ impl Register {
         self.metadata.as_ref().map(|m| m.access).unwrap_or_default()
     }
 
+    /// Returns what in changing the value from `old` is against the USB4 spec.
+    ///
+    /// The access types are not valid for Thunderbolt 3 routers so this should be used only if
+    /// [`usb4_version()`](Device::usb4_version) returns something.
+    pub fn write_problems(&self, old: u32) -> Vec<String> {
+        let Some(name) = self.name() else {
+            return Vec::new();
+        };
+        let changed = old ^ self.value;
+        let mut problems = Vec::new();
+
+        let read_only = self.read_only_fields(&|bit| changed >> bit & 1 != 0);
+        if !read_only.is_empty() {
+            problems.push(format!(
+                "writing read-only fields of {name} has no effect: {}",
+                read_only.join(", ")
+            ));
+        }
+
+        // DP_LOCAL_CAP is supposed to be copied here as is, and that can have these set.
+        let reserved_zero = if name == "DP_REMOTE_CAP" {
+            0
+        } else {
+            self.access().reserved_zero()
+        };
+        problems.extend(
+            access_problems(
+                self.access().vendor_defined(),
+                reserved_zero,
+                old,
+                self.value,
+            )
+            .into_iter()
+            .map(|problem| format!("writing {name} {problem}")),
+        );
+
+        problems
+    }
+
     /// Returns true if the register value has been changed.
     pub fn is_changed(&self) -> bool {
         self.changed
@@ -887,6 +937,28 @@ impl BitFields<u32> for Register {
 
         (self.value & mask) >> shift
     }
+}
+
+/// Returns what in changing `old` to `new` is against the USB4 spec.
+fn access_problems(vendor_defined: u32, reserved_zero: u32, old: u32, new: u32) -> Vec<String> {
+    let changed = old ^ new;
+    let mut problems = Vec::new();
+
+    if changed & vendor_defined != 0 {
+        problems.push(format!(
+            "changes vendor defined bits {:#x}",
+            changed & vendor_defined
+        ));
+    }
+    // Do not complain about the ones that the hardware has set.
+    if changed & new & reserved_zero != 0 {
+        problems.push(format!(
+            "sets reserved bits {:#x}",
+            changed & new & reserved_zero
+        ));
+    }
+
+    problems
 }
 
 /// Returns debugfs root as PathBuf
@@ -2225,6 +2297,30 @@ mod test {
         assert_eq!(write(&mut regs), "");
         regs[0].set_value(0x10);
         assert_eq!(write(&mut regs), "0x0001 0x00000010\n");
+    }
+
+    #[test]
+    fn access_problem_types() {
+        let problems = |old, new| access_problems(0xf0, 0x0f, old, new);
+
+        assert!(problems(0x000, 0x100).is_empty());
+        assert_eq!(problems(0x30, 0x10), ["changes vendor defined bits 0x20"]);
+        assert_eq!(problems(0x0, 0x3), ["sets reserved bits 0x3"]);
+        assert_eq!(problems(0x1, 0x3), ["sets reserved bits 0x2"]);
+        assert!(problems(0x3, 0x0).is_empty());
+        assert_eq!(problems(0x0, 0x11).len(), 2);
+    }
+
+    #[test]
+    fn write_problems() {
+        let mut reg = Register::basic(ConfigSpace::Router, None, 0, 0x1234_8087).unwrap();
+
+        reg.set_value(0x1234_8086);
+        assert_eq!(
+            reg.write_problems(0x1234_8087),
+            ["writing read-only fields of ROUTER_CS_0 has no effect: Vendor ID"]
+        );
+        assert!(reg.write_problems(0x1234_8086).is_empty());
     }
 
     #[test]

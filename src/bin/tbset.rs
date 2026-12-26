@@ -12,7 +12,7 @@ use nix::unistd::Uid;
 
 use tbtools::{
     Address, Device,
-    debugfs::{self, BitFields, Name, Register},
+    debugfs::{self, BitFields, Register},
     sideband::{self, Completion, Opcode, Sideband},
     util,
 };
@@ -56,17 +56,6 @@ struct Args {
     values: Vec<String>,
 }
 
-/// Returns names of the read-only fields that have any bits for which `changed` returns `true`.
-fn read_only_fields(reg: &impl BitFields<u32>, changed: impl Fn(u8) -> bool) -> Vec<&str> {
-    reg.fields()
-        .into_iter()
-        .flatten()
-        .filter(|f| f.access().is_some_and(|a| !a.is_writable()))
-        .filter(|f| f.range().clone().any(&changed))
-        .map(|f| f.name())
-        .collect()
-}
-
 fn warn_read_only(name: &str, fields: &[&str]) {
     if !fields.is_empty() {
         eprintln!(
@@ -74,28 +63,6 @@ fn warn_read_only(name: &str, fields: &[&str]) {
             fields.join(", ")
         );
     }
-}
-
-/// Returns what in changing `old` to `new` is against the USB4 spec.
-fn access_problems(vendor_defined: u32, reserved_zero: u32, old: u32, new: u32) -> Vec<String> {
-    let changed = old ^ new;
-    let mut problems = Vec::new();
-
-    if changed & vendor_defined != 0 {
-        problems.push(format!(
-            "changes vendor defined bits {:#x}",
-            changed & vendor_defined
-        ));
-    }
-    // Do not complain about the ones that the hardware has set.
-    if changed & new & reserved_zero != 0 {
-        problems.push(format!(
-            "sets reserved bits {:#x}",
-            changed & new & reserved_zero
-        ));
-    }
-
-    problems
 }
 
 /// Sets value of the register or its field, and warns if the USB4 spec does not allow that.
@@ -121,24 +88,8 @@ fn set_register(
         return Ok(());
     }
 
-    let Some(name) = reg.name() else {
-        return Ok(());
-    };
-    let new = reg.value();
-
-    warn_read_only(
-        name,
-        &read_only_fields(reg, |bit| (old ^ new) >> bit & 1 != 0),
-    );
-
-    // DP_LOCAL_CAP is supposed to be copied here as is, and that can have these set.
-    let reserved_zero = if name == "DP_REMOTE_CAP" {
-        0
-    } else {
-        reg.access().reserved_zero()
-    };
-    for problem in access_problems(reg.access().vendor_defined(), reserved_zero, old, new) {
-        eprintln!("Warning: writing {name} {problem}");
+    for problem in reg.write_problems(old) {
+        eprintln!("Warning: {problem}");
     }
 
     Ok(())
@@ -299,7 +250,7 @@ fn write_sideband(adapter: u8, args: &Args) -> io::Result<()> {
                     .get(byte)
                     .is_some_and(|b| (b ^ reg.bytes()[byte]) >> (bit % 8) & 1 != 0)
             };
-            warn_read_only(&reg.to_string(), &read_only_fields(reg, changed));
+            warn_read_only(&reg.to_string(), &reg.read_only_fields(&changed));
         }
     }
 
@@ -389,22 +340,5 @@ fn main() {
             eprintln!("Device does not support register access");
         }
         process::exit(1);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn problems() {
-        let problems = |old, new| access_problems(0xf0, 0x0f, old, new);
-
-        assert!(problems(0x000, 0x100).is_empty());
-        assert_eq!(problems(0x30, 0x10), ["changes vendor defined bits 0x20"]);
-        assert_eq!(problems(0x0, 0x3), ["sets reserved bits 0x3"]);
-        assert_eq!(problems(0x1, 0x3), ["sets reserved bits 0x2"]);
-        assert!(problems(0x3, 0x0).is_empty());
-        assert_eq!(problems(0x0, 0x11).len(), 2);
     }
 }
