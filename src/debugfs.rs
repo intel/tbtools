@@ -948,7 +948,7 @@ fn read(path_buf: &PathBuf, offset: Option<u16>, nregs: Option<usize>) -> Result
     Ok(regs)
 }
 
-fn write_changed(path_buf: &PathBuf, regs: &[Register]) -> Result<()> {
+fn write_changed(path_buf: &PathBuf, regs: &mut [Register]) -> Result<()> {
     let file = OpenOptions::new().write(true).open(path_buf)?;
     let mut writer = BufWriter::new(file);
 
@@ -957,6 +957,10 @@ fn write_changed(path_buf: &PathBuf, regs: &[Register]) -> Result<()> {
     }
 
     writer.flush()?;
+
+    for reg in regs {
+        reg.changed = false;
+    }
 
     Ok(())
 }
@@ -1798,19 +1802,19 @@ impl Adapter {
     pub fn write_changed(&mut self) -> Result<()> {
         let mut path_buf = self.port_path().ok_or_else(saved_error)?;
 
-        if let Some(regs) = &self.regs {
+        if let Some(regs) = &mut self.regs {
             path_buf.push(DEBUGFS_REGS);
             write_changed(&path_buf, regs)?;
             path_buf.pop();
         }
 
-        if let Some(path_regs) = &self.path_regs {
+        if let Some(path_regs) = &mut self.path_regs {
             path_buf.push(DEBUGFS_PATH);
             write_changed(&path_buf, path_regs)?;
             path_buf.pop();
         }
 
-        if let Some(counter_regs) = &self.counter_regs {
+        if let Some(counter_regs) = &mut self.counter_regs {
             path_buf.push(DEBUGFS_COUNTERS);
             write_changed(&path_buf, counter_regs)?;
             path_buf.pop();
@@ -2095,8 +2099,10 @@ impl Device {
             return Err(saved_error());
         }
 
-        if let Some(regs) = &self.regs {
-            write_changed(&router_path_buf(self)?, regs)?;
+        let path_buf = router_path_buf(self)?;
+
+        if let Some(regs) = &mut self.regs {
+            write_changed(&path_buf, regs)?;
         }
 
         Ok(())
@@ -2197,6 +2203,26 @@ mod test {
         reg.set_field("Capability ID", 0xff).unwrap();
         assert_eq!(reg.value(), 0xa186_ff3a);
         assert!(reg.is_changed());
+    }
+
+    #[test]
+    fn write_only_once() {
+        let path = std::env::temp_dir().join(format!("tbtools-write-{}", std::process::id()));
+        let mut regs = vec![
+            Register::from_saved(1, 1, 0, 0, 0x10, None),
+            Register::from_saved(2, 2, 0, 0, 0x20, None),
+        ];
+        let write = |regs: &mut [Register]| {
+            File::create(&path).unwrap();
+            write_changed(&path, regs).unwrap();
+            let contents = std::fs::read_to_string(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            contents
+        };
+
+        regs[1].set_value(0x21);
+        assert_eq!(write(&mut regs), "0x0002 0x00000021\n");
+        assert_eq!(write(&mut regs), "");
     }
 
     #[test]
