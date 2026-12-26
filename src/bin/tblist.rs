@@ -8,7 +8,10 @@ use csv::Writer;
 use nu_ansi_term::Color::{Cyan, Green, Yellow};
 use nu_ansi_term::Style;
 use std::io::{self, IsTerminal};
-use tbtools::{self, Device, Kind, SecurityLevel};
+use tbtools::{
+    self, Device, Kind, SecurityLevel,
+    tree::{self, Tree},
+};
 
 #[derive(Parser, Debug)]
 #[command(version)]
@@ -26,18 +29,6 @@ struct Args {
     /// Verbose output
     #[arg(short, long)]
     verbose: bool,
-}
-
-fn indent(args: &Args, device: &Device) -> String {
-    if args.tree {
-        // Add extra indent so that services appear under the XDomain device.
-        let extra = device.is_service() as u32;
-        if args.all {
-            return " ".repeat(((device.depth() + 1 + extra) * 4) as usize);
-        }
-        return " ".repeat(((device.depth() + extra) * 4) as usize);
-    }
-    String::from("")
 }
 
 fn color_root() -> String {
@@ -182,7 +173,7 @@ fn print_domain(args: &Args, mut record: Option<&mut Vec<String>>, tb: &Device) 
     }
 }
 
-fn print_router(args: &Args, mut record: Option<&mut Vec<String>>, sw: &Device) {
+fn print_router(args: &Args, indent: &str, mut record: Option<&mut Vec<String>>, sw: &Device) {
     if let Some(ref mut record) = record {
         record.push(sw.domain_index().to_string());
         record.push(format!("{:x}", sw.route()));
@@ -214,8 +205,6 @@ fn print_router(args: &Args, mut record: Option<&mut Vec<String>>, sw: &Device) 
             record.push(String::new());
         }
     } else {
-        let indent = indent(args, sw);
-
         if args.tree {
             print!("{indent}");
         }
@@ -299,7 +288,7 @@ fn print_router(args: &Args, mut record: Option<&mut Vec<String>>, sw: &Device) 
     }
 }
 
-fn print_retimer(args: &Args, mut record: Option<&mut Vec<String>>, rt: &Device) {
+fn print_retimer(args: &Args, indent: &str, mut record: Option<&mut Vec<String>>, rt: &Device) {
     if let Some(ref mut record) = record {
         record.push(rt.domain_index().to_string());
         record.push(format!("{:x}", rt.route()));
@@ -312,8 +301,6 @@ fn print_retimer(args: &Args, mut record: Option<&mut Vec<String>>, rt: &Device)
         record.push(kind(rt));
         record.push(String::new());
     } else {
-        let indent = indent(args, rt);
-
         if args.tree {
             print!("{indent}");
         }
@@ -337,7 +324,7 @@ fn print_retimer(args: &Args, mut record: Option<&mut Vec<String>>, rt: &Device)
     }
 }
 
-fn print_service(args: &Args, mut record: Option<&mut Vec<String>>, svc: &Device) {
+fn print_service(args: &Args, indent: &str, mut record: Option<&mut Vec<String>>, svc: &Device) {
     if let Some(ref mut record) = record {
         record.push(svc.domain_index().to_string());
         record.push(format!("{:x}", svc.route()));
@@ -350,8 +337,6 @@ fn print_service(args: &Args, mut record: Option<&mut Vec<String>>, svc: &Device
         record.push(kind(svc));
         record.push(String::new());
     } else {
-        let indent = indent(args, svc);
-
         if args.tree {
             print!("{indent}");
         }
@@ -380,7 +365,7 @@ fn main() -> io::Result<()> {
     let args = Args::parse();
 
     let devices = tbtools::find_devices(None)?;
-    let devices: Vec<_> = devices
+    let mut devices: Vec<_> = devices
         .iter()
         .filter(|d| match d.kind() {
             Kind::Router => true,
@@ -388,6 +373,11 @@ fn main() -> io::Result<()> {
             _ => false,
         })
         .collect();
+
+    let tree = Tree::new(devices.iter().copied());
+    if args.tree {
+        devices.sort_by_key(|d| tree.path(d));
+    }
 
     if !args.script && devices.is_empty() {
         println!("No Thunderbolt/USB4 devices found");
@@ -414,6 +404,13 @@ fn main() -> io::Result<()> {
     };
 
     for (i, device) in devices.iter().enumerate() {
+        let indent = if args.tree {
+            // Domains are only shown if listing all devices.
+            let level = tree::level(&tree.path(device)) - usize::from(!args.all);
+            " ".repeat(level * 4)
+        } else {
+            String::new()
+        };
         let mut record: Option<Vec<String>> = if writer.is_some() {
             Some(Vec::new())
         } else {
@@ -422,10 +419,10 @@ fn main() -> io::Result<()> {
 
         match device.kind() {
             Kind::Domain => print_domain(&args, record.as_mut(), device),
-            Kind::Xdomain => print_router(&args, record.as_mut(), device),
-            Kind::Router => print_router(&args, record.as_mut(), device),
-            Kind::Retimer => print_retimer(&args, record.as_mut(), device),
-            Kind::Service => print_service(&args, record.as_mut(), device),
+            Kind::Xdomain => print_router(&args, &indent, record.as_mut(), device),
+            Kind::Router => print_router(&args, &indent, record.as_mut(), device),
+            Kind::Retimer => print_retimer(&args, &indent, record.as_mut(), device),
+            Kind::Service => print_service(&args, &indent, record.as_mut(), device),
             _ => (),
         }
 

@@ -41,6 +41,7 @@ use tbtools::{
         self, Analysis, Entry, HtmlInfo, HtmlPage, OtherEntry, Record, Registers, RouterOperation,
         RouterOperationDecoder, SidebandAccess, SidebandDecoder,
     },
+    tree::{self, Tree},
     tunnel::{self, Details, Tunnel},
     util, {self, ConfigSpace},
 };
@@ -5212,76 +5213,17 @@ fn device_name(device: &Device) -> String {
     name
 }
 
-/// Domain number and the hops to the device. Devices are sorted right after their parent by this.
-///
-/// The first hop is from the domain to the host router so it is the same for everything else than
-/// the domain itself. For the rest each hop is the adapter number and index of the retimer there, or
-/// `NOT_RETIMER`. Services do not have adapter number so it is `0` for them.
-type DevicePath = (u32, [(u8, u8); 9]);
-
-// Makes the retimers to come before the device behind them.
-const NOT_RETIMER: u8 = u8::MAX;
-const HOST_ROUTER: (u8, u8) = (0, NOT_RETIMER);
-const NO_HOP: (u8, u8) = (0, 0);
-
-fn device_path(device: &Device) -> DevicePath {
-    let mut hops = [NO_HOP; 9];
-
-    if device.is_domain() {
-        return (device.domain_index(), hops);
-    }
-
-    let depth = device.depth() as usize + 1;
-
-    hops[0] = HOST_ROUTER;
-    // The adapter closest to the host router is in the lowest byte.
-    for (hop, adapter) in hops[1..depth].iter_mut().zip(device.route().to_le_bytes()) {
-        *hop = (adapter, NOT_RETIMER);
-    }
-    if let Some(hop) = hops.get_mut(depth) {
-        match device.kind() {
-            Kind::Retimer => *hop = (device.adapter_num(), device.index()),
-            // The index starts from 0 so make it different from NO_HOP.
-            Kind::Service => *hop = (0, device.index().saturating_add(1)),
-            _ => (),
-        }
-    }
-
-    (device.domain_index(), hops)
-}
-
-/// Returns lines connecting the device to its parent. The `paths` need to be sorted.
-fn tree_lines(paths: &[DevicePath], index: usize) -> String {
-    let (domain, hops) = paths[index];
-    let depth = hops.iter().take_while(|hop| **hop != NO_HOP).count();
-
-    (0..depth)
-        .map(|level| {
-            // If there are more devices below the same parent.
-            let more = paths[index + 1..].iter().any(|(d, h)| {
-                *d == domain && h[..level] == hops[..level] && h[level] != hops[level]
-            });
-
-            match (level == depth - 1, more) {
-                (true, true) => "├─ ",
-                (true, false) => "└─ ",
-                (false, true) => "│  ",
-                (false, false) => "   ",
-            }
-        })
-        .collect()
-}
-
 // Label of an item cannot be changed if there are other references to it, for example from
 // selection() or from the returned callbacks, so make sure they are dropped before calling this.
 fn update_device_tree(devices: &mut SelectView<Device>) {
-    devices.sort_by_key(device_path);
+    let tree = Tree::new(devices.iter().map(|(_, d)| d));
+    devices.sort_by_key(|d| tree.path(d));
 
-    let paths: Vec<_> = devices.iter().map(|(_, d)| device_path(d)).collect();
+    let paths: Vec<_> = devices.iter().map(|(_, d)| tree.path(d)).collect();
 
     for index in 0..paths.len() {
         if let Some((label, device)) = devices.get_item_mut(index) {
-            *label = format!("{}{}", tree_lines(&paths, index), device_name(device)).into();
+            *label = format!("{}{}", tree::lines(&paths, index), device_name(device)).into();
         }
     }
 }
@@ -5295,7 +5237,7 @@ fn add_device(siv: &mut Cursive, device: Device) {
     let selected = devices
         .selection()
         .filter(|_| devices.iter().any(|(_, d)| d.is_router()))
-        .map(|d| device_path(&d));
+        .map(|d| d.kernel_name());
 
     devices.add_item(device_name(&device), device);
     // Make sure it lands in the correct position.
@@ -5306,7 +5248,7 @@ fn add_device(siv: &mut Cursive, device: Device) {
     let cb = if let Some(selected) = selected {
         let index = devices
             .iter()
-            .position(|(_, d)| device_path(d) == selected)
+            .position(|(_, d)| d.kernel_name() == selected)
             .unwrap();
         devices.set_selection(index)
     } else {
@@ -5320,8 +5262,8 @@ fn add_device(siv: &mut Cursive, device: Device) {
 fn remove_device(siv: &mut Cursive, device: Device) {
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
     let id = devices.selected_id();
-    let path = device_path(&device);
-    let index = devices.iter().position(|(_, d)| device_path(d) == path);
+    let name = device.kernel_name();
+    let index = devices.iter().position(|(_, d)| d.kernel_name() == name);
 
     if let Some(index) = index {
         // This one updates the details view to the next/prev device if any
@@ -5347,8 +5289,8 @@ fn remove_device(siv: &mut Cursive, device: Device) {
 fn update_device_list(siv: &mut Cursive, device: Device) {
     let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
     let id = devices.selected_id();
-    let path = device_path(&device);
-    let index = devices.iter().position(|(_, d)| device_path(d) == path);
+    let name = device.kernel_name();
+    let index = devices.iter().position(|(_, d)| d.kernel_name() == name);
 
     if let Some(index) = index {
         devices.remove_item(index);
@@ -5460,59 +5402,4 @@ pub fn run() {
     start_monitor(&mut siv);
 
     siv.run();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn device_tree() {
-        const R: u8 = NOT_RETIMER;
-        const H: (u8, u8) = HOST_ROUTER;
-
-        let paths = [
-            (0, &[][..]),
-            (0, &[H]),
-            (0, &[H, (1, 1)]),
-            (0, &[H, (1, 2)]),
-            (0, &[H, (1, R)]),
-            (0, &[H, (1, R), (3, R)]),
-            (0, &[H, (1, R), (3, R), (5, R)]),
-            (0, &[H, (1, R), (5, R)]),
-            (0, &[H, (3, R)]),
-            (0, &[H, (3, R), (0, 1)]),
-            (0, &[H, (3, R), (0, 2)]),
-            (1, &[]),
-            (1, &[H]),
-            (1, &[H, (1, R)]),
-        ]
-        .map(|(domain, path): (u32, &[(u8, u8)])| {
-            let mut hops = [NO_HOP; 9];
-            hops[..path.len()].copy_from_slice(path);
-            (domain, hops)
-        });
-        let lines: Vec<_> = (0..paths.len()).map(|i| tree_lines(&paths, i)).collect();
-
-        assert_eq!(
-            lines,
-            [
-                "",
-                "└─ ",
-                "   ├─ ",
-                "   ├─ ",
-                "   ├─ ",
-                "   │  ├─ ",
-                "   │  │  └─ ",
-                "   │  └─ ",
-                "   └─ ",
-                "      ├─ ",
-                "      └─ ",
-                "",
-                "└─ ",
-                "   └─ ",
-            ]
-        );
-        assert!(paths.is_sorted());
-    }
 }

@@ -24,6 +24,7 @@ pub mod operation;
 pub mod sideband;
 pub mod stream;
 pub mod trace;
+pub mod tree;
 pub mod tunnel;
 pub mod typec;
 pub mod usb4;
