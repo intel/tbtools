@@ -15,13 +15,13 @@
 //! values are used, and the fields come from the register descriptions of this library. Registers
 //! that could not be read are left out.
 //!
-//! The sideband registers and the trace buffer are only there if they were asked for with
-//! [`CaptureOptions`]. The former have the contents as hexadecimal string, starting from the first
-//! byte. The trace is in the same text format as the kernel has it, split into lines.
+//! The sideband registers, trace buffer and kernel log are only there if they were asked for with
+//! [`CaptureOptions`]. The sideband registers have the contents as hexadecimal string, starting from
+//! the first byte. The trace is in the same text format as the kernel has it, and the log is the
+//! same as output of `dmesg -r`. Both are split into lines.
 //!
-//! The challenge keys of the routers are not saved but the trace can have them if the system uses
-//! firmware connection manager and one was added during the trace. The file still has information
-//! that identifies the devices, such as their UUIDs.
+//! The challenge keys of the routers are not saved. The file still has information that identifies
+//! the devices, such as their UUIDs, and the trace and the kernel log can have sensitive data.
 //!
 //! # Examples
 //! Save the state of the current system.
@@ -60,6 +60,7 @@ use crate::{
     debugfs::{self, Adapter, BitFields, Name, Register, Type},
     device::{Address, Device, Kind, LinkMode, SecurityLevel, Version, find_devices},
     drom::Drom,
+    kmsg,
     sideband::{Sideband, SidebandRegister},
     trace, util,
 };
@@ -90,6 +91,8 @@ struct SavedState {
     devices: Vec<SavedDevice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trace: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dmesg: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -489,6 +492,19 @@ pub struct CaptureOptions {
     /// This is read before anything else so it does not have the traffic caused by reading the
     /// registers.
     pub trace: bool,
+    /// Kernel log. This is all of it, not just the messages from the Thunderbolt/USB4 driver.
+    pub dmesg: bool,
+}
+
+impl CaptureOptions {
+    /// Returns options that include everything.
+    pub fn all() -> Self {
+        Self {
+            sideband: true,
+            trace: true,
+            dmesg: true,
+        }
+    }
 }
 
 /// State of all the devices at some point of time.
@@ -501,6 +517,7 @@ pub struct State {
     errors: Vec<String>,
     devices: Vec<Device>,
     trace: Option<String>,
+    dmesg: Option<Vec<kmsg::Message>>,
 }
 
 impl State {
@@ -519,7 +536,14 @@ impl State {
     pub fn capture_with(options: &CaptureOptions) -> Result<Self> {
         let mut errors = Vec::new();
 
-        // Must be first because accessing the devices can add more entries.
+        // These must be first because accessing the devices can add more entries.
+        let dmesg = if options.dmesg {
+            kmsg::live()
+                .map_err(|err| errors.push(format!("kernel log: {err}")))
+                .ok()
+        } else {
+            None
+        };
         let trace = if options.trace {
             Self::capture_trace()
                 .map_err(|err| errors.push(format!("trace: {err}")))
@@ -566,6 +590,7 @@ impl State {
             errors,
             devices,
             trace,
+            dmesg,
         })
     }
 
@@ -683,6 +708,7 @@ impl State {
             errors: state.errors,
             devices,
             trace: state.trace.map(|lines| lines.join("\n")),
+            dmesg: state.dmesg.map(|lines| kmsg::parse(&lines.join("\n"))),
         })
     }
 
@@ -700,6 +726,12 @@ impl State {
                 .trace
                 .as_ref()
                 .map(|trace| trace.lines().map(String::from).collect()),
+            dmesg: self.dmesg.as_ref().map(|messages| {
+                messages
+                    .iter()
+                    .flat_map(|m| m.format().lines().map(String::from).collect::<Vec<_>>())
+                    .collect()
+            }),
         };
         let mut out = BufWriter::new(out);
 
@@ -794,7 +826,7 @@ impl State {
 
     /// Returns when the system was booted, in seconds since the Unix epoch.
     ///
-    /// Timestamps of the trace are relative to this.
+    /// Timestamps of the trace and the kernel log are relative to this.
     pub fn boot_time(&self) -> Option<i64> {
         self.boot_time
     }
@@ -810,6 +842,13 @@ impl State {
     /// Returns the saved trace buffer as text, in the format of the kernel.
     pub fn trace_text(&self) -> Option<&str> {
         self.trace.as_deref()
+    }
+
+    /// Returns the saved kernel log in the same way as [`kmsg::live()`].
+    ///
+    /// Returns `None` if it was not included in the state.
+    pub fn dmesg(&self) -> Option<&[kmsg::Message]> {
+        self.dmesg.as_deref()
     }
 
     /// Returns descriptions of what could not be read when the state was captured.
@@ -1107,6 +1146,31 @@ mod test {
 
         devices[0].adapters = None;
         assert!(trace::find_device(&mut devices, entry).unwrap().is_some());
+    }
+
+    #[test]
+    fn dmesg() {
+        let without = State::parse(&state().to_string()).unwrap();
+        assert!(without.dmesg().is_none());
+
+        let lines = json!([
+            "<6>[    1.000002] thunderbolt 0-1: new device found",
+            "<4>[    2.000000] first",
+            "second",
+        ]);
+        let mut state = state();
+        state["dmesg"] = lines.clone();
+
+        let mut out = Vec::new();
+        let state = State::parse(&state.to_string()).unwrap();
+        state.write(&mut out).unwrap();
+        let value: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(value["dmesg"], lines);
+
+        let messages = state.dmesg().unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].level(), Some(6));
+        assert_eq!(messages[1].text(), "first\nsecond");
     }
 
     #[test]

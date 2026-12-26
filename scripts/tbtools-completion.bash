@@ -247,7 +247,7 @@ _tbdump()
     if [[ $cur == -* ]]; then
         COMPREPLY+=($(compgen -W '--domain --route --adapter --index --path --counters
             --sideband --verbose --cap-id --vs-cap-id --nregs --help --drom
-            --export --trace --input' -- "$cur"))
+            --export --trace --dmesg --all --input' -- "$cur"))
     else
         case $prev in
             --export | --input | -I)

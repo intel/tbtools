@@ -407,9 +407,18 @@ This works better than a separate trace file because the names of all the
 registers come from the saved state, and `--time` shows the wall clock time of
 the system where it was taken.
 
-Note the file has UUIDs and DROMs of the devices, and the trace has contents of
-all the packets, so check it before sharing. If the system uses firmware connection
-manager the packets include the challenge key when one is added to a device.
+Use `--dmesg` to include the kernel log too. `tbman` shows it together with the
+trace, and `tbtrace dump --html` adds it to the page. See [debug
+logs](#debug-logs) how to get more details to the log.
+
+To include all of these use `--all`:
+```
+  # tbdump --export state.json --all
+```
+
+Note the file may include sensitive data so check it before sharing. It has UUIDs
+and DROMs of the devices, the trace has contents of all the packets, and the
+kernel log is not limited to the Thunderbolt/USB4 driver.
 
 The file is JSON and it has names and fields of the registers so it can be used
 with custom scripts:

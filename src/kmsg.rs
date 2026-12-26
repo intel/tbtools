@@ -51,6 +51,13 @@ impl Message {
         &self.text
     }
 
+    /// Formats the message the same way as `dmesg -r`.
+    pub(crate) fn format(&self) -> String {
+        let level = self.level.map_or(String::new(), |l| format!("<{l}>"));
+        let (secs, usecs) = (self.timestamp.tv_sec(), self.timestamp.tv_usec());
+        format!("{level}[{secs:5}.{usecs:06}] {}", self.text)
+    }
+
     fn parse_level(name: &str) -> Option<u8> {
         let level = match name {
             "emerg" => 0,
@@ -128,7 +135,7 @@ fn unescape(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn parse(log: &str) -> Vec<Message> {
+pub(crate) fn parse(log: &str) -> Vec<Message> {
     let mut messages: Vec<Message> = Vec::new();
 
     for line in log.lines() {
@@ -206,6 +213,18 @@ mod test {
         assert_eq!(messages[3].level(), Some(3));
         assert_eq!(messages[3].text(), "error");
         assert_eq!(messages[4].text(), "[  T123] caller");
+    }
+
+    #[test]
+    fn format() {
+        let log = "<6>[    0.000000] first\n\
+                   [  340.763405]   second\n\
+                   more\n\
+                   <3>[123456.000001] third";
+        let messages = parse(log);
+        assert_eq!(messages.len(), 3);
+        let formatted: Vec<_> = messages.iter().map(Message::format).collect();
+        assert_eq!(formatted.join("\n"), log);
     }
 
     #[test]

@@ -94,7 +94,7 @@ const VIEW_FILTER_ROUTE: &str = "view.filter.route";
 // The footer has an indicator next to this command when tracing is enabled.
 const TRACE: &str = "Trace";
 
-// This is available for a saved state if it has the trace.
+// This is available for a saved state if it has the trace or the kernel log.
 const ENTRIES: &str = "Entries";
 
 // These need the hardware so they are not available if viewing a saved state.
@@ -249,9 +249,13 @@ fn saved() -> Option<&'static Saved> {
     SAVED.get()
 }
 
+fn has_entries(state: &saved::State) -> bool {
+    state.trace().is_some() || state.dmesg().is_some()
+}
+
 fn is_available(command: &Command) -> bool {
     match saved() {
-        Some(saved) if command.desc == ENTRIES => saved.state.trace().is_some(),
+        Some(saved) if command.desc == ENTRIES => has_entries(&saved.state),
         Some(_) => !LIVE_COMMANDS.contains(&command.desc),
         None => true,
     }
@@ -3549,6 +3553,22 @@ fn trace_entry(entry: &Entry, problem: bool) -> SpannedString<Style> {
     line
 }
 
+/// Adds the kernel log to the trace. If the trace is empty adds all of it.
+fn merge_log(records: &mut Vec<Record>, messages: &[Message]) {
+    // The kernel log typically starts from boot so only take the part that the trace covers.
+    let start = records.first().map(|r| *r.timestamp());
+
+    records.extend(
+        messages
+            .iter()
+            .filter(|m| start.is_none_or(|start| *m.timestamp() >= start))
+            .cloned()
+            .map(Record::Log),
+    );
+    // This is stable so entries with the same timestamp stay in order.
+    records.sort_by_key(|r| *r.timestamp());
+}
+
 fn read_entries(siv: &mut Cursive) {
     let mut records = Vec::new();
     let mut written = None;
@@ -3558,21 +3578,13 @@ fn read_entries(siv: &mut Cursive) {
             records.extend(trace_buf.records());
             written = trace_buf.written();
         }
+        merge_log(&mut records, saved.state.dmesg().unwrap_or_default());
     } else if let Ok(mut trace_buf) = trace::live_buffer() {
         records.extend(trace_buf.records());
         written = trace_buf.written();
 
-        // The kernel log typically starts from boot so only take the part that the trace covers.
-        if let Some(start) = records.first().map(|r| *r.timestamp()) {
-            let messages = kmsg::live().unwrap_or_default();
-            records.extend(
-                messages
-                    .into_iter()
-                    .filter(|m| *m.timestamp() >= start)
-                    .map(Record::Log),
-            );
-            // This is stable so entries with the same timestamp stay in order.
-            records.sort_by_key(|r| *r.timestamp());
+        if !records.is_empty() {
+            merge_log(&mut records, &kmsg::live().unwrap_or_default());
         }
     }
 
@@ -4064,7 +4076,7 @@ fn write_page(trace: &Trace, path: &Path) -> io::Result<()> {
     // The trace view only has part of the log but the page needs all of it for the device names.
     // Read this first because reading the registers below can add more messages.
     let log = match saved() {
-        Some(_) => None,
+        Some(saved) => saved.state.dmesg().map(<[_]>::to_vec),
         None => kmsg::live().ok(),
     };
     let mut devices = match saved() {
@@ -4083,9 +4095,10 @@ fn write_page(trace: &Trace, path: &Path) -> io::Result<()> {
         page.add_message(message);
     }
 
+    let source = saved().map_or("live", |saved| &saved.file_name);
     let info = HtmlInfo {
-        source: saved().map_or("live", |saved| &saved.file_name),
-        log: log.as_ref().map(|_| "live"),
+        source,
+        log: log.as_ref().map(|_| source),
         boot: match saved() {
             Some(saved) => saved.state.boot_time(),
             None => util::system_boot_time().ok().map(|t| t.tv_sec()),
@@ -4143,7 +4156,7 @@ fn save_trace(siv: &mut Cursive) {
 
 fn build_trace(siv: &mut Cursive) {
     if let Some(saved) = saved() {
-        if saved.state.trace().is_none() {
+        if !has_entries(&saved.state) {
             show_info(siv, "Trace is not part of the saved state");
             return;
         }
@@ -5213,6 +5226,7 @@ fn save_state(siv: &mut Cursive) {
         let options = CaptureOptions {
             sideband: is_checked("sideband"),
             trace: is_checked("trace"),
+            dmesg: is_checked("dmesg"),
         };
         siv.pop_layer();
 
@@ -5243,7 +5257,8 @@ fn save_state(siv: &mut Cursive) {
     };
     let options = LinearLayout::vertical()
         .child(option("sideband", "Include sideband registers"))
-        .child(option("trace", "Include trace buffer"));
+        .child(option("trace", "Include trace buffer"))
+        .child(option("dmesg", "Include kernel log"));
 
     build_save_dialog(siv, "Save state of all devices", name, options, save);
 }

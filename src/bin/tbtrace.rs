@@ -54,7 +54,7 @@ enum Commands {
         /// Merge kernel log from this file (output of dmesg) with the trace
         #[arg(short = 'k', long, conflicts_with = "script")]
         dmesg: Option<String>,
-        /// Do not include kernel log of the running system in the HTML output
+        /// Do not include kernel log of the running system, or the saved one, in the HTML output
         #[arg(long, conflicts_with = "dmesg")]
         no_dmesg: bool,
         /// Output suitable for scripting
@@ -245,7 +245,7 @@ fn dump(
     let mut devices: Vec<Device> = Vec::new();
     let source = input.clone().unwrap_or_else(|| "live".to_string());
     // Read this first because reading the registers below can add more messages.
-    let log = read_dmesg(dmesg.as_deref(), html && input.is_none() && !no_dmesg)?;
+    let mut log = read_dmesg(dmesg.as_deref(), html && input.is_none() && !no_dmesg)?;
 
     let input = input.map(|input| {
         open_input(&input).unwrap_or_else(|e| {
@@ -279,6 +279,13 @@ fn dump(
             if time && saved_boot_time.is_none() {
                 eprintln!("Error: boot time is not part of the saved state");
                 process::exit(1);
+            }
+            if log.is_none()
+                && html
+                && !no_dmesg
+                && let Some(messages) = state.dmesg()
+            {
+                log = Some((source.clone(), messages.to_vec()));
             }
             devices.extend(state.into_devices().into_iter().filter(is_router));
             Box::new(io::Cursor::new(trace))

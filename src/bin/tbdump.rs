@@ -63,8 +63,14 @@ struct Args {
           "index", "path", "counters", "verbose", "cap", "drom", "input", "nregs", "offset"])]
     export: Option<PathBuf>,
     /// Include the trace buffer with --export
-    #[arg(long, requires = "export")]
+    #[arg(long, requires = "export", conflicts_with_all = ["route", "input"])]
     trace: bool,
+    /// Include the kernel log with --export
+    #[arg(long, requires = "export", conflicts_with_all = ["route", "input"])]
+    dmesg: bool,
+    /// Include everything with --export, the same as --sideband --trace --dmesg
+    #[arg(long, requires = "export", conflicts_with_all = ["route", "input"])]
+    all: bool,
     /// Read from file saved with --export instead of this system
     #[arg(short = 'I', long, value_name = "FILE")]
     input: Option<PathBuf>,
@@ -683,13 +689,16 @@ fn export(path: &Path, options: &CaptureOptions) -> io::Result<()> {
 
 fn dump(args: &Args) -> io::Result<()> {
     if let Some(path) = &args.export {
-        return export(
-            path,
-            &CaptureOptions {
+        let options = if args.all {
+            CaptureOptions::all()
+        } else {
+            CaptureOptions {
                 sideband: args.sideband,
                 trace: args.trace,
-            },
-        );
+                dmesg: args.dmesg,
+            }
+        };
+        return export(path, &options);
     }
 
     // Always there because it is only optional with --export.
