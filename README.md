@@ -250,7 +250,8 @@ The register names are in [sideband.json](src/data/sideband.json).
 
 `tbman` shows the same registers in the register view when `Sideband` is
 selected as the config space, or when it is opened for a retimer. There
-they are read-only.
+they are read-only. <kbd>←</kbd> and <kbd>→</kbd> go to the previous and next
+register without closing the register details, unless the value is being edited.
 
 ## Port operations
 

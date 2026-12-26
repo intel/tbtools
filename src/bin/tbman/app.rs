@@ -14,7 +14,7 @@ use cursive::{
     event::{Callback, Event, EventResult, Key},
     theme::Style,
     utils::span::SpannedString,
-    view::{Nameable, Resizable},
+    view::{Finder, Nameable, Resizable},
     views::{
         Checkbox, Dialog, DialogFocus, DummyView, EditView, HideableView, Layer, LinearLayout,
         ListView, NamedView, OnEventView, Panel, ScrollView, SelectView, TextView, ThemedView,
@@ -2036,7 +2036,175 @@ fn update_register(siv: &mut Cursive) {
     }
 }
 
-fn view_sideband_register(siv: &mut Cursive, reg: &SidebandRegister) {
+const REGISTER_COMMANDS: [Command; 3] = [
+    Command {
+        key: "q/ESC",
+        desc: "Close",
+        help: "Close the dialog",
+        menu: true,
+    },
+    Command {
+        key: "F1",
+        desc: "Help",
+        help: "Show this help",
+        menu: true,
+    },
+    Command {
+        key: "←/→",
+        desc: "Prev/Next",
+        help: "Previous or next register, if this one is not being edited",
+        menu: true,
+    },
+];
+
+fn register_commands(writable: bool) -> Vec<Command<'static>> {
+    let mut commands = vec![
+        Command {
+            key: "q/ESC",
+            desc: "Close",
+            help: "Close the dialog",
+            menu: true,
+        },
+        Command {
+            key: "↑/k",
+            desc: "Up",
+            help: "Move up one register",
+            menu: false,
+        },
+        Command {
+            key: "↓/j",
+            desc: "Down",
+            help: "Move down one register",
+            menu: false,
+        },
+        Command {
+            key: "Tab",
+            desc: "Focus",
+            help: "Change focus to another component",
+            menu: false,
+        },
+        Command {
+            key: "↵/ENTER",
+            desc: "Select",
+            help: "Read registers or view details of a selected register",
+            menu: true,
+        },
+        Command {
+            key: "F1",
+            desc: "Help",
+            help: "Show this help",
+            menu: true,
+        },
+        Command {
+            key: "F5",
+            desc: "Refresh",
+            help: "Read registers from hardware",
+            menu: true,
+        },
+        Command {
+            key: "f/F6",
+            desc: "Search",
+            help: "Search for given register",
+            menu: true,
+        },
+    ];
+
+    if writable {
+        commands.push(Command {
+            key: "F7",
+            desc: "Write",
+            help: "Write changed registers back to the hardware",
+            menu: true,
+        });
+    }
+
+    commands
+}
+
+fn close_register(siv: &mut Cursive, writable: bool) {
+    siv.pop_layer();
+    set_footer(siv, &register_commands(writable));
+}
+
+/// Moves the selection in the register list and shows details of the new register instead.
+fn change_register(siv: &mut Cursive, forward: bool, writable: bool) {
+    let next = siv.call_on_name(
+        VIEW_REGISTERS,
+        |registers: &mut SelectView<ListedRegister>| {
+            let selected = registers.selected_id()?;
+            let row = if forward {
+                selected + 1
+            } else {
+                selected.checked_sub(1)?
+            };
+            let reg = registers.get_item(row)?.1.clone();
+            Some((registers.set_selection(row), reg))
+        },
+    );
+
+    if let Some((cb, reg)) = next.flatten() {
+        close_register(siv, writable);
+        cb(siv);
+        // The list only scrolls to the selection when it gets an event or focus.
+        let _ = siv.focus_name(VIEW_REGISTERS);
+        view_listed_register(siv, &reg, writable);
+    }
+}
+
+fn view_listed_register(siv: &mut Cursive, reg: &ListedRegister, writable: bool) {
+    match reg {
+        ListedRegister::Config(reg) => view_register(siv, reg, writable),
+        ListedRegister::Sideband(reg) => view_sideband_register(siv, reg, writable),
+    }
+}
+
+/// Returns `true` if left and right should select another register.
+///
+/// They are also used to move inside the edit fields and between the buttons. Selecting another
+/// register would lose the changes too.
+fn can_change_register(d: &mut Dialog, value: u32) -> bool {
+    let mut unchanged = |name: &str, text: String| {
+        d.call_on_name(name, |e: &mut NumberEditView| *e.get_content() == text)
+            .unwrap_or(true)
+    };
+
+    unchanged(VIEW_REGISTERS_HEX_EDIT, format!("{value:08x}"))
+        && unchanged(VIEW_REGISTERS_BIN_EDIT, format!("{value:032b}"))
+        && matches!(d.focus(), DialogFocus::Button(_))
+}
+
+fn add_register_dialog(siv: &mut Cursive, dialog: Dialog, value: Option<u32>, writable: bool) {
+    let change = |forward: bool| {
+        move |d: &mut NamedView<Dialog>, _: &Event| {
+            if let Some(value) = value
+                && !can_change_register(&mut d.get_mut(), value)
+            {
+                return None;
+            }
+            Some(EventResult::with_cb(move |s| {
+                change_register(s, forward, writable)
+            }))
+        }
+    };
+
+    siv.add_layer(ThemedView::new(
+        theme::dialog(),
+        Layer::new(
+            OnEventView::new(dialog.with_name(VIEW_REGISTERS_DIALOG))
+                .on_pre_event_inner(Key::Left, change(false))
+                .on_pre_event_inner(Key::Right, change(true))
+                .on_event(Key::F1, |s| {
+                    build_help(s, "View details of the register", &REGISTER_COMMANDS);
+                })
+                .on_event('q', move |s| close_register(s, writable))
+                .on_event(Key::Esc, move |s| close_register(s, writable)),
+        ),
+    ));
+
+    set_footer(siv, &REGISTER_COMMANDS);
+}
+
+fn view_sideband_register(siv: &mut Cursive, reg: &SidebandRegister, writable: bool) {
     const DWORDS_PER_ROW: usize = 4;
 
     let mut l = LinearLayout::vertical();
@@ -2093,25 +2261,15 @@ fn view_sideband_register(siv: &mut Cursive, reg: &SidebandRegister) {
 
     add_fields(&mut l, reg);
 
-    siv.add_layer(ThemedView::new(
-        theme::dialog(),
-        Layer::new(
-            OnEventView::new(
-                Dialog::around(l)
-                    .title(format!("Register: {reg}"))
-                    .title_position(HAlign::Left)
-                    .button("Close", |s| {
-                        s.pop_layer();
-                    }),
-            )
-            .on_event('q', |s| {
-                s.pop_layer();
-            })
-            .on_event(Key::Esc, |s| {
-                s.pop_layer();
-            }),
-        ),
-    ));
+    add_register_dialog(
+        siv,
+        Dialog::around(l)
+            .title(format!("Register: {reg}"))
+            .title_position(HAlign::Left)
+            .button("Close", move |s| close_register(s, writable)),
+        None,
+        writable,
+    );
 }
 
 fn view_register(siv: &mut Cursive, reg: &Register, writable: bool) {
@@ -2185,36 +2343,20 @@ fn view_register(siv: &mut Cursive, reg: &Register, writable: bool) {
     // Add either one or two buttons so that the focus is on the "Close" button to allow the user
     // to dismiss the dialog by simply pressing enter.
     if writable {
-        d.add_button("Update", |s| {
+        d.add_button("Update", move |s| {
             update_register(s);
-            s.pop_layer();
+            close_register(s, writable);
         });
         enable_update_button(&mut d, false);
 
-        d.add_button("Close", |s| {
-            s.pop_layer();
-        });
+        d.add_button("Close", move |s| close_register(s, writable));
         d.set_focus(DialogFocus::Button(1));
     } else {
-        d.add_button("Close", |s| {
-            s.pop_layer();
-        });
+        d.add_button("Close", move |s| close_register(s, writable));
         d.set_focus(DialogFocus::Button(0));
     }
 
-    siv.add_layer(ThemedView::new(
-        theme::dialog(),
-        Layer::new(
-            OnEventView::new(d.with_name(VIEW_REGISTERS_DIALOG))
-                .on_event('q', |s| {
-                    s.pop_layer();
-                })
-                .on_event(Key::Esc, |s| {
-                    s.pop_layer();
-                }),
-        ),
-    ));
-
+    add_register_dialog(siv, d, Some(value), writable);
     populate_fields(siv, reg);
 }
 
@@ -2296,68 +2438,10 @@ fn build_registers(siv: &mut Cursive) {
     }
     let device = devices.get_item_mut(index.unwrap()).unwrap().1;
 
-    let mut commands = vec![
-        Command {
-            key: "q/ESC",
-            desc: "Close",
-            help: "Close the dialog",
-            menu: true,
-        },
-        Command {
-            key: "↑/k",
-            desc: "Up",
-            help: "Move up one register",
-            menu: false,
-        },
-        Command {
-            key: "↓/j",
-            desc: "Down",
-            help: "Move down one register",
-            menu: false,
-        },
-        Command {
-            key: "Tab",
-            desc: "Focus",
-            help: "Change focus to another component",
-            menu: false,
-        },
-        Command {
-            key: "↵/ENTER",
-            desc: "Select",
-            help: "Read registers or view details of a selected register",
-            menu: true,
-        },
-        Command {
-            key: "F1",
-            desc: "Help",
-            help: "Show this help",
-            menu: true,
-        },
-        Command {
-            key: "F5",
-            desc: "Refresh",
-            help: "Read registers from hardware",
-            menu: true,
-        },
-        Command {
-            key: "f/F6",
-            desc: "Search",
-            help: "Search for given register",
-            menu: true,
-        },
-    ];
-
     // Only allow writing if `CONFIG_USB4_DEBUGFS_WRITE=y` is set in the kernel configuration.
     let writable = !is_retimer && device.registers_writable();
 
-    if writable {
-        commands.push(Command {
-            key: "F7",
-            desc: "Write",
-            help: "Write changed registers back to the hardware",
-            menu: true,
-        });
-    }
+    let commands = register_commands(writable);
 
     let mut content = LinearLayout::vertical();
 
@@ -2376,10 +2460,7 @@ fn build_registers(siv: &mut Cursive) {
 
     let registers = scroll_list(
         SelectView::<ListedRegister>::new()
-            .on_submit(move |s, r| match r {
-                ListedRegister::Config(reg) => view_register(s, reg, writable),
-                ListedRegister::Sideband(reg) => view_sideband_register(s, reg),
-            })
+            .on_submit(move |s, r| view_listed_register(s, r, writable))
             .with_name(VIEW_REGISTERS),
     );
 
