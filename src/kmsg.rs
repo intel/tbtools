@@ -7,6 +7,8 @@
 //!
 //! The messages can come from the running kernel or from a file that holds output of `dmesg`. The
 //! timestamps are comparable with the ones in the [trace](crate::trace) buffer.
+//!
+//! This also allows enabling debug messages of the driver with [`enable_debug()`].
 
 use nix::{
     libc,
@@ -15,13 +17,15 @@ use nix::{
 use regex::Regex;
 use std::{
     fs::{self, OpenOptions},
-    io::{ErrorKind, Read, Result},
+    io::{Error, ErrorKind, Read, Result, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
     sync::LazyLock,
 };
 
 const DEV_KMSG: &str = "/dev/kmsg";
+// This is available without debugfs too.
+const DYNAMIC_DEBUG_CONTROL: &str = "/proc/dynamic_debug/control";
 // Same as PRINTK_MESSAGE_MAX in the kernel. Reads with smaller buffer than the record fail.
 const KMSG_RECORD_MAX: usize = 8192;
 
@@ -185,6 +189,56 @@ pub fn live() -> Result<Vec<Message>> {
     Ok(messages)
 }
 
+/// Returns `true` if any of the driver debug messages is enabled in the contents of the control
+/// file, and `None` if the driver does not have any.
+fn parse_debug_enabled(control: &str) -> Option<bool> {
+    // Each line is in format: file:line [module]function =flags "format".
+    let mut flags = control
+        .lines()
+        .filter_map(|line| {
+            let (_, rest) = line.split_once(" [thunderbolt]")?;
+            rest.split_whitespace().nth(1)?.strip_prefix('=')
+        })
+        .peekable();
+
+    flags.peek()?;
+    Some(flags.any(|flags| flags.contains('p')))
+}
+
+/// Returns `true` if debug messages of the Thunderbolt/USB4 driver are enabled.
+///
+/// Fails with [`ErrorKind::Unsupported`] if the driver is not loaded or the kernel does not have
+/// `CONFIG_DYNAMIC_DEBUG=y`. User must be `root`.
+pub fn debug_enabled() -> Result<bool> {
+    let control = match fs::read(DYNAMIC_DEBUG_CONTROL) {
+        Ok(control) => control,
+        Err(err) if err.kind() == ErrorKind::NotFound => Vec::new(),
+        Err(err) => return Err(err),
+    };
+
+    parse_debug_enabled(&String::from_utf8_lossy(&control)).ok_or_else(|| {
+        Error::new(
+            ErrorKind::Unsupported,
+            "the driver does not support dynamic debug",
+        )
+    })
+}
+
+/// Enables or disables debug messages of the Thunderbolt/USB4 driver.
+///
+/// Fails in the same way as [`debug_enabled()`].
+pub fn enable_debug(enable: bool) -> Result<()> {
+    // The kernel does not fail if nothing matches.
+    debug_enabled()?;
+
+    // Only change whether they are printed and leave the other flags as is.
+    let query = format!("module thunderbolt {}p\n", if enable { '+' } else { '-' });
+    OpenOptions::new()
+        .write(true)
+        .open(DYNAMIC_DEBUG_CONTROL)?
+        .write_all(query.as_bytes())
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -225,6 +279,23 @@ mod test {
         assert_eq!(messages.len(), 3);
         let formatted: Vec<_> = messages.iter().map(Message::format).collect();
         assert_eq!(formatted.join("\n"), log);
+    }
+
+    #[test]
+    fn debug_flags() {
+        let other = "init/main.c:1 [main]initcall =p \"[thunderbolt]x =p\\n\"\n";
+        let line = |flags| {
+            format!("drivers/thunderbolt/tb.c:2 [thunderbolt]tb_start ={flags} \"%s =p\\n\"\n")
+        };
+
+        assert_eq!(parse_debug_enabled(""), None);
+        assert_eq!(parse_debug_enabled(other), None);
+        assert_eq!(
+            parse_debug_enabled(&(other.to_string() + &line("_"))),
+            Some(false)
+        );
+        assert_eq!(parse_debug_enabled(&line("mf")), Some(false));
+        assert_eq!(parse_debug_enabled(&(line("_") + &line("pmf"))), Some(true));
     }
 
     #[test]

@@ -483,6 +483,9 @@ tracing:
 ```
   # tbtrace disable
 ```
+Both accept `--dyndbg` to enable or disable the driver [debug logs](#debug-logs)
+at the same time.
+
 You can then dump the tracing buffer in parsed format. If you run
 against live system you can ask more details such as registers being
 accessed and their contents. Note it is recommended that you don't have

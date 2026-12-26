@@ -634,9 +634,13 @@ _tbtrace()
                 fi
                 return
                 ;;
+            disable)
+                COMPREPLY=($(compgen -W '--help --dyndbg' -- "$cur"))
+                return
+                ;;
             enable)
                 if [[ $cur == -* ]]; then
-                    COMPREPLY=($(compgen -W '--help --domain' -- "$cur"))
+                    COMPREPLY=($(compgen -W '--help --domain --dyndbg' -- "$cur"))
                 else
                     case $prev in
                         --domain | -d)

@@ -42,9 +42,16 @@ enum Commands {
         /// Filter by domain number
         #[arg(short, long)]
         domain: Option<u8>,
+        /// Enable also debug messages of the driver in the kernel log
+        #[arg(long)]
+        dyndbg: bool,
     },
     /// Disables tracing
-    Disable,
+    Disable {
+        /// Disable also debug messages of the driver in the kernel log
+        #[arg(long)]
+        dyndbg: bool,
+    },
     /// Dumps the current tracing buffer
     Dump {
         /// Trace input file if not reading through tracefs. Can also be text output of this tool, or
@@ -94,6 +101,14 @@ fn color_tracing(enabled: bool) -> String {
     } else {
         s.to_string()
     }
+}
+
+fn enable_dyndbg(enable: bool) {
+    if let Err(err) = kmsg::enable_debug(enable) {
+        eprintln!("Error: failed to change debug messages: {err}");
+        process::exit(1);
+    }
+    println!("Thunderbolt/USB4 debug messages: {}", color_tracing(enable));
 }
 
 fn dump_script_header(
@@ -471,15 +486,24 @@ fn main() -> io::Result<()> {
     match args.command {
         Commands::Status => {
             check_access();
-            if !trace::enabled() {
-                println!("Thunderbolt/USB4 tracing: {}", color_tracing(false));
+            let enabled = trace::enabled();
+            println!("Thunderbolt/USB4 tracing: {}", color_tracing(enabled));
+            if let Ok(enabled) = kmsg::debug_enabled() {
+                println!(
+                    "Thunderbolt/USB4 debug messages: {}",
+                    color_tracing(enabled)
+                );
+            }
+            if !enabled {
                 process::exit(1);
             }
-            println!("Thunderbolt/USB4 tracing: {}", color_tracing(true));
         }
 
-        Commands::Enable { domain } => {
+        Commands::Enable { domain, dyndbg } => {
             check_access();
+            if dyndbg {
+                enable_dyndbg(true);
+            }
             if let Some(domain) = domain {
                 trace::add_filter(&Address::Domain { domain })?;
             }
@@ -487,10 +511,13 @@ fn main() -> io::Result<()> {
             println!("Thunderbolt/USB4 tracing: {}", color_tracing(true));
         }
 
-        Commands::Disable => {
+        Commands::Disable { dyndbg } => {
             check_access();
             trace::disable()?;
             println!("Thunderbolt/USB4 tracing: {}", color_tracing(false));
+            if dyndbg {
+                enable_dyndbg(false);
+            }
         }
 
         Commands::Dump {
