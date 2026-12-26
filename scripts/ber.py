@@ -1,4 +1,4 @@
-# Receiver bit error rate test, used by the ber-test.py.
+# Receiver bit error rate test, used by the ber-test.py and ber-selftest.py.
 #
 # Copyright (C) 2026, Intel Corporation
 # Author: Mika Westerberg <westeri@kernel.org>
