@@ -396,7 +396,7 @@ impl<'a> DromEntry<'a> {
                         minor: bytes[8],
                     },
                     test_id: u32::from_le_bytes(<[u8; 4]>::try_from(&bytes[10..=13]).unwrap()),
-                    hw_revision: bytes[10],
+                    hw_revision: bytes[14],
                 },
 
                 DROM_KIND_SERIAL_NUMBER => Self::SerialNumber {
@@ -946,7 +946,7 @@ mod test {
                     minor: 2
                 },
                 test_id: 0,
-                hw_revision: 0,
+                hw_revision: 3,
             }
         );
         assert_eq!(
