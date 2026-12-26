@@ -820,11 +820,11 @@ impl Register {
     }
 
     /// Sets the current register value.
+    ///
+    /// It is written to the hardware even if the value is the same as before.
     pub fn set_value(&mut self, value: u32) {
-        if self.value != value {
-            self.value = value;
-            self.changed = true;
-        }
+        self.value = value;
+        self.changed = true;
     }
 
     /// Sets field value by name or short name.
@@ -2223,6 +2223,8 @@ mod test {
         regs[1].set_value(0x21);
         assert_eq!(write(&mut regs), "0x0002 0x00000021\n");
         assert_eq!(write(&mut regs), "");
+        regs[0].set_value(0x10);
+        assert_eq!(write(&mut regs), "0x0001 0x00000010\n");
     }
 
     #[test]
