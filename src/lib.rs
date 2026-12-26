@@ -27,5 +27,7 @@ pub mod trace;
 pub mod tree;
 pub mod tunnel;
 pub mod typec;
+#[cfg(not(target_os = "linux"))]
+mod udev;
 pub mod usb4;
 pub mod util;

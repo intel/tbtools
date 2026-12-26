@@ -16,6 +16,8 @@ use std::{
 
 use regex::Regex;
 
+#[cfg(not(target_os = "linux"))]
+use crate::udev;
 use crate::{
     debugfs::{Adapter, Register},
     drom::Drom,

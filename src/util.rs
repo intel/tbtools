@@ -14,9 +14,10 @@ use std::{
     sync::LazyLock,
 };
 
+#[cfg(target_os = "linux")]
+use nix::{errno::Errno, mount};
 use nix::{
-    errno::Errno,
-    libc, mount,
+    libc,
     sys::time::{self, TimeVal},
     time::{ClockId, clock_gettime},
 };
@@ -25,6 +26,7 @@ use regex::Regex;
 use uuid;
 
 /// Mounts filesystem `fstype` to `target` if not already mounted. User must be `root`.
+#[cfg(target_os = "linux")]
 pub(crate) fn mount_fs(fstype: &str, target: impl AsRef<Path>) -> io::Result<()> {
     match mount::mount(
         None::<&Path>,
@@ -37,6 +39,14 @@ pub(crate) fn mount_fs(fstype: &str, target: impl AsRef<Path>) -> io::Result<()>
         Ok(_) | Err(Errno::EBUSY) => Ok(()),
         Err(err) => Err(err.into()),
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn mount_fs(fstype: &str, _: impl AsRef<Path>) -> io::Result<()> {
+    Err(Error::new(
+        ErrorKind::Unsupported,
+        format!("{fstype} is only supported on Linux"),
+    ))
 }
 
 /// Similar to kernel's `GENMASK()` macro.
@@ -212,7 +222,7 @@ pub fn system_current_timestamp() -> TimeVal {
 
     TimeVal::new(
         current_timestamp.tv_sec(),
-        current_timestamp.tv_nsec() / 1000,
+        (current_timestamp.tv_nsec() / 1000) as _,
     )
 }
 

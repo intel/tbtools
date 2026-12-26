@@ -13,6 +13,8 @@ use std::{
     time::Duration,
 };
 
+#[cfg(not(target_os = "linux"))]
+use crate::udev;
 use crate::{Device, Kind};
 
 /// Tunneling event in the domain.

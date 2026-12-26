@@ -91,6 +91,12 @@ by passing `--bin` option to cargo:
 $ cargo build --bin tblist --bin tbdump
 ```
 
+The tools can be built on other Unix systems too. There is no access to the
+devices but for example traces taken on a Linux system can be viewed there:
+```
+$ tbtrace dump --input trace.out --dmesg dmesg.out --html > trace.html
+```
+
 ## Installing
 
 You can also install the tools to the default Cargo directory by running

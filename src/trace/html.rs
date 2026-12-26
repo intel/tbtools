@@ -15,7 +15,7 @@ use crate::{
     kmsg::Message,
     operation::Operations,
 };
-use nix::sys::time::TimeVal;
+use nix::sys::time::{TimeVal, TimeValLike};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -340,5 +340,5 @@ fn file_name(path: &str) -> String {
 }
 
 fn usecs(ts: &TimeVal) -> i64 {
-    ts.tv_sec() * 1_000_000 + ts.tv_usec()
+    ts.num_microseconds()
 }

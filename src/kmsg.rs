@@ -99,7 +99,7 @@ impl Message {
         let text = text.lines().next().unwrap_or("");
 
         Some(Self {
-            timestamp: TimeVal::new((usecs / 1_000_000) as time_t, usecs % 1_000_000),
+            timestamp: TimeVal::new((usecs / 1_000_000) as time_t, (usecs % 1_000_000) as _),
             level: Some((prio & 7) as u8),
             text: unescape(text),
         })
