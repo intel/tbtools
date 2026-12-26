@@ -1073,6 +1073,15 @@ pub struct RouterCompletion {
 }
 
 impl RouterCompletion {
+    #[cfg(test)]
+    pub(crate) fn new(status: u8, metadata: u32, data: Vec<u32>) -> Self {
+        Self {
+            status,
+            metadata,
+            data,
+        }
+    }
+
     /// Returns the `Status` field. Success is `0`, meaning of the others depends on the operation.
     pub fn status(&self) -> u8 {
         self.status
@@ -2254,6 +2263,8 @@ impl Device {
     /// kernel from starting its own in the middle. Fails with [`ErrorKind::Unsupported`] if the
     /// router does not support the operation. Other failures are in
     /// [`status()`](RouterCompletion::status).
+    ///
+    /// See [`Operation`](crate::router::Operation) for the operations in the USB4 spec.
     ///
     /// # Examples
     /// Read the first 4 double words of the NVM.

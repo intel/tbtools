@@ -16,6 +16,7 @@ use serde_json::Value;
 use std::{
     fs,
     io::{Error, Result},
+    ops::RangeInclusive,
     path::Path,
     time::Duration,
 };
@@ -51,11 +52,12 @@ pub struct Field {
     target: Option<String>,
     required: bool,
     is_adapter: bool,
+    is_hex: bool,
     implies: Option<String>,
 }
 
 impl Field {
-    fn parse(value: &Value) -> Option<Self> {
+    pub(crate) fn parse(value: &Value) -> Option<Self> {
         let string = |key| value.get(key).and_then(Value::as_str).map(String::from);
 
         Some(Self {
@@ -63,6 +65,7 @@ impl Field {
             target: parse_target(value)?,
             required: value.get("required").and_then(Value::as_bool) == Some(true),
             is_adapter: value.get("default").and_then(Value::as_str) == Some("adapter"),
+            is_hex: value.get("hex").and_then(Value::as_bool) == Some(true),
             implies: string("implies"),
         })
     }
@@ -85,6 +88,15 @@ impl Field {
     /// Returns `true` if there is no default value for the field.
     pub fn is_required(&self) -> bool {
         self.required
+    }
+
+    /// Returns `true` if the value should be shown in hex.
+    pub fn is_hex(&self) -> bool {
+        self.is_hex
+    }
+
+    pub(crate) fn range(&self) -> &RangeInclusive<u8> {
+        self.bits.range()
     }
 
     /// Returns `"port"` or `"retimer"` if the field only applies to it.
@@ -310,7 +322,6 @@ impl Operation {
             .filter(|f| target.matches(f.target()))
             .collect();
         let mut metadata = raw.unwrap_or(0);
-        let mut given = Vec::new();
 
         if raw.is_none()
             && let Target::Port(adapter) = target
@@ -320,21 +331,7 @@ impl Operation {
             }
         }
 
-        for (name, value) in params {
-            let field = fields
-                .iter()
-                .find(|f| normalize(f.name()) == normalize(name))
-                .ok_or_else(|| {
-                    invalid_input(format!("{} does not have parameter {name}", self.name))
-                })?;
-
-            if given.contains(&field.name()) {
-                return Err(invalid_input(format!("{} is given twice", field.key())));
-            }
-
-            field.set(&mut metadata, field.parse_value(value)?);
-            given.push(field.name());
-        }
+        let given = set_fields(&self.name, &fields, &mut metadata, params)?;
 
         if raw.is_none()
             && let Some(field) = fields
@@ -665,6 +662,32 @@ fn parse_operations(contents: &str) -> std::result::Result<Vec<Operation>, Strin
         .collect()
 }
 
+/// Sets values of the fields in the metadata of an operation. Returns names of the fields set.
+pub(crate) fn set_fields<'a>(
+    operation: &str,
+    fields: &[&'a Field],
+    metadata: &mut u32,
+    params: &[(String, String)],
+) -> Result<Vec<&'a str>> {
+    let mut given = Vec::new();
+
+    for (name, value) in params {
+        let field = fields
+            .iter()
+            .find(|f| normalize(f.name()) == normalize(name))
+            .ok_or_else(|| invalid_input(format!("{operation} does not have parameter {name}")))?;
+
+        if given.contains(&field.name()) {
+            return Err(invalid_input(format!("{} is given twice", field.key())));
+        }
+
+        field.set(metadata, field.parse_value(value)?);
+        given.push(field.name());
+    }
+
+    Ok(given)
+}
+
 fn decode<'a>(
     fields: impl Iterator<Item = &'a Field>,
     target: Target,
@@ -687,7 +710,7 @@ fn parse_target(value: &Value) -> Option<Option<String>> {
     }
 }
 
-fn normalize(s: &str) -> String {
+pub(crate) fn normalize(s: &str) -> String {
     s.chars()
         .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_lowercase())

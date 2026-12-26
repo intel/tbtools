@@ -21,6 +21,7 @@ pub mod kmsg;
 pub mod margining;
 pub mod monitor;
 pub mod operation;
+pub mod router;
 pub mod sideband;
 pub mod state;
 pub mod stream;

@@ -7,15 +7,13 @@
 use super::{Entry, Registers, is_usb4, registers::is_behind};
 use crate::{
     ConfigSpace, Device, Pdf,
-    debugfs::{BitField, DATA_DIR},
-    sideband::extract_bits,
+    operation::Field,
+    router::{self, DataType, Operation},
 };
 use nix::sys::time::{TimeVal, TimeValLike};
-use serde_json::Value;
 use std::{
     collections::HashMap,
     fmt::{self, Display},
-    sync::LazyLock,
 };
 
 // Router config space registers.
@@ -37,133 +35,14 @@ const PENDING_TIMEOUT_US: i64 = 400_000;
 
 const CAPS_PER_DWORD: usize = 16;
 
-static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
-    let contents = DATA_DIR
-        .get_file("router_operations.json")
-        .and_then(|f| f.contents_utf8())
-        .unwrap();
-    serde_json::from_str::<Value>(contents)
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|value| Operation::parse(value).expect("invalid router operation"))
-        .collect()
-});
-
-struct Field {
-    bits: BitField,
-    is_hex: bool,
-}
-
-impl Field {
-    fn parse(value: &Value) -> Option<Self> {
-        Some(Self {
-            bits: BitField::parse_one(value)?,
-            is_hex: value.get("hex").and_then(Value::as_bool) == Some(true),
-        })
-    }
-
-    fn decode(&self, dwords: &[u32]) -> RouterOperationField {
-        let bytes: Vec<_> = dwords.iter().flat_map(|d| d.to_le_bytes()).collect();
-        let value = extract_bits(&bytes, self.bits.range());
-
-        RouterOperationField {
-            name: self.bits.name().to_string(),
-            value: if self.is_hex {
-                format!("{value:#x}")
-            } else {
-                value.to_string()
-            },
-            value_name: u32::try_from(value)
-                .ok()
-                .and_then(|value| self.bits.value_name(value))
-                .map(String::from),
-        }
-    }
-}
-
-struct Status {
-    name: String,
-    /// Not an error even if it is not zero.
-    is_expected: bool,
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum DataType {
-    Dwords,
-    Capabilities,
-    Buffers,
-}
-
-/// Description of an operation in the USB4 spec.
-struct Operation {
-    name: String,
-    opcode: u16,
-    metadata: Vec<Field>,
-    completion_metadata: Option<Vec<Field>>,
-    completion_data: Option<Vec<Field>>,
-    data_type: Option<DataType>,
-    statuses: HashMap<u8, Status>,
-}
-
 impl Operation {
-    fn parse(value: &Value) -> Option<Self> {
-        let fields = |key| match value.get(key) {
-            None => Some(None),
-            Some(fields) => fields
-                .as_array()?
-                .iter()
-                .map(Field::parse)
-                .collect::<Option<Vec<_>>>()
-                .map(Some),
-        };
-        let statuses = value
-            .get("status")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|status| {
-                Some((
-                    status.get("value")?.as_u64()?.try_into().ok()?,
-                    Status {
-                        name: status.get("name")?.as_str()?.to_string(),
-                        is_expected: status.get("expected").and_then(Value::as_bool) == Some(true),
-                    },
-                ))
-            })
-            .collect::<Option<_>>()?;
-
-        Some(Self {
-            name: value.get("name")?.as_str()?.to_string(),
-            opcode: value.get("opcode")?.as_u64()?.try_into().ok()?,
-            metadata: fields("metadata")?.unwrap_or_default(),
-            completion_metadata: fields("completion_metadata")?,
-            completion_data: fields("completion_data")?,
-            data_type: match value.get("completion_data_type") {
-                None => None,
-                Some(data_type) => Some(match data_type.as_str()? {
-                    "dwords" => DataType::Dwords,
-                    "capabilities" => DataType::Capabilities,
-                    "buffers" => DataType::Buffers,
-                    _ => return None,
-                }),
-            },
-            statuses,
-        })
-    }
-
-    fn find(opcode: u16) -> Option<&'static Self> {
-        OPERATIONS.iter().find(|o| o.opcode == opcode)
-    }
-
     fn has_completion_data(&self) -> bool {
         self.completion_data.is_some() || self.data_type.is_some()
     }
 
     /// The driver reads the metadata back if it passed it to the operation.
     fn has_completion_metadata(&self) -> bool {
-        self.completion_metadata.is_some() || !self.metadata.is_empty()
+        self.completion_metadata.is_some() || !self.metadata().is_empty()
     }
 }
 
@@ -215,7 +94,7 @@ impl RouterOperation {
 
     /// Returns name of the operation if it is in the USB4 spec.
     pub fn name(&self) -> Option<&str> {
-        Operation::find(self.opcode).map(|o| o.name.as_str())
+        Operation::find_by_opcode(self.opcode).map(Operation::name)
     }
 
     /// Returns metadata that was written for the operation.
@@ -268,12 +147,12 @@ impl RouterOperation {
 
     /// Describes the operation in a form that can be shown to the user.
     pub fn describe(&self) -> RouterOperationDescription {
-        let operation = Operation::find(self.opcode);
+        let operation = Operation::find_by_opcode(self.opcode);
         let parameters = match (operation, self.metadata) {
             // It is supposed to be zero if the operation does not use it.
-            (Some(operation), Some(0)) if operation.metadata.is_empty() => Vec::new(),
-            (Some(operation), Some(metadata)) if !operation.metadata.is_empty() => {
-                decode(&operation.metadata, &[metadata])
+            (Some(operation), Some(0)) if operation.metadata().is_empty() => Vec::new(),
+            (Some(operation), Some(metadata)) if !operation.metadata().is_empty() => {
+                decode(operation.metadata(), &[metadata])
             }
             (_, Some(metadata)) => vec![raw_field("Metadata", metadata)],
             (_, None) => Vec::new(),
@@ -289,7 +168,7 @@ impl RouterOperation {
         RouterOperationDescription {
             operation: operation.map_or_else(
                 || format!("Router Operation {:#x}", self.opcode),
-                |o| o.name.clone(),
+                |o| o.name().to_string(),
             ),
             parameters,
             result,
@@ -301,14 +180,13 @@ impl RouterOperation {
     fn describe_status(&self, operation: Option<&Operation>) -> (String, bool) {
         let (result, is_problem) = match self.status {
             RouterOperationStatus::Completed(value) => {
-                let status = operation.and_then(|o| o.statuses.get(&value));
-                let result = match (status, value) {
-                    (Some(status), _) => status.name.clone(),
-                    (None, 0) => String::from("completed"),
-                    (None, 1) => String::from("failed"),
-                    (None, value) => format!("failed with status {value:#x}"),
-                };
-                (result, value != 0 && !status.is_some_and(|s| s.is_expected))
+                let is_expected = operation
+                    .and_then(|o| o.status(value))
+                    .is_some_and(|s| s.is_expected);
+                (
+                    router::status_name(self.opcode, value),
+                    value != 0 && !is_expected,
+                )
             }
             RouterOperationStatus::NotSupported => (String::from("is not supported"), false),
             RouterOperationStatus::TimedOut => {
@@ -383,7 +261,18 @@ fn decode<'a>(
     fields: impl IntoIterator<Item = &'a Field>,
     dwords: &[u32],
 ) -> Vec<RouterOperationField> {
-    fields.into_iter().map(|f| f.decode(dwords)).collect()
+    router::decode(fields, dwords)
+        .into_iter()
+        .map(|(field, value)| RouterOperationField {
+            name: field.name().to_string(),
+            value: if field.is_hex() {
+                format!("{value:#x}")
+            } else {
+                value.to_string()
+            },
+            value_name: field.value_name(value).map(String::from),
+        })
+        .collect()
 }
 
 fn raw_field(name: &str, value: u32) -> RouterOperationField {
@@ -421,11 +310,10 @@ fn describe_capability(cap: usize, data: &[u32]) -> Option<RouterOperationField>
     const GET_CAPABILITIES: u16 = 0x31;
 
     let bits = data.get(cap / CAPS_PER_DWORD)? >> (2 * (cap % CAPS_PER_DWORD)) & 3;
-    let name = Operation::find(GET_CAPABILITIES)?
-        .metadata
+    let name = Operation::find_by_opcode(GET_CAPABILITIES)?
+        .metadata()
         .first()?
-        .bits
-        .value_name(cap as u32)
+        .value_name(cap as u64)
         .map_or_else(|| format!("Capability {cap}"), String::from);
 
     Some(RouterOperationField {
@@ -530,7 +418,7 @@ impl Pending {
             return is_read;
         }
 
-        match Operation::find(self.operation.opcode) {
+        match Operation::find_by_opcode(self.operation.opcode) {
             Some(o) if o.has_completion_data() => !self.operation.completion_data.is_empty(),
             Some(o) if o.has_completion_metadata() => self.operation.completion_metadata.is_some(),
             Some(_) => is_read,
@@ -844,31 +732,6 @@ mod test {
                 None => format!("{} {}", f.name, f.value),
             })
             .collect()
-    }
-
-    #[test]
-    fn operations_match_registers() {
-        let registers: Value = serde_json::from_str(
-            DATA_DIR
-                .get_file("registers.json")
-                .unwrap()
-                .contents_utf8()
-                .unwrap(),
-        )
-        .unwrap();
-        let register = registers["router"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["name"] == "ROUTER_CS_26")
-            .unwrap();
-        let opcodes = BitField::parse(register).unwrap();
-        let opcodes = opcodes[0].value_names().unwrap();
-
-        assert_eq!(opcodes.len(), OPERATIONS.len());
-        for operation in OPERATIONS.iter() {
-            assert_eq!(opcodes[&operation.opcode.into()], operation.name);
-        }
     }
 
     #[test]
