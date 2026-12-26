@@ -423,11 +423,11 @@ impl<'a> DromEntry<'a> {
                 }
 
                 DROM_KIND_UTF16_VENDOR_NAME => {
-                    Self::Utf16VendorName(util::bytes_to_utf16_ascii(&bytes[2..]))
+                    Self::Utf16VendorName(util::bytes_to_utf16_ascii(&bytes[4..]))
                 }
 
                 DROM_KIND_UTF16_MODEL_NAME => {
-                    Self::Utf16ModelName(util::bytes_to_utf16_ascii(&bytes[2..]))
+                    Self::Utf16ModelName(util::bytes_to_utf16_ascii(&bytes[4..]))
                 }
 
                 DROM_KIND_SINGLE_DATA_PATH => match bytes[2] & 0x3 {
@@ -438,7 +438,7 @@ impl<'a> DromEntry<'a> {
 
                 DROM_KIND_DPTX_RANKING => {
                     let mut records = Vec::new();
-                    let adapter_num = bytes[2] & 0x1f;
+                    let adapter_num = bytes[2] & DROM_AN_MASK;
                     let nrr = bytes[3] & 0xf;
                     let end: usize = (5 + nrr).into();
 
@@ -461,12 +461,12 @@ impl<'a> DromEntry<'a> {
                         nrr,
                         mh,
                         preferred_order: (bytes[3] >> 5) & 0x7,
-                        mu: if mh { bytes[4] & 0x1f } else { 0 },
+                        mu: if mh { bytes[4] & DROM_AN_MASK } else { 0 },
                         records,
                     }
                 }
 
-                DROM_KIND_EMBEDDED_LINK => Self::EmbeddedLink(bytes[2] & 0x1f),
+                DROM_KIND_EMBEDDED_LINK => Self::EmbeddedLink(bytes[2] & DROM_AN_MASK),
 
                 _ => Self::Generic {
                     length,
@@ -773,6 +773,41 @@ mod test {
         assert_eq!(
             DromEntry::parse(&[0x3, 0xe, 0x1], &[]),
             DromEntry::SingleDataPath(SingleDataPathPreference::Usb3GenTTunneling)
+        );
+    }
+
+    #[test]
+    fn parse_embedded_link() {
+        assert_eq!(
+            DromEntry::parse(&[0x3, 0x10, 0x21], &[]),
+            DromEntry::EmbeddedLink(33)
+        );
+    }
+
+    #[test]
+    fn parse_dptx_ranking() {
+        assert_eq!(
+            DromEntry::parse(&[0x6, 0xf, 0x21, 0x31, 0x22, 0x41], &[]),
+            DromEntry::DptxRanking {
+                adapter_num: 33,
+                nrr: 1,
+                mh: true,
+                preferred_order: 1,
+                mu: 34,
+                records: vec![DptxRank {
+                    rank_type: RankType::Performance,
+                    rank: 2,
+                }],
+            }
+        );
+    }
+
+    #[test]
+    fn parse_utf16_name() {
+        // Language ID is not part of the name.
+        assert_eq!(
+            DromEntry::parse(&[0x8, 0xd, 0x41, 0x0, 0x54, 0x0, 0x42, 0x0], &[]),
+            DromEntry::Utf16ModelName(String::from("TB"))
         );
     }
 
