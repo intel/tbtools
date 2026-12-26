@@ -27,7 +27,7 @@ PYTHON_BUILD_DIR = target/$(if $(CARGO_BUILD_TARGET),$(CARGO_BUILD_TARGET)/)$(if
 TOOLS = tbadapters tbauth tbdump tbget tblist tbmargin tbmonitor tbsb tbset tbstream tbtunnels tbtrace
 SCRIPTS = ber-test.sh tb-bandwidth.sh tx-compliance.sh
 # These need the Python module
-PYTHON_SCRIPTS = nvm-version.py pcie-downstream-mapping.py reset-port.py
+PYTHON_SCRIPTS = dp-tunnel-status.py nvm-version.py pcie-downstream-mapping.py reset-port.py
 
 build:
 	$(CARGO) build $(CFLAGS)
