@@ -37,6 +37,7 @@ use crate::{
     debugfs::{Adapter, Type},
     genmask_t, util,
 };
+use serde::{Serialize, Serializer};
 use std::{
     ffi::CStr,
     io::{Error, ErrorKind, Result},
@@ -85,7 +86,7 @@ const DROM_TMU_RATE_HIFI: u8 = 0x1;
 const DROM_TMU_MODE_LOWRES: u8 = 0x2;
 
 /// Possible modes of [`Tmu`](DromEntry::Tmu) generic entry.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum TmuMode {
     Unknown = -1,
     /// Preferred TMU mode is Off.
@@ -97,7 +98,7 @@ pub enum TmuMode {
 }
 
 /// Possible rates of [`Tmu`](DromEntry::Tmu) generic entry.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum TmuRate {
     Unknown,
     /// Preferred TMU refresh rate is HiFi.
@@ -109,7 +110,7 @@ pub enum TmuRate {
 /// USB Port Mapping generic entry.
 ///
 /// Required for USB4 hubs and standalone add-in-card USB4 hosts.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Usb3PortMap {
     /// Downstream USB 3 port number of the internal SuperSpeed Plus host or hub.
     pub usb3_port_num: u8,
@@ -128,7 +129,7 @@ pub struct Usb3PortMap {
 }
 
 /// Value containing the preferred single data path to be established.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum SingleDataPathPreference {
     /// PCIe tunneling is preferred.
     PcieTunneling,
@@ -138,7 +139,7 @@ pub enum SingleDataPathPreference {
 }
 
 /// Specified the record rank type.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum RankType {
     /// Power rank type.
     Power,
@@ -148,7 +149,7 @@ pub enum RankType {
 }
 
 /// Single ranking record.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DptxRank {
     /// Type of the record.
     pub rank_type: RankType,
@@ -156,8 +157,15 @@ pub struct DptxRank {
     pub rank: u8,
 }
 
+fn serialize_bcd<S>(version: &Version, serializer: S) -> std::result::Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.collect_str(&format_args!("{:x}.{:x}", version.major, version.minor))
+}
+
 /// All known entry types.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum DromEntry<'a> {
     /// Entry is not known, or it is not valid.
     Unknown(&'a [u8]),
@@ -230,12 +238,14 @@ pub enum DromEntry<'a> {
     /// USB4 product descriptor generic entry.
     ProductDescriptor {
         /// USB4 specification number.
+        #[serde(serialize_with = "serialize_bcd")]
         usb4_version: Version,
         /// Product Vendor ID (VID)
         vendor: u16,
         /// Product ID (PID)
         product: u16,
         /// Product firmwware version.
+        #[serde(serialize_with = "serialize_bcd")]
         fw_version: Version,
         /// Product Test ID (TID).
         test_id: u32,

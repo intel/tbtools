@@ -32,6 +32,7 @@ use crate::{
     Device,
     debugfs::{self, Adapter, BitFields, PathEntry},
 };
+use serde::Serialize;
 use std::{
     fmt::{self, Display},
     io::{Error, ErrorKind, Result},
@@ -80,7 +81,7 @@ pub enum Direction {
 /// Protocol specific details of a tunnel.
 ///
 /// All bandwidths are in Mb/s.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum Details {
     /// USB 3.x GenX tunnel.
     Usb3 {
