@@ -117,8 +117,9 @@ fn color_type_name(type_name: &str) -> String {
 }
 
 fn dump_change_event(change_event: &ChangeEvent) {
-    let re: LazyCell<Regex> =
-        LazyCell::new(|| Regex::new(r"^(?:(\d+):(\d+) <-> (\d+):(\d+)\s*)?\((.+)\)").unwrap());
+    let re: LazyCell<Regex> = LazyCell::new(|| {
+        Regex::new(r"^(?:([[:xdigit:]]+):(\d+) <-> ([[:xdigit:]]+):(\d+)\s*)?\((.+)\)").unwrap()
+    });
     let bold: Option<Style> = if io::stdout().is_terminal() {
         Some(Style::new().bold())
     } else {

@@ -26,10 +26,11 @@ static NVM_VERSION_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([[:xdigit:]]+)\.([[:xdigit:]]+)").unwrap());
 static DOMAIN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^domain(\d+)").unwrap());
 static RETIMER_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\d+)-(\d+):(\d+).(\d+)").unwrap());
-static ROUTER_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+)-(\d+)").unwrap());
+    LazyLock::new(|| Regex::new(r"^(\d+)-([[:xdigit:]]+):(\d+)\.(\d+)").unwrap());
+static ROUTER_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\d+)-([[:xdigit:]]+)").unwrap());
 pub(crate) static SERVICE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\d+)-(\d+)\.(\d+)").unwrap());
+    LazyLock::new(|| Regex::new(r"^(\d+)-([[:xdigit:]]+)\.(\d+)").unwrap());
 static SPEED_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+).0 Gb/s").unwrap());
 
 /// Describes type of the device.
@@ -1019,4 +1020,26 @@ pub fn authorize_device(device: &mut Device, authorized: u32) -> io::Result<()> 
         }
     }
     device.authorize(authorized)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    fn captures<'a>(re: &Regex, name: &'a str) -> Vec<&'a str> {
+        let caps = re.captures(name).unwrap();
+        caps.iter().skip(1).map(|c| c.unwrap().as_str()).collect()
+    }
+
+    #[test]
+    fn kernel_names() {
+        // Route is hexadecimal, everything else is decimal.
+        assert_eq!(captures(&ROUTER_RE, "0-0"), ["0", "0"]);
+        assert_eq!(captures(&ROUTER_RE, "0-d"), ["0", "d"]);
+        assert_eq!(captures(&ROUTER_RE, "10-70d"), ["10", "70d"]);
+        assert_eq!(captures(&RETIMER_RE, "0-70d:11.1"), ["0", "70d", "11", "1"]);
+        assert_eq!(captures(&SERVICE_RE, "1-b.10"), ["1", "b", "10"]);
+        assert!(!SERVICE_RE.is_match("0-70d:11.1"));
+        assert!(!RETIMER_RE.is_match("0-70d"));
+    }
 }
