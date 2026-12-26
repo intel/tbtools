@@ -1787,9 +1787,9 @@ impl Adapter {
     /// Reads path config spaces if not read already.
     ///
     /// If they are already read this does nothing. You can force re-read by calling
-    /// [`read_paths()`](Self::read_paths).
+    /// [`read_paths()`](Self::read_paths). Inactive adapters do not have any so they are skipped.
     pub fn read_paths_cached(&mut self) -> Result<()> {
-        if self.path_regs.is_none() {
+        if self.is_valid() && self.path_regs.is_none() {
             return self.read_paths();
         }
         Ok(())
@@ -1852,9 +1852,9 @@ impl Adapter {
     /// Reads counters if they are not read already.
     ///
     /// If they are already read this does nothing. You can force re-read by calling
-    /// [`read_counters()`](Self::read_counters).
+    /// [`read_counters()`](Self::read_counters). Inactive adapters do not have any so they are skipped.
     pub fn read_counters_cached(&mut self) -> Result<()> {
-        if self.counter_regs.is_none() {
+        if self.is_valid() && self.counter_regs.is_none() {
             return self.read_counters();
         }
         Ok(())
