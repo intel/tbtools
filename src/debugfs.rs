@@ -13,7 +13,7 @@
 //! written to.
 
 use crate::{
-    device::{Address, ConfigSpace, Device},
+    device::{Address, ConfigSpace, Device, saved_error},
     drom::Drom,
     genmask_t,
     sideband::Sideband,
@@ -709,6 +709,37 @@ impl Register {
         register.metadata.is_some().then_some(register)
     }
 
+    /// Returns register without metadata, except for the `name` if given.
+    ///
+    /// The metadata is filled in when the register is added to the device or adapter. The `name` is
+    /// used only if we don't know the register.
+    pub(crate) fn from_saved(
+        offset: u16,
+        relative_offset: u16,
+        cap_id: u16,
+        vs_cap_id: u16,
+        value: u32,
+        name: Option<String>,
+    ) -> Self {
+        Self {
+            offset,
+            relative_offset,
+            cap_id,
+            vs_cap_id,
+            value,
+            changed: false,
+            metadata: name.map(|name| Metadata {
+                cap_id: None,
+                vs_cap_id: None,
+                vendor_id: None,
+                adapter_types: None,
+                name,
+                fields: None,
+                access: AccessMask::default(),
+            }),
+        }
+    }
+
     fn parse_debugfs(regs: &str) -> Option<Self> {
         if regs.starts_with('#') {
             return None;
@@ -1115,8 +1146,26 @@ impl Adapter {
         }
     }
 
-    fn debugfs_path(&self) -> Option<&PathBuf> {
-        self.debugfs_path.as_ref()
+    // Returns `None` if the adapter is saved.
+    fn port_path(&self) -> Option<PathBuf> {
+        Some(
+            self.debugfs_path
+                .as_ref()?
+                .join(format!("port{}", self.adapter)),
+        )
+    }
+
+    pub(crate) fn set_saved(&mut self) {
+        self.debugfs_path = None;
+    }
+
+    fn check_saved(&self, has_regs: bool) -> Result<()> {
+        // The lane 1 adapters may not have these, see below.
+        if has_regs || self.is_lane1() {
+            Ok(())
+        } else {
+            Err(not_accessible())
+        }
     }
 
     fn parse_state(&self) -> State {
@@ -1409,16 +1458,22 @@ impl Adapter {
     ///
     /// Must be called before accessing any other register space.
     pub fn read_registers(&mut self) -> Result<()> {
-        let mut path_buf = self.debugfs_path().unwrap().clone();
-        path_buf.push(format!("port{}", self.adapter()));
+        let Some(mut path_buf) = self.port_path() else {
+            // Not all of them have registers, the same as below.
+            return Ok(());
+        };
         path_buf.push(DEBUGFS_REGS);
 
-        let mut regs = match read(&path_buf, None, None) {
+        let regs = match read(&path_buf, None, None) {
             Ok(regs) => regs,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
             Err(err) => return Err(err),
         };
 
+        self.set_registers(regs)
+    }
+
+    pub(crate) fn set_registers(&mut self, mut regs: Vec<Register>) -> Result<()> {
         // Figure out the type of the adapter from the registers now.
         self.kind = Self::parse_kind(&regs)?;
 
@@ -1491,38 +1546,38 @@ impl Adapter {
     ///
     /// This must be called before accessing path config space registers.
     pub fn read_paths(&mut self) -> Result<()> {
-        let mut path_buf = self.debugfs_path().unwrap().clone();
-        path_buf.push(format!("port{}", self.adapter()));
+        let Some(mut path_buf) = self.port_path() else {
+            return self.check_saved(self.path_regs.is_some());
+        };
         path_buf.push(DEBUGFS_PATH);
 
-        self.path_regs = match read(&path_buf, None, None) {
-            Ok(path_regs) => Some(path_regs),
+        let path_regs = match read(&path_buf, None, None) {
+            Ok(path_regs) => path_regs,
             // Lane 1 adapter path config space is not accessible in USB4 v2 devices so this is
             // fine, just return empty paths.
             Err(_) if self.is_lane1() => return Ok(()),
             Err(err) => return Err(err),
         };
 
-        // Pull in metadata.
-        let kind = self.kind();
+        self.set_path_registers(path_regs);
 
-        if let Some(path_regs) = &mut self.path_regs {
-            for reg in path_regs.iter_mut() {
-                let metadata =
-                    Metadata::with_adapter_type_and_offset("path", kind, reg.relative_offset);
-                if let Some(metadata) = metadata {
-                    reg.set_metadata(metadata);
-                }
+        Ok(())
+    }
+
+    pub(crate) fn set_path_registers(&mut self, mut path_regs: Vec<Register>) {
+        // Pull in metadata.
+        for reg in &mut path_regs {
+            let metadata =
+                Metadata::with_adapter_type_and_offset("path", self.kind(), reg.relative_offset);
+            if let Some(metadata) = metadata {
+                reg.set_metadata(metadata);
             }
         }
 
         if let Some(in_min_hop) = self.min_hop() {
             let mut paths = Vec::new();
 
-            for p in self
-                .path_regs
-                .as_ref()
-                .unwrap()
+            for p in path_regs
                 .iter()
                 .filter(|p| p.offset >= (in_min_hop * 2) && p.offset % 2 == 0)
             {
@@ -1540,7 +1595,7 @@ impl Adapter {
             }
         }
 
-        Ok(())
+        self.path_regs = Some(path_regs);
     }
 
     /// Reads path config spaces if not read already.
@@ -1588,8 +1643,9 @@ impl Adapter {
     ///
     /// Must be called before accessing adapter counter registers.
     pub fn read_counters(&mut self) -> Result<()> {
-        let mut path_buf = self.debugfs_path().unwrap().clone();
-        path_buf.push(format!("port{}", self.adapter()));
+        let Some(mut path_buf) = self.port_path() else {
+            return self.check_saved(self.counter_regs.is_some());
+        };
         path_buf.push(DEBUGFS_COUNTERS);
 
         self.counter_regs = match read(&path_buf, None, None) {
@@ -1601,6 +1657,10 @@ impl Adapter {
         };
 
         Ok(())
+    }
+
+    pub(crate) fn set_counter_registers(&mut self, counter_regs: Vec<Register>) {
+        self.counter_regs = Some(counter_regs);
     }
 
     /// Reads counters if they are not read already.
@@ -1637,8 +1697,7 @@ impl Adapter {
 
     /// Clears all counters. This takes effect immediately.
     pub fn clear_counters(&mut self) -> Result<()> {
-        let mut path_buf = self.debugfs_path().unwrap().clone();
-        path_buf.push(format!("port{}", self.adapter()));
+        let mut path_buf = self.port_path().ok_or_else(saved_error)?;
         path_buf.push(DEBUGFS_COUNTERS);
 
         let file = OpenOptions::new().write(true).open(path_buf)?;
@@ -1654,11 +1713,8 @@ impl Adapter {
     ///
     /// Only the lane 0 adapters of USB4 ports have sideband registers.
     pub fn has_sideband(&self) -> bool {
-        self.debugfs_path().is_some_and(|path| {
-            path.join(format!("port{}", self.adapter))
-                .join("sb_regs")
-                .exists()
-        })
+        self.port_path()
+            .is_some_and(|path| path.join("sb_regs").exists())
     }
 
     /// Reads the sideband registers of the USB4 port.
@@ -1667,6 +1723,7 @@ impl Adapter {
     /// [`write_changed()`](Self::write_changed) does not write them, use the returned [`Sideband`]
     /// instead.
     pub fn sideband(&self) -> Result<Sideband> {
+        self.port_path().ok_or_else(saved_error)?;
         Sideband::new(&Address::Adapter {
             domain: self.domain as u8,
             route: self.route,
@@ -1678,6 +1735,7 @@ impl Adapter {
     ///
     /// This must be lane 0 adapter of a USB4 port. See also [`sideband()`](Self::sideband).
     pub fn retimer_sideband(&self, index: u8) -> Result<Sideband> {
+        self.port_path().ok_or_else(saved_error)?;
         Sideband::new(&Address::Retimer {
             domain: self.domain as u8,
             route: self.route,
@@ -1691,8 +1749,7 @@ impl Adapter {
     /// [`read_paths()`](Self::read_paths()) and [`read_counters()`](Self::read_counters()) to
     /// re-read registers from the hardware.
     pub fn write_changed(&mut self) -> Result<()> {
-        let mut path_buf = self.debugfs_path().unwrap().clone();
-        path_buf.push(format!("port{}", self.adapter()));
+        let mut path_buf = self.port_path().ok_or_else(saved_error)?;
 
         if let Some(regs) = &self.regs {
             path_buf.push(DEBUGFS_REGS);
@@ -1726,7 +1783,8 @@ impl Device {
 
     /// Return `true` if device registers are writable.
     pub fn registers_writable(&self) -> bool {
-        if let Ok(path_buf) = router_path_buf(self)
+        if !self.is_saved()
+            && let Ok(path_buf) = router_path_buf(self)
             && let Ok(file) = File::open(path_buf)
             && let Ok(metadata) = file.metadata()
         {
@@ -1778,8 +1836,14 @@ impl Device {
 
     /// Read registers from hardware.
     pub fn read_registers(&mut self) -> Result<()> {
-        let mut regs = read(&router_path_buf(self)?, None, None)?;
+        if self.is_saved() {
+            return self.regs.as_ref().map(|_| ()).ok_or_else(not_accessible);
+        }
 
+        self.set_registers(read(&router_path_buf(self)?, None, None)?)
+    }
+
+    pub(crate) fn set_registers(&mut self, mut regs: Vec<Register>) -> Result<()> {
         // Pull in metadata.
         for reg in &mut regs {
             if let Some(metadata) = Metadata::with_router_offset(reg.relative_offset) {
@@ -1906,6 +1970,14 @@ impl Device {
             return Err(Error::new(ErrorKind::InvalidData, "router expected"));
         }
 
+        if self.is_saved() {
+            return self
+                .adapters
+                .as_ref()
+                .map(|_| ())
+                .ok_or_else(not_accessible);
+        }
+
         // Need to call this in order to figure out max adapter and upstream adapter.
         self.read_registers_cached()?;
 
@@ -1972,6 +2044,10 @@ impl Device {
     /// After this is called it is recommended to call
     /// [`read_registers()`](Self::read_registers()) to refresh the registers from the hardware.
     pub fn write_changed(&mut self) -> Result<()> {
+        if self.is_saved() {
+            return Err(saved_error());
+        }
+
         if let Some(regs) = &self.regs {
             write_changed(&router_path_buf(self)?, regs)?;
         }
@@ -1984,6 +2060,14 @@ impl Device {
     /// This requires that the kernel supports exposing DROM contents via debugfs which was added
     /// only recently.
     pub fn read_drom(&mut self) -> Result<()> {
+        if self.is_saved() {
+            return self
+                .drom
+                .as_ref()
+                .map(|_| ())
+                .ok_or_else(|| Error::from(ErrorKind::NotFound));
+        }
+
         self.read_adapters()?;
 
         let mut path_buf = path_buf()?;

@@ -3,7 +3,7 @@
 // Copyright (C) 2023, Intel Corporation
 // Author: Mika Westerberg <mika.westerberg@linux.intel.com>
 
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use std::{
     cmp::Ordering,
     ffi::OsStr,
@@ -86,7 +86,8 @@ impl Display for Kind {
 /// There is more information about these in the kernel [Thunderbolt/USB4 documentation].
 ///
 /// [Thunderbolt/USB4 documentation]: https://docs.kernel.org/admin-guide/thunderbolt.html#security-levels-and-how-to-use-them
-#[derive(Clone, Debug, Eq, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SecurityLevel {
     /// PCIe tunnel is created automatically.
     None,
@@ -134,7 +135,8 @@ impl Display for SecurityLevel {
 }
 
 /// Mode of the link between two routers or hosts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum LinkMode {
     /// USB4 link.
     Usb4,
@@ -153,7 +155,7 @@ impl Display for LinkMode {
 }
 
 /// Encodes hardware and firmware version numbers.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Version {
     pub major: u8,
     pub minor: u8,
@@ -194,14 +196,27 @@ pub struct Device {
     protocol_revision: Option<u32>,
     protocol_settings: Option<u32>,
     syspath: PathBuf,
+    saved: bool,
+    // Only used if the device is saved.
+    link_mode: Option<LinkMode>,
 
     pub(crate) regs: Option<Vec<Register>>,
     pub(crate) adapters: Option<Vec<Adapter>>,
     pub(crate) drom: Option<Drom>,
 }
 
+pub(crate) fn saved_error() -> Error {
+    Error::new(
+        ErrorKind::Unsupported,
+        "saved devices do not have access to the hardware",
+    )
+}
+
 impl Device {
     pub(crate) fn udev(&self) -> io::Result<udev::Device> {
+        if self.saved {
+            return Err(saved_error());
+        }
         udev::Device::from_syspath(&self.syspath)
     }
 
@@ -284,6 +299,19 @@ impl Device {
     /// Returns `true` if the device is service.
     pub fn is_service(&self) -> bool {
         self.kind == Kind::Service
+    }
+
+    /// Returns `true` if this is part of a saved [`State`](crate::state::State).
+    ///
+    /// These have only what was saved. The hardware is never accessed through them, even if they
+    /// were captured on this same system.
+    pub fn is_saved(&self) -> bool {
+        self.saved
+    }
+
+    pub(crate) fn set_saved(&mut self, link_mode: Option<LinkMode>) {
+        self.saved = true;
+        self.link_mode = link_mode;
     }
 
     /// Returns the domain this device belongs to
@@ -371,9 +399,14 @@ impl Device {
 
     /// Returns mode of the link towards the parent router.
     ///
-    /// This is read from the kernel each time. Returns `None` if this is not a device router or
-    /// XDomain, or if the parent is not a USB4 router.
+    /// This is read from the kernel each time, unless the device is [saved](Self::is_saved).
+    /// Returns `None` if this is not a device router or XDomain, or if the parent is not a USB4
+    /// router.
     pub fn link_mode(&self) -> Option<LinkMode> {
+        if self.saved {
+            return self.link_mode;
+        }
+
         if !self.is_device_router() && !self.is_xdomain() {
             return None;
         }
@@ -513,7 +546,7 @@ impl Device {
     // The device really has this many fields so the constructor needs all these parameters. For
     // this reason we disable the lint warning here. We may change this in the future.
     #[allow(clippy::too_many_arguments)]
-    fn new(
+    pub(crate) fn new(
         kernel_name: String,
         kind: Kind,
         domain: u32,
@@ -574,6 +607,8 @@ impl Device {
             protocol_revision,
             protocol_settings,
             syspath,
+            saved: false,
+            link_mode: None,
             regs: None,
             adapters: None,
             drom: None,

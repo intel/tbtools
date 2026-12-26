@@ -1,0 +1,720 @@
+// Thunderbolt/USB4 debug tools
+//
+// Copyright (C) 2026, Intel Corporation
+// Author: Mika Westerberg <westeri@kernel.org>
+
+//! State of all the devices saved in a file.
+//!
+//! The state can be captured on one system and then looked at on another one, that does not need to
+//! have the hardware. The devices of a saved state work the same way as the ones returned by
+//! [`find_devices()`](crate::find_devices), except that they are never read from or written to the
+//! hardware.
+//!
+//! The file is JSON so that it can be used outside of this library too. Each register has the raw
+//! value but also the name and the fields if they are known. When the file is read back only the raw
+//! values are used, and the fields come from the register descriptions of this library. Registers
+//! that could not be read are left out.
+//!
+//! The challenge keys of the routers are never saved. The file still has information that identifies
+//! the devices, such as their UUIDs.
+//!
+//! # Examples
+//! Save the state of the current system.
+//! ```no_run
+//! # use std::{fs::File, io};
+//! use tbtools::state::State;
+//!
+//! # fn main() -> io::Result<()> {
+//! State::capture()?.write(File::create("state.json")?)?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! List all the PCIe adapters that have their path enabled.
+//! ```no_run
+//! # use std::{io, path::Path};
+//! use tbtools::{debugfs::BitFields, state::State};
+//!
+//! # fn main() -> io::Result<()> {
+//! let state = State::read(Path::new("state.json"))?;
+//!
+//! for device in state.devices() {
+//!     for adapter in device.adapters().into_iter().flatten() {
+//!         if let Some(reg) = adapter.register_by_name("ADP_PCIE_CS_0")
+//!             && reg.flag("PE")
+//!         {
+//!             println!("{} adapter {}", device.kernel_name(), adapter.adapter());
+//!         }
+//!     }
+//! }
+//! # Ok(())
+//! # }
+//! ```
+
+use crate::{
+    debugfs::{self, Adapter, BitFields, Name, Register, Type},
+    device::{Device, Kind, LinkMode, SecurityLevel, Version, find_devices},
+    drom::Drom,
+};
+use serde::{Deserialize, Serialize, Serializer};
+use std::{
+    fs,
+    io::{BufWriter, Error, ErrorKind, Result, Write},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+// Increase this only if the older versions cannot read the file anymore. Adding new fields is fine.
+const FORMAT: u32 = 1;
+
+#[derive(Deserialize)]
+struct Header {
+    format: u32,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedState {
+    format: u32,
+    tbtools: String,
+    kernel: String,
+    time: i64,
+    errors: Vec<String>,
+    devices: Vec<SavedDevice>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedDevice {
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    path: PathBuf,
+    domain: u32,
+    route: u64,
+    adapter: u8,
+    index: u8,
+    vendor: u16,
+    device: u16,
+    vendor_name: Option<String>,
+    device_name: Option<String>,
+    unique_id: Option<String>,
+    authorized: Option<bool>,
+    generation: Option<u8>,
+    usb4_version: Option<Version>,
+    nvm_version: Option<Version>,
+    security: Option<SecurityLevel>,
+    iommu_dma_protection: Option<bool>,
+    deauthorization: Option<bool>,
+    link_mode: Option<LinkMode>,
+    rx_speed: Option<u32>,
+    rx_lanes: Option<u32>,
+    tx_speed: Option<u32>,
+    tx_lanes: Option<u32>,
+    service_key: Option<String>,
+    protocol_id: Option<u32>,
+    protocol_version: Option<u32>,
+    protocol_revision: Option<u32>,
+    protocol_settings: Option<u32>,
+    registers: Option<Vec<SavedRegister>>,
+    adapters: Option<Vec<SavedAdapter>>,
+    /// Hexadecimal string.
+    drom: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedAdapter {
+    adapter: u8,
+    /// Only for the other users, we get this from the registers.
+    #[serde(rename = "type", skip_deserializing)]
+    kind: String,
+    registers: Option<Vec<SavedRegister>>,
+    paths: Option<Vec<SavedRegister>>,
+    counters: Option<Vec<SavedRegister>>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedRegister {
+    offset: u16,
+    relative_offset: u16,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    cap_id: u16,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    vs_cap_id: u16,
+    value: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    /// Only for the other users.
+    #[serde(
+        skip_deserializing,
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_fields"
+    )]
+    fields: Vec<(String, u32)>,
+}
+
+fn is_zero(value: &u16) -> bool {
+    *value == 0
+}
+
+// Keeps the order of the fields.
+fn serialize_fields<S>(
+    fields: &[(String, u32)],
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.collect_map(fields.iter().map(|(name, value)| (name, value)))
+}
+
+fn invalid_data(text: String) -> Error {
+    Error::new(ErrorKind::InvalidData, text)
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex(hex: &str) -> Option<Vec<u8>> {
+    if !hex.is_ascii() || !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect()
+}
+
+impl From<&Register> for SavedRegister {
+    fn from(reg: &Register) -> Self {
+        Self {
+            offset: reg.offset(),
+            relative_offset: reg.relative_offset(),
+            cap_id: reg.cap_id(),
+            vs_cap_id: reg.vs_cap_id(),
+            value: reg.value(),
+            name: reg.name().map(String::from),
+            fields: reg
+                .fields()
+                .into_iter()
+                .flatten()
+                .map(|f| (f.name().to_string(), reg.field_value(f)))
+                .collect(),
+        }
+    }
+}
+
+impl From<SavedRegister> for Register {
+    fn from(reg: SavedRegister) -> Self {
+        Self::from_saved(
+            reg.offset,
+            reg.relative_offset,
+            reg.cap_id,
+            reg.vs_cap_id,
+            reg.value,
+            reg.name,
+        )
+    }
+}
+
+fn save_registers(regs: Option<&Vec<Register>>) -> Option<Vec<SavedRegister>> {
+    regs.map(|regs| regs.iter().map(SavedRegister::from).collect())
+}
+
+fn load_registers(regs: Vec<SavedRegister>) -> Vec<Register> {
+    regs.into_iter().map(Register::from).collect()
+}
+
+impl From<&Adapter> for SavedAdapter {
+    fn from(adapter: &Adapter) -> Self {
+        Self {
+            adapter: adapter.adapter(),
+            kind: adapter.kind().to_string(),
+            registers: save_registers(adapter.registers()),
+            paths: save_registers(adapter.path_registers()),
+            counters: save_registers(adapter.counter_registers()),
+        }
+    }
+}
+
+impl SavedAdapter {
+    fn load(self, device: &Device) -> Result<Adapter> {
+        let mut adapter = Adapter::new(
+            device.domain_index(),
+            device.route(),
+            device.depth(),
+            self.adapter,
+            Type::Inactive,
+            None,
+            device.usb4_version().is_some(),
+            device.upstream_adapter() == Some(self.adapter),
+        );
+
+        // Finding out the paths needs the adapter registers so this must be first.
+        if let Some(regs) = self.registers {
+            adapter.set_registers(load_registers(regs))?;
+        }
+        if let Some(regs) = self.paths {
+            adapter.set_path_registers(load_registers(regs));
+        }
+        if let Some(regs) = self.counters {
+            adapter.set_counter_registers(load_registers(regs));
+        }
+
+        Ok(adapter)
+    }
+}
+
+impl From<&Device> for SavedDevice {
+    fn from(device: &Device) -> Self {
+        Self {
+            name: device.kernel_name(),
+            kind: device.kind().to_string(),
+            path: device.sysfs_path(),
+            domain: device.domain_index(),
+            route: device.route(),
+            adapter: device.adapter_num(),
+            index: device.index(),
+            vendor: device.vendor(),
+            device: device.device(),
+            vendor_name: device.vendor_name(),
+            device_name: device.device_name(),
+            unique_id: device.unique_id(),
+            authorized: device.authorized(),
+            generation: device.generation(),
+            usb4_version: device.usb4_version(),
+            nvm_version: device.nvm_version(),
+            security: device.security_level(),
+            iommu_dma_protection: device.iommu_dma_protection(),
+            deauthorization: device.deauthorization(),
+            link_mode: device.link_mode(),
+            rx_speed: device.rx_speed(),
+            rx_lanes: device.rx_lanes(),
+            tx_speed: device.tx_speed(),
+            tx_lanes: device.tx_lanes(),
+            service_key: device.service_key(),
+            protocol_id: device.protocol_id(),
+            protocol_version: device.protocol_version(),
+            protocol_revision: device.protocol_revision(),
+            protocol_settings: device.protocol_settings(),
+            registers: save_registers(device.registers()),
+            adapters: device
+                .adapters()
+                .map(|adapters| adapters.iter().map(SavedAdapter::from).collect()),
+            drom: device.drom().map(|drom| to_hex(drom.bytes())),
+        }
+    }
+}
+
+impl SavedDevice {
+    fn load(self) -> Result<Device> {
+        let mut device = Device::new(
+            self.name,
+            Kind::from(self.kind.as_str()),
+            self.domain,
+            self.route,
+            self.adapter,
+            self.index,
+            self.vendor,
+            self.device,
+            self.device_name,
+            self.vendor_name,
+            self.authorized,
+            self.unique_id,
+            self.generation,
+            self.security,
+            self.iommu_dma_protection,
+            self.deauthorization,
+            self.usb4_version,
+            self.rx_speed,
+            self.rx_lanes,
+            self.tx_speed,
+            self.tx_lanes,
+            self.nvm_version,
+            None,
+            self.service_key,
+            self.protocol_id,
+            self.protocol_version,
+            self.protocol_revision,
+            self.protocol_settings,
+            self.path,
+        );
+        device.set_saved(self.link_mode);
+
+        if let Some(regs) = self.registers {
+            device.set_registers(load_registers(regs))?;
+        }
+        if let Some(adapters) = self.adapters {
+            let adapters = adapters
+                .into_iter()
+                .map(|adapter| adapter.load(&device))
+                .collect::<Result<_>>()?;
+            device.adapters = Some(adapters);
+        }
+        if let Some(drom) = self.drom {
+            let bytes = from_hex(&drom).ok_or_else(|| invalid_data("invalid DROM".to_string()))?;
+            let adapters = device.adapters().map_or(&[][..], Vec::as_slice);
+            device.drom = Some(Drom::parse(&bytes, adapters)?);
+        }
+
+        Ok(device)
+    }
+}
+
+/// State of all the devices at some point of time.
+#[derive(Clone, Debug)]
+pub struct State {
+    tbtools: String,
+    kernel: String,
+    time: i64,
+    errors: Vec<String>,
+    devices: Vec<Device>,
+}
+
+impl State {
+    /// Captures state of all the devices of this system.
+    ///
+    /// Reads all the registers and DROMs so this may take several seconds. User must be `root` and
+    /// `debugfs` must be mounted. If something cannot be read it is left out and added to
+    /// [`errors()`](Self::errors).
+    pub fn capture() -> Result<Self> {
+        let mut devices = find_devices(None)?;
+        let mut errors = Vec::new();
+
+        // Fail early if there is no access to debugfs.
+        debugfs::path_buf()?;
+
+        for device in &mut devices {
+            // Needs to be read before the device is marked as saved.
+            let link_mode = device.link_mode();
+
+            if device.is_router() {
+                Self::capture_router(device, &mut errors);
+            }
+            device.set_saved(link_mode);
+        }
+
+        Ok(Self {
+            tbtools: env!("CARGO_PKG_VERSION").to_string(),
+            kernel: fs::read_to_string("/proc/sys/kernel/osrelease")?
+                .trim()
+                .to_string(),
+            time: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |time| time.as_secs() as i64),
+            errors,
+            devices,
+        })
+    }
+
+    fn capture_router(device: &mut Device, errors: &mut Vec<String>) {
+        let name = device.kernel_name();
+
+        // This reads the adapters too so do it before reading the paths.
+        let drom = device.read_drom();
+
+        if let Err(err) = device.read_adapters_cached() {
+            errors.push(format!("{name}: {err}"));
+            return;
+        }
+        // Not all the kernels and routers have it.
+        if let Err(err) = drom
+            && err.kind() != ErrorKind::NotFound
+        {
+            errors.push(format!("{name} DROM: {err}"));
+        }
+
+        for adapter in device.adapters_mut().into_iter().flatten() {
+            if adapter.is_valid() {
+                for (what, result) in [
+                    ("paths", adapter.read_paths()),
+                    ("counters", adapter.read_counters()),
+                ] {
+                    if let Err(err) = result
+                        && err.kind() != ErrorKind::NotFound
+                    {
+                        errors.push(format!(
+                            "{name} adapter {} {what}: {err}",
+                            adapter.adapter()
+                        ));
+                    }
+                }
+            }
+            adapter.set_saved();
+        }
+    }
+
+    /// Reads the state from file `path`.
+    pub fn read(path: &Path) -> Result<Self> {
+        Self::parse(&fs::read_to_string(path)?)
+    }
+
+    /// Parses the state from contents of the file.
+    pub fn parse(contents: &str) -> Result<Self> {
+        // Check this first because the rest can be different.
+        let header: Header = serde_json::from_str(contents)
+            .map_err(|err| invalid_data(format!("not a saved state: {err}")))?;
+        if header.format != FORMAT {
+            return Err(invalid_data(format!(
+                "unsupported state format {}",
+                header.format
+            )));
+        }
+
+        let state: SavedState = serde_json::from_str(contents)
+            .map_err(|err| invalid_data(format!("invalid state: {err}")))?;
+
+        let devices = state
+            .devices
+            .into_iter()
+            .map(|device| {
+                let name = device.name.clone();
+                device
+                    .load()
+                    .map_err(|err| invalid_data(format!("{name}: {err}")))
+            })
+            .collect::<Result<_>>()?;
+
+        Ok(Self {
+            tbtools: state.tbtools,
+            kernel: state.kernel,
+            time: state.time,
+            errors: state.errors,
+            devices,
+        })
+    }
+
+    /// Writes the state to `out`.
+    pub fn write<W: Write>(&self, out: W) -> Result<()> {
+        let state = SavedState {
+            format: FORMAT,
+            tbtools: self.tbtools.clone(),
+            kernel: self.kernel.clone(),
+            time: self.time,
+            errors: self.errors.clone(),
+            devices: self.devices.iter().map(SavedDevice::from).collect(),
+        };
+        let mut out = BufWriter::new(out);
+
+        serde_json::to_writer(&mut out, &state)?;
+        writeln!(out)?;
+        out.flush()
+    }
+
+    /// Returns all the devices in the same order as [`find_devices()`](crate::find_devices).
+    pub fn devices(&self) -> &[Device] {
+        &self.devices
+    }
+
+    /// Consumes the state and returns the devices.
+    pub fn into_devices(self) -> Vec<Device> {
+        self.devices
+    }
+
+    /// Returns version of the library that captured the state.
+    pub fn tbtools(&self) -> &str {
+        &self.tbtools
+    }
+
+    /// Returns release of the kernel the state was captured on.
+    pub fn kernel(&self) -> &str {
+        &self.kernel
+    }
+
+    /// Returns seconds since the Unix epoch when the state was captured.
+    pub fn time(&self) -> i64 {
+        self.time
+    }
+
+    /// Returns descriptions of what could not be read when the state was captured.
+    pub fn errors(&self) -> &[String] {
+        &self.errors
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn regs(values: &[(u16, u16, u16, u32)]) -> Value {
+        values
+            .iter()
+            .map(|(offset, relative_offset, cap_id, value)| {
+                json!({
+                    "offset": offset,
+                    "relative_offset": relative_offset,
+                    "cap_id": cap_id,
+                    "value": value,
+                })
+            })
+            .collect()
+    }
+
+    fn state() -> Value {
+        json!({
+            "format": 1,
+            "tbtools": "0.8.0",
+            "kernel": "7.1.0",
+            "time": 1_798_272_000,
+            "errors": ["0-1 adapter 9 counters: some error"],
+            "devices": [{
+                "name": "0-1",
+                "type": "thunderbolt_device",
+                "path": "/sys/devices/domain0/0-0/0-1",
+                "domain": 0,
+                "route": 1,
+                "adapter": 0,
+                "index": 0,
+                "vendor": 0x8087,
+                "device": 0x1234,
+                "generation": 4,
+                "usb4_version": { "major": 2, "minor": 0 },
+                "link_mode": "thunderbolt",
+                "registers": regs(&[
+                    (0, 0, 0, 0x5786_8087),
+                    (1, 1, 0, 0x8415_c16b),
+                    (2, 2, 0, 0x0000_0001),
+                    (3, 3, 0, 0x8000_0000),
+                ]),
+                "adapters": [{
+                    "adapter": 1,
+                    "registers": regs(&[
+                        (0, 0, 0, 0x5780_0000),
+                        (1, 1, 0, 0x0008_040a),
+                        (2, 2, 0, 0x0100_0001),
+                        (0x36, 0, 1, 0x1cfe_01c0),
+                        (0x37, 1, 1, 0x4824_0c3e),
+                    ]),
+                    "paths": regs(&[
+                        (0x10, 0, 0, 0x8028_a008),
+                        (0x11, 1, 0, 0x017f_f302),
+                    ]),
+                }, {
+                    "adapter": 9,
+                    "registers": regs(&[
+                        (0, 0, 0, 0x5780_0000),
+                        (2, 2, 0, 0x0110_0102),
+                    ]),
+                }, {
+                    "adapter": 13,
+                }],
+            }],
+        })
+    }
+
+    fn check(state: &State) {
+        assert_eq!(state.kernel(), "7.1.0");
+        assert_eq!(state.errors().len(), 1);
+        assert_eq!(state.devices().len(), 1);
+
+        let device = &state.devices()[0];
+        assert!(device.is_saved());
+        assert!(device.is_device_router());
+        assert_eq!(device.link_mode(), Some(LinkMode::Thunderbolt));
+        let cs_0 = device.register_by_name("ROUTER_CS_0").unwrap();
+        assert_eq!(cs_0.field("Vendor ID"), 0x8087);
+        assert_eq!(device.upstream_adapter(), Some(1));
+
+        let adapter = device.adapter(1).unwrap();
+        assert_eq!(adapter.kind(), Type::Lane);
+        assert!(adapter.is_upstream());
+        assert_eq!(
+            adapter.state(),
+            debugfs::State::Cl0,
+            "state comes from the capability registers"
+        );
+        let path = adapter.path(8).unwrap();
+        assert_eq!((path.out_adapter(), path.out_hop()), (20, 8));
+
+        assert_eq!(device.adapter(9).unwrap().kind(), Type::PcieUp);
+        assert!(device.adapter(13).unwrap().registers().is_none());
+    }
+
+    #[test]
+    fn read_write() {
+        let state = State::parse(&state().to_string()).unwrap();
+        check(&state);
+
+        let mut out = Vec::new();
+        state.write(&mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        check(&State::parse(&out).unwrap());
+
+        // Other users need the names too.
+        let value: Value = serde_json::from_str(&out).unwrap();
+        let device = &value["devices"][0];
+        assert_eq!(device["registers"][0]["name"], "ROUTER_CS_0");
+        assert_eq!(device["registers"][0]["fields"]["Vendor ID"], 0x8087);
+        assert_eq!(device["adapters"][0]["type"], "Lane");
+    }
+
+    #[test]
+    fn no_hardware_access() {
+        let mut device = State::parse(&state().to_string())
+            .unwrap()
+            .into_devices()
+            .remove(0);
+
+        // These keep what was saved.
+        device.read_registers().unwrap();
+        device.read_adapters().unwrap();
+        assert!(device.registers().is_some());
+        assert_eq!(device.read_drom().unwrap_err().kind(), ErrorKind::NotFound);
+
+        assert!(!device.registers_writable());
+        assert!(device.udev().is_err());
+        assert!(device.write_changed().is_err());
+
+        let adapter = device.adapter_mut(1).unwrap();
+        adapter.read_registers().unwrap();
+        adapter.read_paths().unwrap();
+        assert!(adapter.path(8).is_some());
+        assert!(adapter.read_counters().is_err());
+        assert!(adapter.clear_counters().is_err());
+        assert!(adapter.write_changed().is_err());
+        assert!(!adapter.has_sideband());
+        assert!(adapter.sideband().is_err());
+        assert!(adapter.retimer_sideband(1).is_err());
+    }
+
+    #[test]
+    fn unknown_register_name() {
+        let mut state = state();
+        let regs = &mut state["devices"][0]["registers"];
+        // The name is only used if we don't have one.
+        regs[0]["name"] = json!("OTHER_NAME");
+        regs.as_array_mut().unwrap().push(json!({
+            "offset": 0x500, "relative_offset": 0x40, "cap_id": 5, "vs_cap_id": 0xee,
+            "value": 1, "name": "VENDOR_NAME",
+        }));
+
+        let state = State::parse(&state.to_string()).unwrap();
+        let device = &state.devices()[0];
+        assert!(device.register_by_name("OTHER_NAME").is_none());
+        assert_eq!(device.register_by_name("VENDOR_NAME").unwrap().value(), 1);
+    }
+
+    #[test]
+    fn invalid() {
+        let mut newer = state();
+        newer["format"] = json!(2);
+        newer["devices"] = json!("something else");
+        let err = State::parse(&newer.to_string()).unwrap_err();
+        assert_eq!(err.to_string(), "unsupported state format 2");
+
+        assert!(State::parse("").is_err());
+        assert!(State::parse("{}").is_err());
+
+        let mut drom = state();
+        drom["devices"][0]["drom"] = json!("0x");
+        assert!(State::parse(&drom.to_string()).is_err());
+    }
+
+    #[test]
+    fn hex() {
+        assert_eq!(to_hex(&[0, 0x1f, 0xff]), "001fff");
+        assert_eq!(from_hex("001fff").unwrap(), [0, 0x1f, 0xff]);
+        assert!(from_hex("001").is_none());
+        assert!(from_hex("å").is_none());
+    }
+}
