@@ -15,11 +15,13 @@
 //! values are used, and the fields come from the register descriptions of this library. Registers
 //! that could not be read are left out.
 //!
-//! The sideband registers are only there if they were asked for with [`CaptureOptions`]. These have
-//! the contents as hexadecimal string, starting from the first byte.
+//! The sideband registers and the trace buffer are only there if they were asked for with
+//! [`CaptureOptions`]. The former have the contents as hexadecimal string, starting from the first
+//! byte. The trace is in the same text format as the kernel has it, split into lines.
 //!
-//! The challenge keys of the routers are never saved. The file still has information that identifies
-//! the devices, such as their UUIDs.
+//! The challenge keys of the routers are not saved but the trace can have them if the system uses
+//! firmware connection manager and one was added during the trace. The file still has information
+//! that identifies the devices, such as their UUIDs.
 //!
 //! # Examples
 //! Save the state of the current system.
@@ -59,11 +61,12 @@ use crate::{
     device::{Address, Device, Kind, LinkMode, SecurityLevel, Version, find_devices},
     drom::Drom,
     sideband::{Sideband, SidebandRegister},
+    trace, util,
 };
 use serde::{Deserialize, Serialize, Serializer};
 use std::{
     fs,
-    io::{BufWriter, Error, ErrorKind, Result, Write},
+    io::{BufWriter, Error, ErrorKind, Read, Result, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -82,8 +85,11 @@ struct SavedState {
     tbtools: String,
     kernel: String,
     time: i64,
+    boot_time: Option<i64>,
     errors: Vec<String>,
     devices: Vec<SavedDevice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trace: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -453,6 +459,24 @@ impl SavedDevice {
 }
 
 /// What to include in the state in addition to the devices and their registers.
+///
+/// # Examples
+/// ```no_run
+/// # use std::io;
+/// use tbtools::state::{CaptureOptions, State};
+///
+/// # fn main() -> io::Result<()> {
+/// let state = State::capture_with(&CaptureOptions {
+///     trace: true,
+///     ..Default::default()
+/// })?;
+///
+/// for entry in state.trace().into_iter().flatten() {
+///     println!("{} route {:x}", entry.pdf(), entry.route());
+/// }
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CaptureOptions {
     /// Sideband registers of the USB4 ports and their retimers.
@@ -460,6 +484,11 @@ pub struct CaptureOptions {
     /// Unlike the other registers, reading these from the retimers causes transactions on the
     /// sideband channel.
     pub sideband: bool,
+    /// Current trace buffer. `tracefs` must be mounted, see [`trace::mount()`].
+    ///
+    /// This is read before anything else so it does not have the traffic caused by reading the
+    /// registers.
+    pub trace: bool,
 }
 
 /// State of all the devices at some point of time.
@@ -468,8 +497,10 @@ pub struct State {
     tbtools: String,
     kernel: String,
     time: i64,
+    boot_time: Option<i64>,
     errors: Vec<String>,
     devices: Vec<Device>,
+    trace: Option<String>,
 }
 
 impl State {
@@ -486,8 +517,18 @@ impl State {
 
     /// Same as [`capture()`](Self::capture) but includes also what is selected in `options`.
     pub fn capture_with(options: &CaptureOptions) -> Result<Self> {
-        let mut devices = find_devices(None)?;
         let mut errors = Vec::new();
+
+        // Must be first because accessing the devices can add more entries.
+        let trace = if options.trace {
+            Self::capture_trace()
+                .map_err(|err| errors.push(format!("trace: {err}")))
+                .ok()
+        } else {
+            None
+        };
+
+        let mut devices = find_devices(None)?;
         let retimers: Vec<_> = devices
             .iter()
             .filter(|d| options.sideband && d.kind() == Kind::Retimer)
@@ -521,9 +562,17 @@ impl State {
             time: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |time| time.as_secs() as i64),
+            boot_time: util::system_boot_time().ok().map(|time| time.tv_sec()),
             errors,
             devices,
+            trace,
         })
+    }
+
+    fn capture_trace() -> Result<String> {
+        let mut bytes = Vec::new();
+        trace::live_reader()?.read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     fn capture_router(device: &mut Device, errors: &mut Vec<String>) {
@@ -630,8 +679,10 @@ impl State {
             tbtools: state.tbtools,
             kernel: state.kernel,
             time: state.time,
+            boot_time: state.boot_time,
             errors: state.errors,
             devices,
+            trace: state.trace.map(|lines| lines.join("\n")),
         })
     }
 
@@ -642,8 +693,13 @@ impl State {
             tbtools: self.tbtools.clone(),
             kernel: self.kernel.clone(),
             time: self.time,
+            boot_time: self.boot_time,
             errors: self.errors.clone(),
             devices: self.devices.iter().map(SavedDevice::from).collect(),
+            trace: self
+                .trace
+                .as_ref()
+                .map(|trace| trace.lines().map(String::from).collect()),
         };
         let mut out = BufWriter::new(out);
 
@@ -734,6 +790,26 @@ impl State {
     /// Returns seconds since the Unix epoch when the state was captured.
     pub fn time(&self) -> i64 {
         self.time
+    }
+
+    /// Returns when the system was booted, in seconds since the Unix epoch.
+    ///
+    /// Timestamps of the trace are relative to this.
+    pub fn boot_time(&self) -> Option<i64> {
+        self.boot_time
+    }
+
+    /// Returns the saved trace buffer in the same way as [`trace::live_buffer()`].
+    ///
+    /// Returns `None` if it was not included in the state.
+    pub fn trace(&self) -> Option<trace::Buffer<&[u8]>> {
+        let trace = self.trace.as_ref()?;
+        Some(trace::Buffer::from_reader(trace.as_bytes()))
+    }
+
+    /// Returns the saved trace buffer as text, in the format of the kernel.
+    pub fn trace_text(&self) -> Option<&str> {
+        self.trace.as_deref()
     }
 
     /// Returns descriptions of what could not be read when the state was captured.
@@ -981,6 +1057,56 @@ mod test {
             value["devices"][0]["adapters"][0]["sideband"][1]["bytes"] = json!(invalid);
             assert!(State::parse(&value.to_string()).is_err());
         }
+    }
+
+    #[test]
+    fn trace() {
+        let without = State::parse(&state().to_string()).unwrap();
+        assert!(without.trace().is_none());
+        assert!(without.boot_time().is_none());
+        let mut out = Vec::new();
+        without.write(&mut out).unwrap();
+        let out: Value = serde_json::from_slice(&out).unwrap();
+        assert!(!out.as_object().unwrap().contains_key("trace"));
+
+        let lines = json!([
+            "# tracer: nop",
+            "# entries-in-buffer/entries-written: 2/5   #P:14",
+            " kworker/0:1-10 [000] .....    59.259896: tb_tx: type=TB_CFG_PKG_READ, size=3, domain=0, \
+             route=1, offset=0x1, len=1, port=0, config=0x2, seq=0, \
+             data=[0x00000000, 0x00000001, 0x04002001]",
+            " kworker/0:1-10 [000] .....    59.260001: something: \"else\" \\ here",
+        ]);
+        let mut state = state();
+        state["boot_time"] = json!(1_798_200_000);
+        state["trace"] = lines.clone();
+
+        let mut out = Vec::new();
+        let state = State::parse(&state.to_string()).unwrap();
+        state.write(&mut out).unwrap();
+        let value: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(value["trace"], lines, "nothing is lost");
+
+        let state = State::parse(&value.to_string()).unwrap();
+        assert_eq!(state.boot_time(), Some(1_798_200_000));
+        let mut trace = state.trace().unwrap();
+        let records: Vec<_> = trace.records().collect();
+        assert_eq!(trace.written(), Some((2, 5)));
+        assert_eq!(records.len(), 2);
+
+        let trace::Record::Control(entry) = &records[0] else {
+            panic!("control packet expected");
+        };
+        // Must not try to read anything from the hardware.
+        let mut devices = state.into_devices();
+        let device = trace::find_device(&mut devices, entry).unwrap().unwrap();
+        assert_eq!(
+            device.register_by_offset(1).unwrap().name(),
+            Some("ROUTER_CS_1")
+        );
+
+        devices[0].adapters = None;
+        assert!(trace::find_device(&mut devices, entry).unwrap().is_some());
     }
 
     #[test]

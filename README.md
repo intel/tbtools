@@ -395,7 +395,21 @@ Sideband registers of the USB4 ports and retimers are not saved by default. Add
   $ tbdump --input state.json -r 0 -a 1 --sideband -vv
 ```
 
-Note the file has UUIDs and DROMs of the devices so check it before sharing.
+The current trace buffer can be included with `--trace`, or from the same dialog in
+`tbman`. It is read first so it does not have the traffic caused by the export
+itself. See [tracing](#tracing) how to enable it. The trace can then be viewed
+with <kbd>&lt;F4&gt;</kbd> in `tbman`, or passed to `tbtrace`:
+```
+  # tbdump --export state.json --trace
+  $ tbtrace dump --input state.json -vv
+```
+This works better than a separate trace file because the names of all the
+registers come from the saved state, and `--time` shows the wall clock time of
+the system where it was taken.
+
+Note the file has UUIDs and DROMs of the devices, and the trace has contents of
+all the packets, so check it before sharing. If the system uses firmware connection
+manager the packets include the challenge key when one is added to a device.
 
 The file is JSON and it has names and fields of the registers so it can be used
 with custom scripts:
@@ -540,7 +554,8 @@ included too (use `--no-dmesg` to leave it out):
 ```
   # tbtrace dump -vv --html > trace.html
 ```
-The same works with files taken from another system:
+The same works with files taken from another system, or with a [saved
+state](#saving-state-of-the-system) that has the trace:
 ```
   $ tbtrace dump --input trace.out --dmesg dmesg.out --html > trace.html
 ```

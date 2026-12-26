@@ -1368,11 +1368,16 @@ pub fn skip_duplicates<R: Borrow<Record>>(
     })
 }
 
-/// Takes the current buffer from `tracefs` and returns parsed [`Buffer`].
-pub fn live_buffer() -> Result<Buffer> {
+/// Opens the current buffer in `tracefs`. The contents is text in the format of the kernel.
+pub fn live_reader() -> Result<File> {
     let mut path_buf = path_buf()?;
     path_buf.push(TRACEFS_TRACE);
-    Buffer::new(&path_buf)
+    File::open(path_buf)
+}
+
+/// Takes the current buffer from `tracefs` and returns parsed [`Buffer`].
+pub fn live_buffer() -> Result<Buffer> {
+    Ok(Buffer::from_reader(live_reader()?))
 }
 
 /// Converts the input buffer into parsed [`Buffer`].

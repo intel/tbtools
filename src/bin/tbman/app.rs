@@ -94,8 +94,11 @@ const VIEW_FILTER_ROUTE: &str = "view.filter.route";
 // The footer has an indicator next to this command when tracing is enabled.
 const TRACE: &str = "Trace";
 
+// This is available for a saved state if it has the trace.
+const ENTRIES: &str = "Entries";
+
 // These need the hardware so they are not available if viewing a saved state.
-const LIVE_COMMANDS: [&str; 6] = ["Auth", TRACE, "Entries", "Refresh", "Events", "Export"];
+const LIVE_COMMANDS: [&str; 6] = ["Auth", TRACE, "Refresh", "Clear", "Events", "Export"];
 
 const MAIN_COMMANDS: [Command; 19] = [
     Command {
@@ -154,7 +157,7 @@ const MAIN_COMMANDS: [Command; 19] = [
     },
     Command {
         key: "F4",
-        desc: "Entries",
+        desc: ENTRIES,
         help: "View kernel driver trace entries",
         menu: true,
     },
@@ -217,6 +220,7 @@ const MAIN_COMMANDS: [Command; 19] = [
 /// State that is viewed instead of this system.
 struct Saved {
     state: saved::State,
+    file_name: String,
     description: String,
 }
 
@@ -236,6 +240,7 @@ pub fn set_saved(path: &Path, state: saved::State) {
 
     let _ = SAVED.set(Saved {
         state,
+        file_name: name.to_string_lossy().into_owned(),
         description: printable(&description),
     });
 }
@@ -245,7 +250,11 @@ fn saved() -> Option<&'static Saved> {
 }
 
 fn is_available(command: &Command) -> bool {
-    saved().is_none() || !LIVE_COMMANDS.contains(&command.desc)
+    match saved() {
+        Some(saved) if command.desc == ENTRIES => saved.state.trace().is_some(),
+        Some(_) => !LIVE_COMMANDS.contains(&command.desc),
+        None => true,
+    }
 }
 
 /// Contents of the trace view. The list only has indexes to the records.
@@ -3544,7 +3553,12 @@ fn read_entries(siv: &mut Cursive) {
     let mut records = Vec::new();
     let mut written = None;
 
-    if let Ok(mut trace_buf) = trace::live_buffer() {
+    if let Some(saved) = saved() {
+        if let Some(mut trace_buf) = saved.state.trace() {
+            records.extend(trace_buf.records());
+            written = trace_buf.written();
+        }
+    } else if let Ok(mut trace_buf) = trace::live_buffer() {
         records.extend(trace_buf.records());
         written = trace_buf.written();
 
@@ -3653,7 +3667,7 @@ fn update_entries(siv: &mut Cursive, selected: usize) {
     siv.call_on_name(DIALOG_TRACE, |dialog: &mut Dialog| {
         let mut title = SpannedString::new();
         title.append("Trace");
-        if trace::enabled() {
+        if saved().is_none() && trace::enabled() {
             title.append(" ");
             title.append_styled("●", theme::dialog_indicator());
         }
@@ -4049,8 +4063,14 @@ fn build_save_dialog(
 fn write_page(trace: &Trace, path: &Path) -> io::Result<()> {
     // The trace view only has part of the log but the page needs all of it for the device names.
     // Read this first because reading the registers below can add more messages.
-    let log = kmsg::live().ok();
-    let mut devices = tbtools::find_devices(None)?;
+    let log = match saved() {
+        Some(_) => None,
+        None => kmsg::live().ok(),
+    };
+    let mut devices = match saved() {
+        Some(saved) => saved.state.devices().to_vec(),
+        None => tbtools::find_devices(None)?,
+    };
     devices.retain(|d| d.is_router());
 
     let mut page = HtmlPage::default();
@@ -4064,9 +4084,12 @@ fn write_page(trace: &Trace, path: &Path) -> io::Result<()> {
     }
 
     let info = HtmlInfo {
-        source: "live",
+        source: saved().map_or("live", |saved| &saved.file_name),
         log: log.as_ref().map(|_| "live"),
-        boot: util::system_boot_time().ok().map(|t| t.tv_sec()),
+        boot: match saved() {
+            Some(saved) => saved.state.boot_time(),
+            None => util::system_boot_time().ok().map(|t| t.tv_sec()),
+        },
         wall: false,
         written: trace.written,
     };
@@ -4119,7 +4142,12 @@ fn save_trace(siv: &mut Cursive) {
 }
 
 fn build_trace(siv: &mut Cursive) {
-    if !trace_supported(siv) {
+    if let Some(saved) = saved() {
+        if saved.state.trace().is_none() {
+            show_info(siv, "Trace is not part of the saved state");
+            return;
+        }
+    } else if !trace_supported(siv) {
         return;
     }
 
@@ -4154,10 +4182,14 @@ fn build_trace(siv: &mut Cursive) {
                 .with_name(DIALOG_TRACE),
             )
             .on_event(Key::F1, |s| {
-                build_help(s, "View system live tracing buffer", &TRACE_COMMANDS);
+                let title = match saved() {
+                    Some(_) => "View saved tracing buffer",
+                    None => "View system live tracing buffer",
+                };
+                build_help(s, title, &TRACE_COMMANDS);
             })
-            .on_event(Key::F2, clear_trace)
-            .on_event(Key::F5, read_entries)
+            .on_event(Key::F2, live(clear_trace))
+            .on_event(Key::F5, live(read_entries))
             .on_event('q', |s| {
                 close_dialog(s, DIALOG_TRACE);
             })
@@ -5159,6 +5191,10 @@ fn refresh_devices(siv: &mut Cursive) {
 }
 
 fn write_state(path: &Path, options: &CaptureOptions) -> io::Result<usize> {
+    if options.trace {
+        trace::mount()?;
+    }
+
     let state = saved::State::capture_with(options)?;
     // We are running as root so be careful not to overwrite anything.
     state.write(File::create_new(path)?)?;
@@ -5170,10 +5206,13 @@ fn save_state(siv: &mut Cursive) {
         if name.is_empty() {
             return;
         }
+        let mut is_checked = |name| {
+            siv.call_on_name(name, |c: &mut Checkbox| c.is_checked())
+                .unwrap_or(false)
+        };
         let options = CaptureOptions {
-            sideband: siv
-                .call_on_name("sideband", |c: &mut Checkbox| c.is_checked())
-                .unwrap_or(false),
+            sideband: is_checked("sideband"),
+            trace: is_checked("trace"),
         };
         siv.pop_layer();
 
@@ -5197,9 +5236,14 @@ fn save_state(siv: &mut Cursive) {
         Err(_) => "state.json".to_string(),
     };
 
-    let options = LinearLayout::horizontal()
-        .child(Checkbox::new().with_name("sideband"))
-        .child(TextView::new(" Include sideband registers"));
+    let option = |name: &str, label: &str| {
+        LinearLayout::horizontal()
+            .child(Checkbox::new().with_name(name))
+            .child(TextView::new(format!(" {label}")))
+    };
+    let options = LinearLayout::vertical()
+        .child(option("sideband", "Include sideband registers"))
+        .child(option("trace", "Include trace buffer"));
 
     build_save_dialog(siv, "Save state of all devices", name, options, save);
 }
@@ -5222,7 +5266,7 @@ fn build_devices() -> impl View {
     scroll_list(NamedView::new(DEVICES, devices))
         .on_event(Key::F2, live(authorize_device))
         .on_event(Key::F3, live(enable_trace))
-        .on_event(Key::F4, live(build_trace))
+        .on_event(Key::F4, build_trace)
         .on_event(Key::F5, live(refresh_devices))
         .on_event(Key::F6, build_adapters)
         .on_event(Key::F7, build_paths)

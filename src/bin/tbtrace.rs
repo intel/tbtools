@@ -8,7 +8,8 @@ use csv::Writer;
 use nix::{sys::time::TimeVal, unistd::Uid};
 use nu_ansi_term::Color::{Green, White};
 use std::{
-    io::{self, BufWriter, IsTerminal, Write},
+    fs::File,
+    io::{self, BufRead, BufReader, BufWriter, IsTerminal, Read, Write},
     path::Path,
     process,
 };
@@ -17,7 +18,10 @@ use tbtools::{
     debugfs::{self, Name},
     kmsg,
     operation::Operations,
-    trace::{self, HtmlInfo, HtmlPage, RouterOperationDecoder, SidebandDecoder, TextWriter},
+    state::State,
+    trace::{
+        self, Buffer, HtmlInfo, HtmlPage, RouterOperationDecoder, SidebandDecoder, TextWriter,
+    },
     util,
 };
 
@@ -43,7 +47,8 @@ enum Commands {
     Disable,
     /// Dumps the current tracing buffer
     Dump {
-        /// Trace input file if not reading through tracefs. Can also be text output of this tool
+        /// Trace input file if not reading through tracefs. Can also be text output of this tool, or
+        /// file saved with tbdump --export --trace
         #[arg(short, long)]
         input: Option<String>,
         /// Merge kernel log from this file (output of dmesg) with the trace
@@ -202,6 +207,29 @@ fn read_dmesg(dmesg: Option<&str>, live: bool) -> io::Result<Option<(String, Vec
     Ok(None)
 }
 
+/// What the trace is read from.
+enum Input {
+    Trace(Box<dyn Read>),
+    State(Box<State>),
+}
+
+fn open_input(path: &str) -> io::Result<Input> {
+    let mut reader = BufReader::new(File::open(path)?);
+
+    // Trace never starts with this.
+    if reader.fill_buf()?.first() == Some(&b'{') {
+        let mut contents = String::new();
+        reader.read_to_string(&mut contents)?;
+        return Ok(Input::State(Box::new(State::parse(&contents)?)));
+    }
+
+    Ok(Input::Trace(Box::new(reader)))
+}
+
+fn is_router(device: &Device) -> bool {
+    device.kind() == Kind::Router
+}
+
 #[allow(clippy::too_many_arguments)]
 fn dump(
     input: Option<String>,
@@ -215,32 +243,62 @@ fn dump(
     verbose: u8,
 ) -> io::Result<()> {
     let mut devices: Vec<Device> = Vec::new();
-    let mut trace_buf;
     let source = input.clone().unwrap_or_else(|| "live".to_string());
     // Read this first because reading the registers below can add more messages.
     let log = read_dmesg(dmesg.as_deref(), html && input.is_none() && !no_dmesg)?;
 
-    if let Some(input) = input {
-        trace_buf = trace::buffer(Path::new(&input)).unwrap_or_else(|e| {
+    let input = input.map(|input| {
+        open_input(&input).unwrap_or_else(|e| {
             eprintln!("Error: failed open trace input file: {e}");
             process::exit(1);
-        });
-    } else {
-        trace_buf = trace::live_buffer()?;
+        })
+    });
+    let mut saved_boot_time = None;
 
-        // Only add register information if we are running on a live system.
-        if verbose > 0 || html || sideband || router_operations {
-            let devs = tbtools::find_devices(None)?;
-            let mut devs: Vec<_> = devs
-                .into_iter()
-                .filter(|d| d.kind() == Kind::Router)
-                .collect();
-            devices.append(&mut devs);
+    let reader: Box<dyn Read> = match input {
+        Some(Input::Trace(reader)) => {
+            if verbose > 0 && !sideband && !router_operations {
+                eprintln!(
+                    "Note only basic register details are available unless the input already has them"
+                );
+            }
+            if time {
+                eprintln!(
+                    "Note you should run on the same system you took the trace to get accurate times"
+                );
+            }
+            reader
+        }
+
+        Some(Input::State(state)) => {
+            let Some(trace) = state.trace_text().map(String::from) else {
+                eprintln!("Error: trace is not part of the saved state");
+                process::exit(1);
+            };
+            saved_boot_time = state.boot_time().map(|seconds| TimeVal::new(seconds, 0));
+            if time && saved_boot_time.is_none() {
+                eprintln!("Error: boot time is not part of the saved state");
+                process::exit(1);
+            }
+            devices.extend(state.into_devices().into_iter().filter(is_router));
+            Box::new(io::Cursor::new(trace))
+        }
+
+        None => {
+            let reader = trace::live_reader()?;
+            if verbose > 0 || html || sideband || router_operations {
+                devices.extend(tbtools::find_devices(None)?.into_iter().filter(is_router));
+            }
+            Box::new(reader)
         }
     };
+    let mut trace_buf = Buffer::from_reader(reader);
 
     let boot_time = if time {
-        Some(util::system_boot_time()?)
+        match saved_boot_time {
+            Some(boot_time) => Some(boot_time),
+            None => Some(util::system_boot_time()?),
+        }
     } else {
         None
     };
@@ -352,7 +410,7 @@ fn dump(
         }
 
         // Without -T this is best effort and only makes sense on the same system.
-        let boot = match boot_time {
+        let boot = match boot_time.or(saved_boot_time) {
             Some(boot_time) => Some(boot_time.tv_sec()),
             None if source == "live" => util::system_boot_time().ok().map(|t| t.tv_sec()),
             None => None,
@@ -443,22 +501,11 @@ fn main() -> io::Result<()> {
                 check_access();
             }
 
-            if verbose > 0 || ((html || sideband || router_operations) && input.is_none()) {
-                if trace::enabled() {
-                    eprintln!(
-                        "Note you should disable tracing to avoid this tool affecting the results"
-                    );
-                }
-                if input.is_some() && !sideband && !router_operations {
-                    eprintln!(
-                        "Note only basic register details are available unless the input already has them"
-                    );
-                }
-            }
-
-            if time && input.is_some() {
+            if (verbose > 0 || ((html || sideband || router_operations) && input.is_none()))
+                && trace::enabled()
+            {
                 eprintln!(
-                    "Note you should run on the same system you took the trace to get accurate times"
+                    "Note you should disable tracing to avoid this tool affecting the results"
                 );
             }
 

@@ -21,6 +21,11 @@ pub fn find_device<'a>(devices: &'a mut [Device], entry: &Entry) -> io::Result<O
         return Ok(None);
     };
 
+    // These have only what was saved.
+    if device.is_saved() {
+        return Ok(Some(device));
+    }
+
     device.read_registers_cached()?;
     device.read_adapters_cached()?;
     if let Some(adapters) = device.adapters_mut() {

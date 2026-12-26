@@ -19,7 +19,7 @@ use tbtools::{
     drom::{Drom, DromEntry, RankType, SingleDataPathPreference, TmuMode, TmuRate},
     sideband::Sideband,
     state::{CaptureOptions, State},
-    usb4, util,
+    trace, usb4, util,
 };
 
 #[derive(Parser, Debug)]
@@ -62,6 +62,9 @@ struct Args {
     #[arg(long, value_name = "FILE", conflicts_with_all = ["domain", "route", "adapter",
           "index", "path", "counters", "verbose", "cap", "drom", "input", "nregs", "offset"])]
     export: Option<PathBuf>,
+    /// Include the trace buffer with --export
+    #[arg(long, requires = "export")]
+    trace: bool,
     /// Read from file saved with --export instead of this system
     #[arg(short = 'I', long, value_name = "FILE")]
     input: Option<PathBuf>,
@@ -661,6 +664,10 @@ fn dump_sideband(route: u64, adapter: u8, args: &Args) -> io::Result<()> {
 }
 
 fn export(path: &Path, options: &CaptureOptions) -> io::Result<()> {
+    if options.trace {
+        trace::mount()?;
+    }
+
     let state = State::capture_with(options)?;
 
     for err in state.errors() {
@@ -680,6 +687,7 @@ fn dump(args: &Args) -> io::Result<()> {
             path,
             &CaptureOptions {
                 sideband: args.sideband,
+                trace: args.trace,
             },
         );
     }
