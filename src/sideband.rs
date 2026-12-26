@@ -9,9 +9,9 @@
 //! `CONFIG_USB4_DEBUGFS_WRITE=y`.
 
 use crate::{
-    Address,
-    debugfs::{self, BitField, BitFields, DATA_DIR, Name, read_only_problem},
-    device::saved_error,
+    Address, Device,
+    debugfs::{self, BitField, BitFields, DATA_DIR, Name, State, read_only_problem},
+    device::{find_device, saved_error},
     util,
 };
 use serde_json::Value;
@@ -281,6 +281,31 @@ impl BitFields<u32> for SidebandRegister {
     }
 }
 
+/// Reads registers of the router the USB4 port, or the retimer belongs to. Returns the adapter
+/// number as well.
+fn read_router(address: &Address) -> Result<(Device, u8)> {
+    let (Address::Adapter {
+        domain,
+        route,
+        adapter,
+    }
+    | Address::Retimer {
+        domain,
+        route,
+        adapter,
+        ..
+    }) = *address
+    else {
+        unreachable!();
+    };
+
+    let mut device = find_device(&Address::Router { domain, route })?
+        .ok_or_else(|| Error::new(ErrorKind::NotFound, "no such device found"))?;
+    device.read_adapters()?;
+
+    Ok((device, adapter))
+}
+
 /// Sideband registers of a USB4 port or a retimer.
 ///
 /// # Examples
@@ -316,7 +341,8 @@ impl BitFields<u32> for SidebandRegister {
 /// ```
 #[derive(Clone, Debug)]
 pub struct Sideband {
-    // Not set if this is part of a saved state.
+    // These are not set if this is part of a saved state.
+    address: Option<Address>,
     path: Option<PathBuf>,
     target: &'static str,
     regs: Vec<SidebandRegister>,
@@ -363,6 +389,7 @@ impl Sideband {
         }
 
         let mut sideband = Self {
+            address: Some(*address),
             path: Some(path),
             target,
             regs: Vec::new(),
@@ -376,6 +403,7 @@ impl Sideband {
         let target = if retimer { "retimer" } else { "port" };
 
         Self {
+            address: None,
             path: None,
             target,
             regs: regs
@@ -386,6 +414,7 @@ impl Sideband {
     }
 
     pub(crate) fn set_saved(&mut self) {
+        self.address = None;
         self.path = None;
     }
 
@@ -400,6 +429,16 @@ impl Sideband {
             .as_ref()
             .and_then(|path| fs::metadata(path).ok())
             .is_some_and(|m| !m.permissions().readonly())
+    }
+
+    /// Returns state of lane 0 or 1 of the USB4 port.
+    pub(crate) fn lane_state(&self, lane: u8) -> Result<State> {
+        let address = self.address.ok_or_else(saved_error)?;
+        let (device, adapter) = read_router(&address)?;
+
+        Ok(device
+            .adapter(adapter + lane)
+            .map_or(State::Unknown, |lane| lane.state()))
     }
 
     /// Returns error that tells what is missing if the registers cannot be written.
@@ -752,6 +791,7 @@ mod test {
 
     fn parse_values(values: &[&str]) -> Result<Vec<(u8, Vec<u8>)>> {
         let sideband = Sideband {
+            address: None,
             path: None,
             target: "port",
             regs: vec![

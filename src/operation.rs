@@ -8,7 +8,7 @@
 //! specifications. Vendor specific operations can be added.
 
 use crate::{
-    debugfs::{BitField, DATA_DIR},
+    debugfs::{BitField, DATA_DIR, State},
     sideband::{self, Completion, Opcode, Sideband, extract_bits, invalid_input},
     util,
 };
@@ -22,6 +22,8 @@ use std::{
 
 /// How long to wait for the completion if the operation does not need more.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+
+const START_BER_TEST: Opcode = Opcode(u32::from_le_bytes(*b"SBER"));
 
 /// Which sideband registers the operation is run through.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -430,6 +432,13 @@ impl<'a> Request<'a> {
     pub fn run(&self, sideband: &mut Sideband) -> Result<Response<'a>> {
         sideband.check_writable()?;
 
+        // If nothing is received the sideband can get stuck until the router is power cycled.
+        if let Some(lane) = self.receiver_lane()
+            && sideband.lane_state(lane)? == State::Cld
+        {
+            return Err(Error::other("link is not up"));
+        }
+
         match sideband.run(self.opcode, self.metadata, &self.data, self.timeout)? {
             Completion::Success => self.response(sideband),
             Completion::Failed => Err(Error::other(format!("{} failed", self.name()))),
@@ -437,6 +446,12 @@ impl<'a> Request<'a> {
                 Err(Error::other(format!("{} is not supported", self.name())))
             }
         }
+    }
+
+    /// Returns lane that needs to be up when a BER test is started.
+    fn receiver_lane(&self) -> Option<u8> {
+        // Adapter field. There are more receivers than lanes if the link is asymmetric.
+        (self.opcode == START_BER_TEST).then(|| u8::from(self.metadata >> 6 & 0x7 == 1))
     }
 
     fn response(&self, sideband: &Sideband) -> Result<Response<'a>> {
@@ -875,6 +890,12 @@ mod test {
         assert_eq!(request.name(), "START_BER_TEST");
         assert_eq!(request.metadata(), 0x201);
         assert_eq!(request.problem(), None);
+        assert_eq!(request.receiver_lane(), Some(0));
+        let params = fields(&[("adapter", "rx1"), ("pattern", "prbs15")]);
+        let request = prepare("SBER", params).unwrap();
+        assert_eq!(request.receiver_lane(), Some(1));
+        let request = prepare("END_BER_TEST", fields(&[("adapter", "rx1")])).unwrap();
+        assert_eq!(request.receiver_lane(), None);
 
         // Not known.
         let params = Params {
