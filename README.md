@@ -375,6 +375,30 @@ domain,route,adapter,index,vendor,device,vendor_name,device_name,type
 The field ordering is guaranteed not to change but it is possible that
 more fields will be added in the future at the end.
 
+## Python
+
+The library can be used from Python 3.9 and later too. The module is
+installed as part of `make install` if there is Python in `PREFIX`, or
+separately. For example for the current user only:
+```
+$ make install-python PREFIX=~/.local PYTHON_SITE=$(python3 -m site --user-site)
+```
+It can be used without installing as well:
+```
+$ make build-python
+$ PYTHONPATH=target/release python3
+```
+This prints the link speed of a USB4 port and then disables its lane 1:
+```python
+import tbtools
+
+router = tbtools.find_device(0x1)
+print(router.adapter(3).register("LANE_ADP_CS_1")["Current Link Speed"])
+router.adapter(4).write("LANE_ADP_CS_1", {"Lane Disable": 1})
+```
+
+See `help(tbtools)` for more.
+
 ## Saving state of the system
 
 Registers and other information of all the devices can be saved to a file and
@@ -447,7 +471,8 @@ for device in state["devices"]:
                 enabled = reg["fields"]["Path Enable"]
                 print(device["name"], adapter["adapter"], enabled)
 ```
-The same can be done with the `state` module of the library.
+The same can be done with the `state` module of the library, or in
+[Python](#python).
 
 ## Bash command line completion
 

@@ -16,6 +16,13 @@ IFLAGS =
 # For buildroot, override $PREFIX if using something else
 BR_HOME ?= $(HOME)/devel/buildroot
 PREFIX ?= $(BR_HOME)/output/target/usr
+# This is Python of the target, not the one used when building
+PYTHON_SITE ?= $(wildcard $(PREFIX)/lib/python3.*/site-packages)
+# Python expects this name on macOS too
+PYTHON_MODULE = tbtools.abi3.so
+PYTHON_LIB = libtbtools.$(if $(filter Darwin,$(shell uname -s)),dylib,so)
+# Cargo adds the target to the path when cross-compiling
+PYTHON_BUILD_DIR = target/$(if $(CARGO_BUILD_TARGET),$(CARGO_BUILD_TARGET)/)$(if $(filter -r --release,$(CFLAGS)),release,debug)
 
 TOOLS = tbadapters tbauth tbdump tbget tblist tbmargin tbmonitor tbsb tbset tbstream tbtunnels tbtrace
 SCRIPTS = ber-test.sh nvm-version.sh pcie-downstream-mapping.sh reset-port.sh tb-bandwidth.sh tx-compliance.sh
@@ -52,11 +59,30 @@ uninstall-binaries:
 	$(CARGO) uninstall --root $(PREFIX)
 	$(RM) -f $(PREFIX)/bin/lstb
 
-install: install-binaries install-completion install-scripts
+build-python:
+	$(CARGO) build $(CFLAGS) --package tbtools-python --target-dir target
+	# Allows using it without installing
+	$(LN) -sf $(PYTHON_LIB) $(PYTHON_BUILD_DIR)/$(PYTHON_MODULE)
 
-uninstall: uninstall-scripts uninstall-completion uninstall-binaries
+check-python-site:
+	@test $(words $(PYTHON_SITE)) -eq 1 || \
+		{ echo "Error: set PYTHON_SITE to the site-packages directory to use, found: $(or $(PYTHON_SITE),none)" 1>&2; exit 1; }
+
+install-python: check-python-site build-python
+	$(INSTALL) -d $(PYTHON_SITE)
+	$(INSTALL) -m 0755 $(PYTHON_BUILD_DIR)/$(PYTHON_LIB) $(PYTHON_SITE)/$(PYTHON_MODULE)
+
+uninstall-python:
+	$(foreach site, $(PYTHON_SITE), $(RM) -f $(site)/$(PYTHON_MODULE);)
+
+skip-python:
+	@echo "Note: no Python in $(PREFIX), not installing the Python module"
+
+install: install-binaries install-completion install-scripts $(if $(PYTHON_SITE),install-python,skip-python)
+
+uninstall: uninstall-python uninstall-scripts uninstall-completion uninstall-binaries
 
 clean:
 	$(CARGO) clean
 
-.PHONY: build run install clean
+.PHONY: build run install clean build-python check-python-site install-python uninstall-python skip-python

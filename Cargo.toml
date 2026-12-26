@@ -1,3 +1,6 @@
+[workspace]
+members = ["python"]
+
 [package]
 name = "tbtools"
 version = "0.8.0"

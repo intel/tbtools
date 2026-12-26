@@ -1,2 +1,3 @@
 /target
 /src/data/usb-if-vendors.json
+__pycache__
