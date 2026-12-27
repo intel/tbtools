@@ -5,6 +5,7 @@
 
 use crate::{
     drom::Drom,
+    margining::Margining,
     not_found,
     register::{self, Key, NewValue, Register},
     sideband::Sideband,
@@ -314,6 +315,16 @@ impl Adapter {
             })
             .map_err(to_py_err)?;
         Ok(Sideband::new(inner, self.inner.adapter()))
+    }
+
+    /// Returns receiver lane margining of the USB4 port, or one of its retimers.
+    ///
+    /// This must be the lane 0 adapter. Needs a kernel with CONFIG_USB4_DEBUGFS_MARGINING=y.
+    #[pyo3(signature = (retimer=None))]
+    fn margining(&self, py: Python<'_>, retimer: Option<u8>) -> PyResult<Margining> {
+        py.detach(|| self.inner.margining(retimer))
+            .map(Margining::new)
+            .map_err(to_py_err)
     }
 
     fn __repr__(&self) -> String {

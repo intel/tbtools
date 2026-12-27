@@ -61,6 +61,12 @@ class SavedState(unittest.TestCase):
         with self.assertRaises(OSError):
             tbtools.State.parse("{}")
 
+    def test_margining(self):
+        with self.assertRaises(OSError):
+            self.device.adapter(1).margining()
+        with self.assertRaises(OSError):
+            self.device.adapter(1).margining(retimer=1)
+
     def test_device(self):
         self.assertEqual(self.device.kernel_name, "0-0")
         self.assertEqual(self.device.vendor, 0x8087)

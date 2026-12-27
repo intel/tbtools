@@ -16,6 +16,7 @@ use crate::{
     device::{Address, ConfigSpace, Device, saved_error},
     drom::Drom,
     genmask_t,
+    margining::Margining,
     sideband::Sideband,
     usb4, util, vendor,
 };
@@ -1941,6 +1942,28 @@ impl Adapter {
             route: self.route,
             adapter: self.adapter,
             index,
+        })
+    }
+
+    /// Returns receiver lane margining of the USB4 port, or retimer `index` of it.
+    ///
+    /// This must be lane 0 adapter of a USB4 port.
+    pub fn margining(&self, index: Option<u8>) -> Result<Margining> {
+        self.port_path().ok_or_else(saved_error)?;
+
+        let (domain, route, adapter) = (self.domain as u8, self.route, self.adapter);
+        Margining::new(&match index {
+            Some(index) => Address::Retimer {
+                domain,
+                route,
+                adapter,
+                index,
+            },
+            None => Address::Adapter {
+                domain,
+                route,
+                adapter,
+            },
         })
     }
 

@@ -15,6 +15,7 @@ use std::{ffi::CString, io};
 mod device;
 mod drom;
 mod kmsg;
+mod margining;
 mod monitor;
 mod register;
 mod sideband;
@@ -50,6 +51,13 @@ fn register_submodule(module: &Bound<'_, PyModule>, name: &str) -> PyResult<()> 
         .set_item(name, module)
 }
 
+/// Converts a structure in the library to a dictionary.
+fn to_dict<'py>(py: Python<'py>, value: &impl serde::Serialize) -> PyResult<Bound<'py, PyDict>> {
+    let json = serde_json::to_string(value).map_err(io::Error::from)?;
+    let object = py.import("json")?.call_method1("loads", (json,))?;
+    Ok(object.cast_into()?)
+}
+
 /// Returns name and fields of an enum in the library.
 ///
 /// If the variant has a value instead of fields it is "value".
@@ -57,9 +65,7 @@ fn variant<'py>(
     py: Python<'py>,
     value: &impl serde::Serialize,
 ) -> PyResult<(String, Bound<'py, PyDict>)> {
-    let json = serde_json::to_string(value).map_err(io::Error::from)?;
-    let object = py.import("json")?.call_method1("loads", (json,))?;
-    let (name, fields) = object.cast::<PyDict>()?.items().get_item(0)?.extract()?;
+    let (name, fields) = to_dict(py, value)?.items().get_item(0)?.extract()?;
 
     let fields: Bound<'py, PyAny> = fields;
     let fields = match fields.cast_into::<PyDict>() {
@@ -83,6 +89,7 @@ mod tbtools {
         },
         drom::{Drom, DromEntry},
         kmsg::{LogMessage, kmsg_module},
+        margining::{LaneMargin, Margining, MarginingResults},
         monitor::{Event, Monitor},
         register::Register,
         sideband::{Sideband, SidebandCompletion, SidebandRegister, port_operations},

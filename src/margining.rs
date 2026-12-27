@@ -17,6 +17,7 @@ use std::{
 };
 
 use regex::Regex;
+use serde::Serialize;
 
 use crate::debugfs::{self, Speed};
 use crate::device::{Address, find_device};
@@ -153,7 +154,7 @@ fn read_results(path: &Path) -> Result<[u32; 5]> {
 }
 
 /// Which type of independent voltage margins are supported.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub enum IndependentVoltage {
     /// Minimum between high and low margins is returned.
     Gen23Minimum,
@@ -168,7 +169,7 @@ pub enum IndependentVoltage {
 }
 
 /// Which type of independent timing margins are supported.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub enum IndependentTiming {
     /// Minimum between right and left margins is returned.
     Gen23Minimum,
@@ -183,7 +184,7 @@ pub enum IndependentTiming {
 }
 
 /// Timing margining specific capabilities result from `READ_LANE_MARGIN_CAP` USB4 port operation.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize)]
 pub struct TimeCaps {
     /// Is time margining supported.
     pub destructive: bool,
@@ -196,7 +197,7 @@ pub struct TimeCaps {
 }
 
 /// Optional voltage range capabilities.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize)]
 pub struct OptionalVoltageCaps {
     /// Maximum voltage offset in `mV`.
     pub max_offset: f64,
@@ -205,7 +206,7 @@ pub struct OptionalVoltageCaps {
 }
 
 /// Margining capabilities result from `READ_LANE_MARGIN_CAP` USB4 port operation.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize)]
 pub struct Caps {
     /// Is hardware margining supported.
     pub hardware: bool,
@@ -706,6 +707,80 @@ impl LaneResult {
                     right: LaneResultGen4Both::new(high_right, rhu),
                 },
             }),
+        }
+    }
+}
+
+/// Single value of [`LaneResult`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MarginValue {
+    /// Margin such as `low` or `right`, or `minimum` if this is minimum of the both sides.
+    pub name: &'static str,
+    /// Which eye this is. Only for Gen 4 links that return both sides.
+    pub eye: Option<Eye>,
+    /// Margin in either `mV` or `UI`.
+    pub value: f64,
+    /// The margin is larger than what can be tested.
+    pub exceeds: bool,
+}
+
+impl LaneResult {
+    /// Returns unit of the values.
+    pub fn unit(&self) -> &'static str {
+        match self {
+            Self::Voltage(_) => "mV",
+            Self::Timing(_) => "UI",
+        }
+    }
+
+    /// Returns all the values regardless of what the port supports.
+    pub fn values(&self) -> Vec<MarginValue> {
+        let margin = |name, value: &ResultValue| {
+            let (value, exceeds) = match *value {
+                ResultValue::Ok(value) => (value, false),
+                ResultValue::Exceeds(value) => (value, true),
+            };
+            MarginValue {
+                name,
+                eye: None,
+                value,
+                exceeds,
+            }
+        };
+        let eye_margin = |name, result: &LaneResultGen4Both| {
+            let (eye, value) = match result {
+                LaneResultGen4Both::UpperEye(value) => (Eye::Upper, value),
+                LaneResultGen4Both::LowerEye(value) => (Eye::Lower, value),
+            };
+            MarginValue {
+                eye: Some(eye),
+                ..margin(name, value)
+            }
+        };
+
+        match self {
+            Self::Voltage(result) => match result {
+                LaneVoltageResult::Minimum(value) => vec![margin("minimum", value)],
+                LaneVoltageResult::Both { low, high } => {
+                    vec![margin("low", low), margin("high", high)]
+                }
+                LaneVoltageResult::High(value) => vec![margin("high", value)],
+                LaneVoltageResult::Low(value) => vec![margin("low", value)],
+                LaneVoltageResult::Gen4Both { low, high } => {
+                    vec![eye_margin("low", low), eye_margin("high", high)]
+                }
+            },
+            Self::Timing(result) => match result {
+                LaneTimingResult::Minimum(value) => vec![margin("minimum", value)],
+                LaneTimingResult::Both { left, right } => {
+                    vec![margin("left", left), margin("right", right)]
+                }
+                LaneTimingResult::Right(value) => vec![margin("right", value)],
+                LaneTimingResult::Left(value) => vec![margin("left", value)],
+                LaneTimingResult::Gen4Both { left, right } => {
+                    vec![eye_margin("left", left), eye_margin("right", right)]
+                }
+            },
         }
     }
 }
@@ -1449,5 +1524,31 @@ mod tests {
         assert_eq!(get("ber_level_contour"), "4");
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn values() {
+        let results = Results::new(
+            &gen4(1),
+            &Mode::Hardware,
+            [ALL | RHU | TIME_TEST, LANES, 0, 0, 0],
+        )
+        .unwrap();
+        let [_, Some(lane), None] = results.margins() else {
+            panic!("wrong lanes");
+        };
+        assert_eq!(lane.unit(), "UI");
+        let values: Vec<_> = lane
+            .values()
+            .iter()
+            .map(|v| (v.name, v.eye, format!("{:.2}", v.value), v.exceeds))
+            .collect();
+        assert_eq!(
+            values,
+            [
+                ("left", Some(Eye::Upper), "0.13".to_string(), true),
+                ("right", Some(Eye::Upper), "0.12".to_string(), false)
+            ]
+        );
     }
 }
