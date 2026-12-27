@@ -16,6 +16,13 @@ def write_row(fields, writer, field_names):
         # Write them
         writer.writerow(f)
 
+def write_entry(fields, writer, entry_names):
+    # These are the same in all the rows of the entry
+    e = {key: fields[0][key] for key in entry_names if key in fields[0]}
+    util.convert_timestamp(e, 'datetime')
+    util.convert_int(e, 'route')
+    writer.writerow(e)
+
 def process_trace(args):
     base = os.path.basename(args.trace)
     base = os.path.splitext(base)[0]
@@ -50,28 +57,18 @@ def process_trace(args):
         ]
         fields_writer = csv.DictWriter(fields_file, fieldnames=field_names)
         fields_writer.writeheader()
-        line = None
+        fields = []
         for row in reader:
-            if not line:
-                # First line in the file
-                line = row['entry']
-                fields = [row]
-            else:
-                if line != row['entry']:
-                    # Write the entries first
-                    e = {key: row[key] for key in entry_names if key in row}
-                    util.convert_timestamp(e, 'datetime')
-                    util.convert_int(e, 'route')
-                    entries_writer.writerow(e)
-                    # Then the fields
-                    write_row(fields, fields_writer, field_names)
-                    line = row['entry']
-                    fields = [row]
-                else:
-                    fields.append(row)
+            if fields and fields[0]['entry'] != row['entry']:
+                write_entry(fields, entries_writer, entry_names)
+                write_row(fields, fields_writer, field_names)
+                fields = []
+            fields.append(row)
 
         # Last one
-        write_row(fields, fields_writer, field_names)
+        if fields:
+            write_entry(fields, entries_writer, entry_names)
+            write_row(fields, fields_writer, field_names)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(prog='process-trace',
