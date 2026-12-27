@@ -8,10 +8,11 @@
 //! The kernel must be compiled with `CONFIG_USB4_DEBUGFS_MARGINING=y`. for these to work.
 
 use std::{
-    fmt,
+    fmt::{self, Display},
     fs::{OpenOptions, read_to_string},
     io::{BufWriter, Error, ErrorKind, Result, Write},
     path::{Path, PathBuf},
+    str::FromStr,
     sync::LazyLock,
 };
 
@@ -43,6 +44,14 @@ by setting following in your kernel .config:
     CONFIG_USB4_DEBUGFS_MARGINING=y
 ";
 
+fn invalid_data(message: impl Display) -> Error {
+    Error::new(ErrorKind::InvalidData, message.to_string())
+}
+
+fn invalid_input(message: impl Display) -> Error {
+    Error::new(ErrorKind::InvalidInput, message.to_string())
+}
+
 fn read_attr(path: &Path, attr: &str) -> Result<String> {
     read_to_string(path.join(attr))
 }
@@ -58,9 +67,11 @@ fn write_attr(path: &Path, attr: &str, value: &str) -> Result<()> {
 
 fn read_ber_level_contour(path: &Path) -> Result<u32> {
     let value = read_attr(path, MARGINING_BER_LEVEL_CONTOUR)?;
-    let caps = BER_LEVEL_RE.captures(&value).unwrap();
 
-    Ok(caps[1].parse::<u32>().unwrap())
+    BER_LEVEL_RE
+        .captures(&value)
+        .and_then(|caps| caps[1].parse().ok())
+        .ok_or_else(|| invalid_data(format!("invalid BER level contour: {}", value.trim())))
 }
 
 fn write_ber_level_contour(path: &Path, value: u32) -> Result<()> {
@@ -69,16 +80,17 @@ fn write_ber_level_contour(path: &Path, value: u32) -> Result<()> {
 
 /// Reads `[value0] value1 value2` attribute and returns the one that is
 /// currently selected (in brackets)
-fn read_select(path: &Path, attr: &str) -> Result<String> {
+fn read_select<T: FromStr<Err = Error>>(path: &Path, attr: &str) -> Result<T> {
     let value = read_attr(path, attr)?;
-    let caps = SELECT_RE.captures(&value).unwrap();
+    let caps = SELECT_RE
+        .captures(&value)
+        .ok_or_else(|| invalid_data(format!("nothing selected in {attr}: {}", value.trim())))?;
 
-    Ok(String::from(&caps[1]))
+    caps[1].parse().map_err(invalid_data)
 }
 
 fn read_margin(path: &Path) -> Result<Margin> {
-    let value: &str = &read_select(path, MARGINING_MARGIN)?;
-    Ok(Margin::from(value))
+    read_select(path, MARGINING_MARGIN)
 }
 
 fn write_margin(path: &Path, value: &Margin) -> Result<()> {
@@ -86,8 +98,7 @@ fn write_margin(path: &Path, value: &Margin) -> Result<()> {
 }
 
 fn read_mode(path: &Path) -> Result<Mode> {
-    let value: &str = &read_select(path, MARGINING_MODE)?;
-    Ok(Mode::from(value))
+    read_select(path, MARGINING_MODE)
 }
 
 fn write_mode(path: &Path, value: &Mode) -> Result<()> {
@@ -95,8 +106,7 @@ fn write_mode(path: &Path, value: &Mode) -> Result<()> {
 }
 
 fn read_test(path: &Path) -> Result<Test> {
-    let value: &str = &read_select(path, MARGINING_TEST)?;
-    Ok(Test::from(value))
+    read_select(path, MARGINING_TEST)
 }
 
 fn write_test(path: &Path, value: &Test) -> Result<()> {
@@ -104,8 +114,7 @@ fn write_test(path: &Path, value: &Test) -> Result<()> {
 }
 
 fn read_lanes(path: &Path) -> Result<Lanes> {
-    let value: &str = &read_select(path, MARGINING_LANES)?;
-    Ok(Lanes::from(value))
+    read_select(path, MARGINING_LANES)
 }
 
 fn write_lanes(path: &Path, value: &Lanes) -> Result<()> {
@@ -114,12 +123,14 @@ fn write_lanes(path: &Path, value: &Lanes) -> Result<()> {
 
 fn read_dwords<const NUM_DWORDS: usize>(path: &Path, attr: &str) -> Result<[u32; NUM_DWORDS]> {
     let value = read_attr(path, attr)?;
-    let lines = value.split('\n');
-    let mut dwords_iter = lines
-        .filter(|line| line.starts_with("0x"))
-        .map(|line| util::parse_hex::<u32>(line).unwrap())
-        .chain(std::iter::repeat(0));
-    Ok(std::array::from_fn(|_| dwords_iter.next().unwrap()))
+    let lines = value.lines().filter(|line| line.starts_with("0x"));
+    let mut dwords = [0; NUM_DWORDS];
+
+    for (dword, line) in dwords.iter_mut().zip(lines) {
+        *dword = util::parse_hex(line)
+            .ok_or_else(|| invalid_data(format!("invalid value in {attr}: {line}")))?;
+    }
+    Ok(dwords)
 }
 
 fn read_results(path: &Path) -> Result<[u32; 3]> {
@@ -189,7 +200,7 @@ pub struct Caps {
 }
 
 impl Caps {
-    fn new(values: [u32; 3], speed: Speed) -> Self {
+    fn new(values: [u32; 3], speed: Speed) -> Result<Self> {
         let (hardware, software, has_time) = match speed {
             Speed::Gen4 => (
                 usb4::margin::cap_2::ModesHW::get_bit(&values),
@@ -211,13 +222,21 @@ impl Caps {
                 Speed::Gen4 => match usb4::margin::cap_2::TimeIndp::get_field(&values) {
                     usb4::margin::cap_2::TIME_INDP_MIN => IndependentTiming::Gen4Minimum,
                     usb4::margin::cap_2::TIME_INDP_BOTH => IndependentTiming::Gen4Both,
-                    _ => panic!("Unsupported independent Gen4 timing margin caps value"),
+                    _ => {
+                        return Err(invalid_data(
+                            "unsupported independent Gen4 timing margin capability",
+                        ));
+                    }
                 },
                 _ => match usb4::margin::cap_1::TimeIndp::get_field(&values) {
                     usb4::margin::cap_1::TIME_INDP_MIN => IndependentTiming::Gen23Minimum,
                     usb4::margin::cap_1::TIME_INDP_EITHER => IndependentTiming::Gen23Either,
                     usb4::margin::cap_1::TIME_INDP_BOTH => IndependentTiming::Gen23Both,
-                    _ => panic!("Unsupported independent timing margin caps value"),
+                    _ => {
+                        return Err(invalid_data(
+                            "unsupported independent timing margin capability",
+                        ));
+                    }
                 },
             };
             let max_offset = {
@@ -239,13 +258,21 @@ impl Caps {
             Speed::Gen4 => match usb4::margin::cap_2::VoltageIndp::get_field(&values) {
                 usb4::margin::cap_2::VOLTAGE_INDP_MIN => IndependentVoltage::Gen4Minimum,
                 usb4::margin::cap_2::VOLTAGE_INDP_BOTH => IndependentVoltage::Gen4Both,
-                _ => panic!("Unsupported independent Gen4 voltage margin caps value"),
+                _ => {
+                    return Err(invalid_data(
+                        "unsupported independent Gen4 voltage margin capability",
+                    ));
+                }
             },
             _ => match usb4::margin::cap_0::VoltageIndp::get_field(&values) {
                 usb4::margin::cap_0::VOLTAGE_INDP_MIN => IndependentVoltage::Gen23Minimum,
                 usb4::margin::cap_0::VOLTAGE_INDP_EITHER => IndependentVoltage::Gen23Either,
                 usb4::margin::cap_0::VOLTAGE_INDP_BOTH => IndependentVoltage::Gen23Both,
-                _ => panic!("Unsupported independent voltage margin caps value"),
+                _ => {
+                    return Err(invalid_data(
+                        "unsupported independent voltage margin capability",
+                    ));
+                }
             },
         };
 
@@ -260,7 +287,7 @@ impl Caps {
             ),
         };
 
-        Self {
+        Ok(Self {
             hardware,
             software,
             all_lanes,
@@ -268,11 +295,11 @@ impl Caps {
             independent_voltage_margins,
             max_voltage_offset,
             voltage_steps,
-        }
+        })
     }
 
     fn with_path(path: &Path, speed: Speed) -> Result<Self> {
-        Ok(Self::new(read_dwords(path, MARGINING_CAPS)?, speed))
+        Self::new(read_dwords(path, MARGINING_CAPS)?, speed)
     }
 }
 
@@ -292,19 +319,21 @@ pub enum Margin {
     Right,
 }
 
-impl From<&str> for Margin {
-    fn from(s: &str) -> Self {
+impl FromStr for Margin {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
         match s {
-            "low" => Self::Low,
-            "high" => Self::High,
-            "left" => Self::Left,
-            "right" => Self::Right,
-            _ => panic!("Error: unsupported margin"),
+            "low" => Ok(Self::Low),
+            "high" => Ok(Self::High),
+            "left" => Ok(Self::Left),
+            "right" => Ok(Self::Right),
+            _ => Err(invalid_input(format!("unsupported margin: {s}"))),
         }
     }
 }
 
-impl fmt::Display for Margin {
+impl Display for Margin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let val = match *self {
             Self::Low => "low",
@@ -325,17 +354,19 @@ pub enum Mode {
     Software,
 }
 
-impl From<&str> for Mode {
-    fn from(s: &str) -> Self {
+impl FromStr for Mode {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
         match s {
-            "hardware" => Self::Hardware,
-            "software" => Self::Software,
-            _ => panic!("Error: unsupported margining mode"),
+            "hardware" => Ok(Self::Hardware),
+            "software" => Ok(Self::Software),
+            _ => Err(invalid_input(format!("unsupported margining mode: {s}"))),
         }
     }
 }
 
-impl fmt::Display for Mode {
+impl Display for Mode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let val = match *self {
             Self::Hardware => "hardware",
@@ -367,19 +398,23 @@ impl Lanes {
     }
 }
 
-impl From<&str> for Lanes {
-    fn from(s: &str) -> Self {
+impl FromStr for Lanes {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
         match s {
-            "0" => Self::Lane0,
-            "1" => Self::Lane1,
-            "2" => Self::Lane2,
-            "all" => Self::All,
-            _ => panic!("Error: unsupported lanes configuration"),
+            "0" => Ok(Self::Lane0),
+            "1" => Ok(Self::Lane1),
+            "2" => Ok(Self::Lane2),
+            "all" => Ok(Self::All),
+            _ => Err(invalid_input(format!(
+                "unsupported lanes configuration: {s}"
+            ))),
         }
     }
 }
 
-impl fmt::Display for Lanes {
+impl Display for Lanes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let val = match *self {
             Self::Lane0 => "0",
@@ -402,17 +437,19 @@ pub enum Test {
     Time,
 }
 
-impl From<&str> for Test {
-    fn from(s: &str) -> Self {
+impl FromStr for Test {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
         match s {
-            "voltage" => Self::Voltage,
-            "time" => Self::Time,
-            _ => panic!("Error: unsupported margining test"),
+            "voltage" => Ok(Self::Voltage),
+            "time" => Ok(Self::Time),
+            _ => Err(invalid_input(format!("unsupported margining test: {s}"))),
         }
     }
 }
 
-impl fmt::Display for Test {
+impl Display for Test {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let val = match *self {
             Self::Voltage => "voltage",
@@ -568,7 +605,7 @@ pub struct Results {
 }
 
 impl Results {
-    fn new(caps: &Caps, values: [u32; 3]) -> Self {
+    fn new(caps: &Caps, values: [u32; 3]) -> Result<Self> {
         let voltage_ratio = caps.max_voltage_offset / caps.voltage_steps as f64;
 
         let test = if usb4::margin::hw_res_0::Time::get_bit(&values) {
@@ -582,18 +619,20 @@ impl Results {
             1 => Lanes::Lane1,
             2 => Lanes::Lane2,
             7 => Lanes::All,
-            lanes => panic!("Error: Unsupported lanes: {lanes:#x}"),
+            lanes => return Err(invalid_data(format!("unsupported lanes: {lanes:#x}"))),
         };
 
-        let time_ratio = if let Some(time) = caps.time {
-            time.max_offset / time.steps as f64
-        } else {
-            0.0
+        let time_ratio = match caps.time {
+            Some(time) => time.max_offset / time.steps as f64,
+            None if test == Test::Time => {
+                return Err(invalid_data("time margins without the capability"));
+            }
+            None => 0.0,
         };
 
         let rhu = usb4::margin::hw_res_0::RHU::get_bit(&values);
 
-        Self {
+        Ok(Self {
             result: values,
             caps: *caps,
             lanes,
@@ -601,7 +640,7 @@ impl Results {
             rhu,
             voltage_ratio,
             time_ratio,
-        }
+        })
     }
 
     fn to_margin(&self, value: u32) -> f64 {
@@ -639,7 +678,7 @@ impl Results {
                 HighRightMarginRX2::get_field(&self.result),
                 HighRightExceedsRX2::get_bit(&self.result),
             ),
-            (Lanes::All, _) => panic!("Invalid lanes"),
+            (Lanes::All, _) => unreachable!("not a single lane"),
         };
         ResultValue::new(self.to_margin(margin_value), exceeds)
     }
@@ -726,7 +765,10 @@ impl Margining {
         self.caps
     }
 
-    /// Returns current BER level contour value if supported.
+    /// Returns current BER level contour value.
+    ///
+    /// This is `None` if hardware margining is not supported, or if the current mode was software
+    /// when this was created. The kernel uses its current value then, unless a new one is set.
     pub fn ber_level_contour(&self) -> Option<u32> {
         self.ber_level_contour
     }
@@ -799,12 +841,17 @@ impl Margining {
     /// Returns [`Results`] object if the test succeeded. If there was an error a [`Result`] is
     /// returned instead. This function can be called several times, changing parameters if needed.
     pub fn run(&mut self) -> Result<Results> {
-        if self.mode == Mode::Hardware {
-            write_ber_level_contour(&self.path, self.ber_level_contour.unwrap())?;
+        // The rest depend on this. For example the BER level contour is only accessible in the
+        // hardware mode.
+        write_mode(&self.path, &self.mode)?;
+
+        if self.mode == Mode::Hardware
+            && let Some(ber_level_contour) = self.ber_level_contour
+        {
+            write_ber_level_contour(&self.path, ber_level_contour)?;
         }
 
         write_lanes(&self.path, &self.lanes)?;
-        write_mode(&self.path, &self.mode)?;
         write_test(&self.path, &self.test)?;
 
         if let Some(margin) = &self.margin {
@@ -816,12 +863,13 @@ impl Margining {
 
         // Read back results
         let results = read_results(&self.path)?;
-        Ok(Results::new(&self.caps, results))
+        Results::new(&self.caps, results)
     }
 
     /// Attaches margining to a given USB4 port or retimer.
     pub fn new(address: &Address) -> Result<Self> {
-        let mut device = find_device(address)?.unwrap();
+        let no_device = || Error::new(ErrorKind::NotFound, "no such device");
+        let mut device = find_device(address)?.ok_or_else(no_device)?;
         let mut path_buf = debugfs::path_buf()?;
         let speed: Speed;
 
@@ -854,7 +902,7 @@ impl Margining {
                     domain: *domain,
                     route: *route,
                 })?
-                .unwrap();
+                .ok_or_else(no_device)?;
 
                 parent.read_adapters()?;
 
@@ -868,7 +916,10 @@ impl Margining {
         }
 
         path_buf.push(MARGINING_DIR);
+        Self::with_path(path_buf, speed)
+    }
 
+    fn with_path(path_buf: PathBuf, speed: Speed) -> Result<Self> {
         let path = path_buf.as_path();
         let caps = match Caps::with_path(path, speed) {
             Err(err) if err.kind() == ErrorKind::NotFound => {
@@ -886,7 +937,8 @@ impl Margining {
             return Err(Error::from(ErrorKind::Unsupported));
         }
 
-        let ber_level_contour = if caps.hardware {
+        let mode = read_mode(path)?;
+        let ber_level_contour = if mode == Mode::Hardware {
             Some(read_ber_level_contour(path)?)
         } else {
             None
@@ -902,7 +954,6 @@ impl Margining {
         };
 
         let test = read_test(path)?;
-        let mode = read_mode(path)?;
         let lanes = read_lanes(path)?;
 
         Ok(Margining {
@@ -934,20 +985,19 @@ mod tests {
     const LANES: u32 = 10 | 11 << 8 | 12 << 16 | (13 | 0x80) << 24;
 
     fn gen3(indp: u32) -> Caps {
-        Caps::new(
-            [0x1 | 1 << 5 | VOLTAGE | indp << 3, TIME | indp << 9, 0],
-            Speed::Gen3,
-        )
+        let cap = 0x1 | 1 << 5 | VOLTAGE | indp << 3;
+        Caps::new([cap, TIME | indp << 9, 0], Speed::Gen3).unwrap()
     }
 
     fn gen4(indp: u32) -> Caps {
         // Offset is 74 / 2 mV in 37 steps so 1 mV each. Time steps are not Gen 4 specific.
         let cap = 0x1 | 1 << 2 | 37 << 9 | indp << 16 | indp << 18;
-        Caps::new([0, TIME, cap], Speed::Gen4)
+        Caps::new([0, TIME, cap], Speed::Gen4).unwrap()
     }
 
     fn margins(caps: &Caps, selected: u32, rx2: u32) -> Vec<String> {
         Results::new(caps, [selected, LANES, rx2])
+            .unwrap()
             .margins()
             .iter()
             .flatten()
@@ -1007,5 +1057,25 @@ mod tests {
             margins(&gen4(1), TIME_TEST, 0),
             ["Timing(Gen4Both { left: LowerEye(Ok(0.11)), right: LowerEye(Ok(0.10)) })"]
         );
+    }
+
+    #[test]
+    fn invalid() {
+        let kind = |result: Result<Caps>| result.unwrap_err().kind();
+        assert_eq!(
+            kind(Caps::new([3 << 3, 0, 0], Speed::Gen3)),
+            ErrorKind::InvalidData
+        );
+        assert_eq!(
+            kind(Caps::new([0, 0, 2 << 16], Speed::Gen4)),
+            ErrorKind::InvalidData
+        );
+
+        // No such lane, and no time margining.
+        assert!(Results::new(&gen3(0), [5, LANES, 0]).is_err());
+        let caps = Caps::new([1 | VOLTAGE, 0, 0], Speed::Gen3).unwrap();
+        assert!(Results::new(&caps, [TIME_TEST, LANES, 0]).is_err());
+
+        assert!("sideways".parse::<Margin>().is_err());
     }
 }
