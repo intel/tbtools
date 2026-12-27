@@ -136,6 +136,7 @@ fn dump_change_event(change_event: &ChangeEvent) {
                 TunnelEvent::Deactivated => ("deactivated", None),
                 TunnelEvent::LowBandwidth => ("low bandwidth", Some(Yellow)),
                 TunnelEvent::NoBandwidth => ("no bandwidth", Some(Red)),
+                TunnelEvent::Unknown(event) => (event.as_str(), None),
             };
             if io::stdout().is_terminal()
                 && let Some(color) = color

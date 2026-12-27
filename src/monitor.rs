@@ -30,6 +30,8 @@ pub enum TunnelEvent {
     LowBandwidth,
     /// Not enough bandwitdh available for the tunnel.
     NoBandwidth,
+    /// Event we do not know about, as the kernel calls it.
+    Unknown(String),
 }
 
 impl From<&str> for TunnelEvent {
@@ -40,19 +42,20 @@ impl From<&str> for TunnelEvent {
             "deactivated" => Self::Deactivated,
             "low bandwidth" => Self::LowBandwidth,
             "insufficient bandwidth" => Self::NoBandwidth,
-            _ => panic!("unknown tunneling event"),
+            _ => Self::Unknown(s.to_string()),
         }
     }
 }
 
 impl Display for TunnelEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let s = match *self {
+        let s = match self {
             Self::Activated => "activated",
             Self::Changed => "changed",
             Self::Deactivated => "deactivated",
             Self::LowBandwidth => "low bandwidth",
             Self::NoBandwidth => "insufficient bandwidth",
+            Self::Unknown(event) => event,
         };
         write!(f, "{s}")
     }
@@ -241,5 +244,21 @@ impl Builder {
     pub fn build(self) -> Result<Monitor> {
         let socket = self.builder.listen()?;
         Ok(Monitor::new(socket))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tunnel_event() {
+        for name in ["activated", "insufficient bandwidth", "something new"] {
+            assert_eq!(TunnelEvent::from(name).to_string(), name);
+        }
+        assert!(matches!(
+            TunnelEvent::from("something new"),
+            TunnelEvent::Unknown(_)
+        ));
     }
 }
