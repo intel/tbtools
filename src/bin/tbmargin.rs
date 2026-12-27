@@ -141,16 +141,6 @@ fn show_lane_result(idx: usize, lane_result: &LaneResult) {
     };
 }
 
-macro_rules! show_errors {
-    ($l:expr, $res:ident) => {{
-        println!(
-            "Lane {} margin errors : {}",
-            $l,
-            color_counter($res.error_counter($l).0)
-        );
-    }};
-}
-
 fn show_hardware_results(results: &Results) {
     let margins = results.margins();
 
@@ -161,26 +151,19 @@ fn show_hardware_results(results: &Results) {
     }
 }
 
-fn show_software_results(lane: Lanes, test: &Test, results: &Results) {
-    match *test {
-        Test::Voltage => match lane {
-            Lanes::Lane0 | Lanes::All => show_errors!(Lanes::Lane0, results),
-            Lanes::Lane1 => show_errors!(lane, results),
-            Lanes::Lane2 => show_errors!(lane, results),
-        },
-        Test::Time => match lane {
-            Lanes::Lane0 | Lanes::All => show_errors!(Lanes::Lane0, results),
-            Lanes::Lane1 => show_errors!(lane, results),
-            Lanes::Lane2 => show_errors!(lane, results),
-        },
+fn show_software_results(results: &Results) {
+    for (idx, errors) in results.errors().iter().enumerate() {
+        if let Some(errors) = errors {
+            println!("Lane {idx} margin errors : {}", color_counter(*errors));
+        }
     }
 }
 
-fn show_results(lane: Lanes, test: &Test, mode: &Mode, results: &Results) {
+fn show_results(mode: &Mode, results: &Results) {
     if *mode == Mode::Hardware {
         show_hardware_results(results)
     } else {
-        show_software_results(lane, test, results)
+        show_software_results(results)
     }
 }
 
@@ -288,10 +271,10 @@ fn run_margining(args: &Args, margining: &mut Margining) -> Result<()> {
             if !margins.is_empty() {
                 for margin in &margins {
                     margining.set_margin(margin);
-                    show_results(lane, test, &margining.mode(), &margining.run()?);
+                    show_results(&margining.mode(), &margining.run()?);
                 }
             } else {
-                show_results(lane, test, &margining.mode(), &margining.run()?);
+                show_results(&margining.mode(), &margining.run()?);
             }
         }
 

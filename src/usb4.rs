@@ -86,12 +86,16 @@ pub mod margin {
         pub type Time = RegBit<5>;
         pub type VoltageSteps = RegField<12, 6>;
         pub type MaxVoltageOffset = RegField<18, 13>;
+        pub type OptionalVoltage = RegBit<19>;
+        pub type OptionalVoltageSteps = RegField<26, 20>;
+        pub type ExtendedErrorCounter = RegBit<28>;
     }
 
     pub mod cap_1 {
         use crate::util;
         type RegBit<const BIT: u32> = util::RegBit<1, BIT>;
         type RegField<const LOW: u32, const HIGH: u32> = util::RegField<1, LOW, HIGH>;
+        pub type MaxOptionalVoltageOffset = RegField<7, 0>;
         pub type TimeDestr = RegBit<8>;
         pub type TimeIndp = RegField<10, 9>;
         pub const TIME_INDP_MIN: u32 = 0;
@@ -99,6 +103,8 @@ pub mod margin {
         pub const TIME_INDP_BOTH: u32 = 2;
         pub type TimeSteps = RegField<15, 11>;
         pub type TimeOffset = RegField<20, 16>;
+        pub type MinBER = RegField<25, 21>;
+        pub type MaxBER = RegField<30, 26>;
     }
 
     pub mod cap_2 {
@@ -125,6 +131,7 @@ pub mod margin {
         pub type LaneSelect = RegField<2, 0>;
         pub type Time = RegBit<3>;
         pub type RHU = RegBit<4>;
+        pub type OptionalVoltage = RegBit<10>;
     }
 
     pub mod hw_res_1 {

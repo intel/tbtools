@@ -30,12 +30,17 @@ static SELECT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[(\w+)\]").un
 const MARGINING_DIR: &str = "margining";
 const MARGINING_BER_LEVEL_CONTOUR: &str = "ber_level_contour";
 const MARGINING_CAPS: &str = "caps";
+const MARGINING_DWELL_TIME: &str = "dwell_time";
+const MARGINING_ERROR_COUNTER: &str = "error_counter";
+const MARGINING_EYE: &str = "eye";
 const MARGINING_LANES: &str = "lanes";
 const MARGINING_MARGIN: &str = "margin";
 const MARGINING_MODE: &str = "mode";
+const MARGINING_OPTIONAL_VOLTAGE_OFFSET: &str = "optional_voltage_offset";
 const MARGINING_RESULTS: &str = "results";
 const MARGINING_RUN: &str = "run";
 const MARGINING_TEST: &str = "test";
+const MARGINING_VOLTAGE_TIME_OFFSET: &str = "voltage_time_offset";
 
 const MARGINING_HELP: &str = "Note margining support needs to be built into the Thunderbolt driver
 by setting following in your kernel .config:
@@ -74,10 +79,6 @@ fn read_ber_level_contour(path: &Path) -> Result<u32> {
         .ok_or_else(|| invalid_data(format!("invalid BER level contour: {}", value.trim())))
 }
 
-fn write_ber_level_contour(path: &Path, value: u32) -> Result<()> {
-    write_attr(path, MARGINING_BER_LEVEL_CONTOUR, &value.to_string())
-}
-
 /// Reads `[value0] value1 value2` attribute and returns the one that is
 /// currently selected (in brackets)
 fn read_select<T: FromStr<Err = Error>>(path: &Path, attr: &str) -> Result<T> {
@@ -89,12 +90,26 @@ fn read_select<T: FromStr<Err = Error>>(path: &Path, attr: &str) -> Result<T> {
     caps[1].parse().map_err(invalid_data)
 }
 
-fn read_margin(path: &Path) -> Result<Margin> {
-    read_select(path, MARGINING_MARGIN)
+fn read_number(path: &Path, attr: &str) -> Result<u32> {
+    let value = read_attr(path, attr)?;
+    let value = value.trim();
+
+    value
+        .parse()
+        .map_err(|_| invalid_data(format!("invalid value in {attr}: {value}")))
 }
 
-fn write_margin(path: &Path, value: &Margin) -> Result<()> {
-    write_attr(path, MARGINING_MARGIN, &value.to_string())
+/// Attributes that older kernels do not have, or that do not apply to this port are `None`.
+fn optional<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+fn read_margin(path: &Path) -> Result<Margin> {
+    read_select(path, MARGINING_MARGIN)
 }
 
 fn read_mode(path: &Path) -> Result<Mode> {
@@ -133,7 +148,7 @@ fn read_dwords<const NUM_DWORDS: usize>(path: &Path, attr: &str) -> Result<[u32;
     Ok(dwords)
 }
 
-fn read_results(path: &Path) -> Result<[u32; 3]> {
+fn read_results(path: &Path) -> Result<[u32; 5]> {
     read_dwords(path, MARGINING_RESULTS)
 }
 
@@ -180,6 +195,15 @@ pub struct TimeCaps {
     pub steps: u32,
 }
 
+/// Optional voltage range capabilities.
+#[derive(Debug, Clone, Copy)]
+pub struct OptionalVoltageCaps {
+    /// Maximum voltage offset in `mV`.
+    pub max_offset: f64,
+    /// Number of voltage margining steps supported.
+    pub steps: u32,
+}
+
 /// Margining capabilities result from `READ_LANE_MARGIN_CAP` USB4 port operation.
 #[derive(Debug, Clone, Copy)]
 pub struct Caps {
@@ -197,6 +221,12 @@ pub struct Caps {
     pub max_voltage_offset: f64,
     /// Number of voltage margining steps supported.
     pub voltage_steps: u32,
+    /// Extended voltage range if supported. Only applies to Gen 2 and Gen 3 links.
+    pub optional_voltage: Option<OptionalVoltageCaps>,
+    /// Minimum and maximum BER level contour supported by the hardware margining.
+    pub ber_level_contour: Option<(u32, u32)>,
+    /// Are the error counters of the software margining 16 bits instead of 4.
+    pub extended_error_counter: bool,
 }
 
 impl Caps {
@@ -287,6 +317,21 @@ impl Caps {
             ),
         };
 
+        let has_optional_voltage =
+            speed != Speed::Gen4 && usb4::margin::cap_0::OptionalVoltage::get_bit(&values);
+        let optional_voltage = has_optional_voltage.then(|| OptionalVoltageCaps {
+            max_offset: 74.0
+                + usb4::margin::cap_1::MaxOptionalVoltageOffset::get_field(&values) as f64 * 2.0,
+            steps: usb4::margin::cap_0::OptionalVoltageSteps::get_field(&values),
+        });
+
+        let ber_level_contour = hardware.then(|| {
+            (
+                usb4::margin::cap_1::MinBER::get_field(&values),
+                usb4::margin::cap_1::MaxBER::get_field(&values),
+            )
+        });
+
         Ok(Self {
             hardware,
             software,
@@ -295,6 +340,9 @@ impl Caps {
             independent_voltage_margins,
             max_voltage_offset,
             voltage_steps,
+            optional_voltage,
+            ber_level_contour,
+            extended_error_counter: usb4::margin::cap_0::ExtendedErrorCounter::get_bit(&values),
         })
     }
 
@@ -421,6 +469,78 @@ impl Display for Lanes {
             Self::Lane1 => "1",
             Self::Lane2 => "2",
             Self::All => "all",
+        };
+        write!(f, "{val}")
+    }
+}
+
+/// What to do with the error counters when software margining is run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ErrorCounter {
+    /// Leave the counters as they are.
+    Nop,
+    /// Clear the counters.
+    Clear,
+    /// Run the test until there are errors or the dwell time has passed.
+    Start,
+    /// Stop the counters.
+    Stop,
+}
+
+impl FromStr for ErrorCounter {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "nop" => Ok(Self::Nop),
+            "clear" => Ok(Self::Clear),
+            "start" => Ok(Self::Start),
+            "stop" => Ok(Self::Stop),
+            _ => Err(invalid_input(format!(
+                "unsupported error counter operation: {s}"
+            ))),
+        }
+    }
+}
+
+impl Display for ErrorCounter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let val = match *self {
+            Self::Nop => "nop",
+            Self::Clear => "clear",
+            Self::Start => "start",
+            Self::Stop => "stop",
+        };
+        write!(f, "{val}")
+    }
+}
+
+/// Which eye of the Gen 4 PAM3 signal is tested.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Eye {
+    /// Lower eye.
+    Lower,
+    /// Upper eye.
+    Upper,
+}
+
+impl FromStr for Eye {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "lower" => Ok(Self::Lower),
+            "upper" => Ok(Self::Upper),
+            _ => Err(invalid_input(format!("unsupported eye: {s}"))),
+        }
+    }
+}
+
+impl Display for Eye {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let val = match *self {
+            Self::Lower => "lower",
+            Self::Upper => "upper",
         };
         write!(f, "{val}")
     }
@@ -595,7 +715,8 @@ impl LaneResult {
 /// These are returned from [`Margining::run()`] after successful execution.
 #[derive(Debug)]
 pub struct Results {
-    result: [u32; 3],
+    mode: Mode,
+    result: [u32; 5],
     caps: Caps,
     test: Test,
     lanes: Lanes,
@@ -605,8 +726,13 @@ pub struct Results {
 }
 
 impl Results {
-    fn new(caps: &Caps, values: [u32; 3]) -> Result<Self> {
-        let voltage_ratio = caps.max_voltage_offset / caps.voltage_steps as f64;
+    fn new(caps: &Caps, mode: &Mode, values: [u32; 5]) -> Result<Self> {
+        let voltage_ratio = match caps.optional_voltage {
+            Some(optional) if usb4::margin::hw_res_0::OptionalVoltage::get_bit(&values) => {
+                optional.max_offset / optional.steps as f64
+            }
+            _ => caps.max_voltage_offset / caps.voltage_steps as f64,
+        };
 
         let test = if usb4::margin::hw_res_0::Time::get_bit(&values) {
             Test::Time
@@ -633,6 +759,7 @@ impl Results {
         let rhu = usb4::margin::hw_res_0::RHU::get_bit(&values);
 
         Ok(Self {
+            mode: mode.clone(),
             result: values,
             caps: *caps,
             lanes,
@@ -683,14 +810,15 @@ impl Results {
         ResultValue::new(self.to_margin(margin_value), exceeds)
     }
 
-    /// Returns margins of each lane that was tested.
+    /// Returns margins of each lane that was tested with hardware margining.
     ///
     /// The values are in either `mV` or `UI` depending on the test. If all the lanes were tested,
     /// the last one is only there if the link is asymmetric with 3 receivers.
     pub fn margins(&self) -> [Option<LaneResult>; 3] {
         let handle_lane = |l: Lanes| {
             // Without the third receiver there are no results for it.
-            let is_tested = self.lanes.intersects_with(l)
+            let is_tested = self.mode == Mode::Hardware
+                && self.lanes.intersects_with(l)
                 && (l != Lanes::Lane2 || self.lanes == Lanes::Lane2 || self.result[2] != 0);
             is_tested.then(|| {
                 LaneResult::new(
@@ -709,18 +837,29 @@ impl Results {
         ]
     }
 
-    /// Returns error counters used with software margining.
-    pub fn error_counter(&self, lane: Lanes) -> (u32, u32) {
-        let lane0_counter = usb4::margin::sw_err::RX0::get_field(&self.result);
-        let lane1_counter = usb4::margin::sw_err::RX1::get_field(&self.result);
-        let lane2_counter = usb4::margin::sw_err::RX2::get_field(&self.result);
+    /// Returns error counters of each lane that was tested with software margining.
+    ///
+    /// If all the lanes were tested, the last one is only there if it has errors. It is only used
+    /// with asymmetric links that have 3 receivers.
+    pub fn errors(&self) -> [Option<u32>; 3] {
+        let counters = [
+            usb4::margin::sw_err::RX0::get_field(&self.result),
+            usb4::margin::sw_err::RX1::get_field(&self.result),
+            usb4::margin::sw_err::RX2::get_field(&self.result),
+        ];
+        let lanes = [Lanes::Lane0, Lanes::Lane1, Lanes::Lane2];
 
-        match lane {
-            Lanes::Lane0 => (lane0_counter, 0u32),
-            Lanes::Lane1 => (lane1_counter, 0u32),
-            Lanes::Lane2 => (lane2_counter, 0u32),
-            Lanes::All => (lane0_counter, lane1_counter),
-        }
+        std::array::from_fn(|i| {
+            let mut errors = counters[i];
+            // The rest of the bits are in a separate double word for each lane.
+            if self.caps.extended_error_counter {
+                errors |= (self.result[i + 2] & 0xfff) << 4;
+            }
+            let is_tested = self.mode == Mode::Software
+                && self.lanes.intersects_with(lanes[i])
+                && (lanes[i] != Lanes::Lane2 || self.lanes == Lanes::Lane2 || errors != 0);
+            is_tested.then_some(errors)
+        })
     }
 }
 
@@ -754,6 +893,11 @@ pub struct Margining {
     margin: Option<Margin>,
     mode: Mode,
     ber_level_contour: Option<u32>,
+    voltage_time_offset: Option<u32>,
+    error_counter: Option<ErrorCounter>,
+    dwell_time: Option<u32>,
+    optional_voltage_offset: Option<bool>,
+    eye: Option<Eye>,
     lanes: Lanes,
     test: Test,
     path: PathBuf,
@@ -776,6 +920,66 @@ impl Margining {
     /// Sets new BER level contour value.
     pub fn set_ber_level_contour(&mut self, ber_level_contour: u32) {
         self.ber_level_contour = Some(ber_level_contour)
+    }
+
+    /// Returns the offset used in software margining, in voltage or time steps.
+    ///
+    /// This and the other settings of software margining are `None` if it is not supported, or if
+    /// the current mode was hardware when this was created. The kernel uses its current values then,
+    /// unless new ones are set.
+    pub fn voltage_time_offset(&self) -> Option<u32> {
+        self.voltage_time_offset
+    }
+
+    /// Sets the offset used in software margining.
+    ///
+    /// Maximum is the number of steps in the capabilities, depending on the test.
+    pub fn set_voltage_time_offset(&mut self, offset: u32) {
+        self.voltage_time_offset = Some(offset)
+    }
+
+    /// Returns what is done to the error counters in software margining.
+    pub fn error_counter(&self) -> Option<ErrorCounter> {
+        self.error_counter
+    }
+
+    /// Sets what is done to the error counters in software margining.
+    ///
+    /// This must be [`ErrorCounter::Start`] to run the test.
+    pub fn set_error_counter(&mut self, error_counter: ErrorCounter) {
+        self.error_counter = Some(error_counter)
+    }
+
+    /// Returns how long software margining is run in `ms`.
+    pub fn dwell_time(&self) -> Option<u32> {
+        self.dwell_time
+    }
+
+    /// Sets how long software margining is run in `ms`.
+    ///
+    /// The kernel limits this, so check [`dwell_time()`](Self::dwell_time) after the test.
+    pub fn set_dwell_time(&mut self, dwell_time: u32) {
+        self.dwell_time = Some(dwell_time)
+    }
+
+    /// Is the optional voltage range used. Returns `None` if it is not supported.
+    pub fn optional_voltage_offset(&self) -> Option<bool> {
+        self.optional_voltage_offset
+    }
+
+    /// Selects between the mandatory and the optional voltage range.
+    pub fn set_optional_voltage_offset(&mut self, enable: bool) {
+        self.optional_voltage_offset = Some(enable)
+    }
+
+    /// Returns the eye that is tested. This is `None` if the link is not Gen 4.
+    pub fn eye(&self) -> Option<Eye> {
+        self.eye
+    }
+
+    /// Sets the eye to be tested.
+    pub fn set_eye(&mut self, eye: Eye) {
+        self.eye = Some(eye)
     }
 
     /// Returns the lanes currently used for margining.
@@ -832,8 +1036,38 @@ impl Margining {
     }
 
     /// Sets desired margining "test".
+    ///
+    /// If one side is selected with [`set_margin()`](Self::set_margin) it changes to the
+    /// corresponding one of this test.
     pub fn set_test(&mut self, test: &Test) {
         self.test = *test;
+        self.margin = self.margin.take().map(|margin| match (test, margin) {
+            (Test::Voltage, Margin::Left) => Margin::Low,
+            (Test::Voltage, Margin::Right) => Margin::High,
+            (Test::Time, Margin::Low) => Margin::Left,
+            (Test::Time, Margin::High) => Margin::Right,
+            (_, margin) => margin,
+        });
+    }
+
+    /// The kernel uses the maximum if the offset is too large, so check it here.
+    fn check_offset(&self) -> Result<()> {
+        let Some(offset) = self.voltage_time_offset else {
+            return Ok(());
+        };
+        let max = match (self.test, self.caps.optional_voltage, self.caps.time) {
+            (Test::Time, _, time) => time.map_or(0, |time| time.steps),
+            (Test::Voltage, Some(optional), _) if self.optional_voltage_offset == Some(true) => {
+                optional.steps
+            }
+            (Test::Voltage, ..) => self.caps.voltage_steps,
+        };
+        if offset > max {
+            return Err(invalid_input(format!(
+                "offset {offset} is too large, maximum is {max}"
+            )));
+        }
+        Ok(())
     }
 
     /// Runs margining according to the configured settings.
@@ -841,21 +1075,51 @@ impl Margining {
     /// Returns [`Results`] object if the test succeeded. If there was an error a [`Result`] is
     /// returned instead. This function can be called several times, changing parameters if needed.
     pub fn run(&mut self) -> Result<Results> {
+        if self.is_software() {
+            self.check_offset()?;
+        }
+
         // The rest depend on this. For example the BER level contour is only accessible in the
         // hardware mode.
         write_mode(&self.path, &self.mode)?;
-
-        if self.mode == Mode::Hardware
-            && let Some(ber_level_contour) = self.ber_level_contour
-        {
-            write_ber_level_contour(&self.path, ber_level_contour)?;
-        }
-
         write_lanes(&self.path, &self.lanes)?;
         write_test(&self.path, &self.test)?;
 
-        if let Some(margin) = &self.margin {
-            write_margin(&self.path, margin)?;
+        let write = |attr, value: Option<String>| match value {
+            Some(value) => write_attr(&self.path, attr, &value),
+            None => Ok(()),
+        };
+
+        write(
+            MARGINING_MARGIN,
+            self.margin.as_ref().map(Margin::to_string),
+        )?;
+        write(MARGINING_EYE, self.eye.map(|eye| eye.to_string()))?;
+        write(
+            MARGINING_OPTIONAL_VOLTAGE_OFFSET,
+            self.optional_voltage_offset
+                .map(|enable| u32::from(enable).to_string()),
+        )?;
+
+        if self.is_hardware() {
+            write(
+                MARGINING_BER_LEVEL_CONTOUR,
+                self.ber_level_contour.map(|level| level.to_string()),
+            )?;
+        } else {
+            // Limits of this depend on the test and the voltage range.
+            write(
+                MARGINING_VOLTAGE_TIME_OFFSET,
+                self.voltage_time_offset.map(|offset| offset.to_string()),
+            )?;
+            write(
+                MARGINING_ERROR_COUNTER,
+                self.error_counter.map(|counter| counter.to_string()),
+            )?;
+            if let Some(dwell_time) = self.dwell_time {
+                write_attr(&self.path, MARGINING_DWELL_TIME, &dwell_time.to_string())?;
+                self.dwell_time = Some(read_number(&self.path, MARGINING_DWELL_TIME)?);
+            }
         }
 
         // Start the test
@@ -863,7 +1127,7 @@ impl Margining {
 
         // Read back results
         let results = read_results(&self.path)?;
-        Results::new(&self.caps, results)
+        Results::new(&self.caps, &self.mode, results)
     }
 
     /// Attaches margining to a given USB4 port or retimer.
@@ -953,6 +1217,19 @@ impl Margining {
             None
         };
 
+        let (voltage_time_offset, error_counter, dwell_time) = if mode == Mode::Software {
+            (
+                optional(read_number(path, MARGINING_VOLTAGE_TIME_OFFSET))?,
+                optional(read_select(path, MARGINING_ERROR_COUNTER))?,
+                optional(read_number(path, MARGINING_DWELL_TIME))?,
+            )
+        } else {
+            (None, None, None)
+        };
+        let optional_voltage_offset =
+            optional(read_number(path, MARGINING_OPTIONAL_VOLTAGE_OFFSET))?.map(|value| value != 0);
+        let eye = optional(read_select(path, MARGINING_EYE))?;
+
         let test = read_test(path)?;
         let lanes = read_lanes(path)?;
 
@@ -961,6 +1238,11 @@ impl Margining {
             margin,
             mode,
             ber_level_contour,
+            voltage_time_offset,
+            error_counter,
+            dwell_time,
+            optional_voltage_offset,
+            eye,
             lanes,
             test,
             path: path_buf,
@@ -996,7 +1278,7 @@ mod tests {
     }
 
     fn margins(caps: &Caps, selected: u32, rx2: u32) -> Vec<String> {
-        Results::new(caps, [selected, LANES, rx2])
+        Results::new(caps, &Mode::Hardware, [selected, LANES, rx2, 0, 0])
             .unwrap()
             .margins()
             .iter()
@@ -1072,10 +1354,100 @@ mod tests {
         );
 
         // No such lane, and no time margining.
-        assert!(Results::new(&gen3(0), [5, LANES, 0]).is_err());
+        assert!(Results::new(&gen3(0), &Mode::Hardware, [5, LANES, 0, 0, 0]).is_err());
         let caps = Caps::new([1 | VOLTAGE, 0, 0], Speed::Gen3).unwrap();
-        assert!(Results::new(&caps, [TIME_TEST, LANES, 0]).is_err());
+        assert!(Results::new(&caps, &Mode::Hardware, [TIME_TEST, LANES, 0, 0, 0]).is_err());
 
         assert!("sideways".parse::<Margin>().is_err());
+    }
+
+    #[test]
+    fn optional_voltage() {
+        // Optional range is 74 + 2 * 38 = 150 mV in 50 steps so 3 mV each.
+        let cap = 0x1 | VOLTAGE | 1 << 19 | 50 << 20;
+        let caps = Caps::new([cap, 38, 0], Speed::Gen3).unwrap();
+        assert_eq!(margins(&caps, 0, 0), ["Voltage(Minimum(Ok(20.00)))"]);
+        assert_eq!(margins(&caps, 1 << 10, 0), ["Voltage(Minimum(Ok(30.00)))"]);
+    }
+
+    #[test]
+    fn errors() {
+        let errors = |cap: u32, values| {
+            let caps = Caps::new([0x2 | VOLTAGE | cap, 0, 0], Speed::Gen3).unwrap();
+            Results::new(&caps, &Mode::Software, values)
+                .unwrap()
+                .errors()
+        };
+        assert_eq!(errors(0, [ALL, 0x21, 0, 0, 0]), [Some(1), Some(2), None]);
+        assert_eq!(errors(0, [1, 0x20, 0, 0, 0]), [None, Some(2), None]);
+        assert_eq!(errors(0, [2, 0, 0, 0, 0]), [None, None, Some(0)]);
+        assert_eq!(
+            errors(1 << 28, [ALL, 0x21, 1, 0, 0]),
+            [Some(0x11), Some(2), None]
+        );
+    }
+
+    #[test]
+    fn settings() {
+        let dir = std::env::temp_dir().join(format!("tbtools-margining-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let set = |attr: &str, value: &str| std::fs::write(dir.join(attr), value).unwrap();
+        // These are not truncated when written so only check the first line.
+        let get = |attr: &str| {
+            let value = read_attr(&dir, attr).unwrap();
+            value.lines().next().unwrap_or_default().to_string()
+        };
+
+        // Both modes, and one side at a time.
+        set(
+            "caps",
+            &format!(
+                "0x{:08x}\n0x{:08x}\n0x0\n",
+                0x3 | 1 << 3 | 1 << 5 | VOLTAGE,
+                TIME | 1 << 9
+            ),
+        );
+        set("mode", "[software] hardware\n");
+        set("lanes", "[0] 1\n");
+        set("test", "[voltage] time\n");
+        set("margin", "[low] high\n");
+        set("results", "0x0\n0x3\n");
+        set("run", "");
+        set("voltage_time_offset", "0\n");
+        set("error_counter", "nop [clear] start stop\n");
+        set("dwell_time", "100\n");
+        set("ber_level_contour", "");
+
+        let mut margining = Margining::with_path(dir.clone(), Speed::Gen3).unwrap();
+        assert!(margining.is_software());
+        assert_eq!(margining.ber_level_contour(), None);
+        assert_eq!(margining.error_counter(), Some(ErrorCounter::Clear));
+        assert_eq!(margining.optional_voltage_offset(), None);
+        assert_eq!(margining.eye(), None);
+
+        margining.set_test(&Test::Time);
+        margining.set_error_counter(ErrorCounter::Start);
+        margining.set_dwell_time(250);
+        margining.set_voltage_time_offset(21);
+        assert_eq!(margining.run().unwrap_err().kind(), ErrorKind::InvalidInput);
+        assert_eq!(get("run"), "");
+
+        margining.set_voltage_time_offset(20);
+        assert_eq!(margining.run().unwrap().errors(), [Some(3), None, None]);
+        assert_eq!(get("mode"), "software");
+        assert_eq!(get("test"), "time");
+        assert_eq!(get("margin"), "left");
+        assert_eq!(get("voltage_time_offset"), "20");
+        assert_eq!(get("error_counter"), "start");
+        assert_eq!(margining.dwell_time(), Some(250));
+        assert_eq!(get("run"), "1");
+
+        margining.set_mode(&Mode::Hardware);
+        margining.set_ber_level_contour(4);
+        margining.run().unwrap();
+        assert_eq!(get("mode"), "hardware");
+        assert_eq!(get("ber_level_contour"), "4");
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
