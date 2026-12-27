@@ -1029,7 +1029,8 @@ pub fn find_devices(address: Option<&Address>) -> io::Result<Vec<Device>> {
         Some(Address::Domain { domain }) => {
             enumerator.match_sysname(format!("domain{domain}"))?;
         }
-        Some(Address::Router { domain, route }) => {
+        // Adapters are not devices so this is the router they belong to.
+        Some(Address::Router { domain, route } | Address::Adapter { domain, route, .. }) => {
             enumerator.match_property("DEVTYPE", Kind::Router.to_string())?;
             enumerator.match_sysname(format!("{domain}-{route:x}"))?;
         }
@@ -1045,7 +1046,15 @@ pub fn find_devices(address: Option<&Address>) -> io::Result<Vec<Device>> {
         }) => {
             enumerator.match_sysname(format!("{domain}-{route:x}:{adapter}.{index}"))?;
         }
-        _ => (),
+        Some(Address::Service {
+            domain,
+            route,
+            index,
+        }) => {
+            enumerator.match_property("DEVTYPE", Kind::Service.to_string())?;
+            enumerator.match_sysname(format!("{domain}-{route:x}.{index}"))?;
+        }
+        None => (),
     }
 
     let mut devices = Vec::new();
@@ -1063,7 +1072,9 @@ pub fn find_devices(address: Option<&Address>) -> io::Result<Vec<Device>> {
 
 /// Find a given Thunderbolt device.
 ///
-/// Finds a single device with matching `address` on the bus.
+/// Finds a single device with matching `address` on the bus. If this is address of an adapter,
+/// returns the router it belongs to.
+///
 /// # Examples
 /// Find host router of the first domain.
 /// ```no_run

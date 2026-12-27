@@ -749,7 +749,7 @@ impl State {
     pub fn find_device(&self, address: &Address) -> Option<&Device> {
         self.devices.iter().find(|d| match *address {
             Address::Domain { domain } => d.is_domain() && d.domain_index() == u32::from(domain),
-            Address::Router { domain, route } => {
+            Address::Router { domain, route } | Address::Adapter { domain, route, .. } => {
                 d.is_router() && d.domain_index() == u32::from(domain) && d.route() == route
             }
             Address::Xdomain { domain, route } => {
@@ -767,7 +767,16 @@ impl State {
                     && d.adapter_num() == adapter
                     && d.index() == index
             }
-            _ => false,
+            Address::Service {
+                domain,
+                route,
+                index,
+            } => {
+                d.kind() == Kind::Service
+                    && d.domain_index() == u32::from(domain)
+                    && d.route() == route
+                    && d.index() == index
+            }
         })
     }
 
@@ -994,6 +1003,25 @@ mod test {
         );
         assert!(find(Address::Xdomain { domain: 0, route }).is_none());
         assert!(find(Address::Domain { domain: 0 }).is_none());
+
+        // Returns the router of the adapter.
+        assert_eq!(
+            find(Address::Adapter {
+                domain: 0,
+                route,
+                adapter: 1
+            })
+            .as_deref(),
+            Some("0-1")
+        );
+        assert!(
+            find(Address::Service {
+                domain: 0,
+                route,
+                index: 0
+            })
+            .is_none()
+        );
     }
 
     #[test]
