@@ -202,15 +202,19 @@ impl Margining {
         self.0.set_voltage_time_offset(offset);
     }
 
-    /// One of "nop", "clear", "start" or "stop". Software margining needs "start".
+    /// One of "nop", "clear", "start" or "stop" to do only that in software margining.
+    ///
+    /// None, the default, clears the counters and runs the whole test. "clear" can leave the
+    /// counters running.
     #[getter]
     fn error_counter(&self) -> Option<String> {
         self.0.error_counter().map(|counter| counter.to_string())
     }
 
     #[setter]
-    fn set_error_counter(&mut self, error_counter: &str) -> PyResult<()> {
-        self.0.set_error_counter(parse(error_counter)?);
+    fn set_error_counter(&mut self, error_counter: Option<&str>) -> PyResult<()> {
+        self.0
+            .set_error_counter(error_counter.map(parse).transpose()?);
         Ok(())
     }
 

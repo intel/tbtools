@@ -151,19 +151,24 @@ fn show_hardware_results(results: &Results) {
     }
 }
 
-fn show_software_results(results: &Results) {
+fn show_software_results(margin: Option<&Margin>, results: &Results) {
+    let margin = margin.map(|m| format!("{m} ")).unwrap_or_default();
+
     for (idx, errors) in results.errors().iter().enumerate() {
         if let Some(errors) = errors {
-            println!("Lane {idx} margin errors : {}", color_counter(*errors));
+            println!(
+                "Lane {idx} {margin}margin errors : {}",
+                color_counter(*errors)
+            );
         }
     }
 }
 
-fn show_results(mode: &Mode, results: &Results) {
+fn show_results(mode: &Mode, margin: Option<&Margin>, results: &Results) {
     if *mode == Mode::Hardware {
         show_hardware_results(results)
     } else {
-        show_software_results(results)
+        show_software_results(margin, results)
     }
 }
 
@@ -271,10 +276,10 @@ fn run_margining(args: &Args, margining: &mut Margining) -> Result<()> {
             if !margins.is_empty() {
                 for margin in &margins {
                     margining.set_margin(margin);
-                    show_results(&margining.mode(), &margining.run()?);
+                    show_results(&margining.mode(), Some(margin), &margining.run()?);
                 }
             } else {
-                show_results(&margining.mode(), &margining.run()?);
+                show_results(&margining.mode(), None, &margining.run()?);
             }
         }
 

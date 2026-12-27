@@ -1014,15 +1014,19 @@ impl Margining {
     }
 
     /// Returns what is done to the error counters in software margining.
+    ///
+    /// `None` runs the whole test.
     pub fn error_counter(&self) -> Option<ErrorCounter> {
         self.error_counter
     }
 
     /// Sets what is done to the error counters in software margining.
     ///
-    /// This must be [`ErrorCounter::Start`] to run the test.
-    pub fn set_error_counter(&mut self, error_counter: ErrorCounter) {
-        self.error_counter = Some(error_counter)
+    /// By default the counters are cleared before the test. Use this only if they need to be
+    /// controlled separately. The kernel stops the counters after [`ErrorCounter::Start`], but
+    /// [`ErrorCounter::Clear`] can leave them running. `None` goes back to running the whole test.
+    pub fn set_error_counter(&mut self, error_counter: Option<ErrorCounter>) {
+        self.error_counter = error_counter
     }
 
     /// Returns how long software margining is run in `ms`.
@@ -1187,13 +1191,34 @@ impl Margining {
                 MARGINING_VOLTAGE_TIME_OFFSET,
                 self.voltage_time_offset.map(|offset| offset.to_string()),
             )?;
-            write(
-                MARGINING_ERROR_COUNTER,
-                self.error_counter.map(|counter| counter.to_string()),
-            )?;
             if let Some(dwell_time) = self.dwell_time {
                 write_attr(&self.path, MARGINING_DWELL_TIME, &dwell_time.to_string())?;
                 self.dwell_time = Some(read_number(&self.path, MARGINING_DWELL_TIME)?);
+            }
+        }
+
+        if self.is_software() {
+            let error_counters = match self.error_counter {
+                Some(error_counter) => vec![error_counter],
+                // Starting continues from the previous value so clear the counters first. This
+                // also enables them so they need to be stopped before the test. The kernel stops
+                // them after it.
+                None if self.path.join(MARGINING_ERROR_COUNTER).exists() => {
+                    vec![ErrorCounter::Clear, ErrorCounter::Stop, ErrorCounter::Start]
+                }
+                // Older kernels always do all this.
+                None => vec![],
+            };
+            if let Some((last, first)) = error_counters.split_last() {
+                for error_counter in first {
+                    write_attr(
+                        &self.path,
+                        MARGINING_ERROR_COUNTER,
+                        &error_counter.to_string(),
+                    )?;
+                    write_attr(&self.path, MARGINING_RUN, "1")?;
+                }
+                write_attr(&self.path, MARGINING_ERROR_COUNTER, &last.to_string())?;
             }
         }
 
@@ -1292,14 +1317,13 @@ impl Margining {
             None
         };
 
-        let (voltage_time_offset, error_counter, dwell_time) = if mode == Mode::Software {
+        let (voltage_time_offset, dwell_time) = if mode == Mode::Software {
             (
                 optional(read_number(path, MARGINING_VOLTAGE_TIME_OFFSET))?,
-                optional(read_select(path, MARGINING_ERROR_COUNTER))?,
                 optional(read_number(path, MARGINING_DWELL_TIME))?,
             )
         } else {
-            (None, None, None)
+            (None, None)
         };
         let optional_voltage_offset =
             optional(read_number(path, MARGINING_OPTIONAL_VOLTAGE_OFFSET))?.map(|value| value != 0);
@@ -1314,7 +1338,7 @@ impl Margining {
             mode,
             ber_level_contour,
             voltage_time_offset,
-            error_counter,
+            error_counter: None,
             dwell_time,
             optional_voltage_offset,
             eye,
@@ -1496,12 +1520,11 @@ mod tests {
         let mut margining = Margining::with_path(dir.clone(), Speed::Gen3).unwrap();
         assert!(margining.is_software());
         assert_eq!(margining.ber_level_contour(), None);
-        assert_eq!(margining.error_counter(), Some(ErrorCounter::Clear));
+        assert_eq!(margining.error_counter(), None);
         assert_eq!(margining.optional_voltage_offset(), None);
         assert_eq!(margining.eye(), None);
 
         margining.set_test(&Test::Time);
-        margining.set_error_counter(ErrorCounter::Start);
         margining.set_dwell_time(250);
         margining.set_voltage_time_offset(21);
         assert_eq!(margining.run().unwrap_err().kind(), ErrorKind::InvalidInput);
@@ -1516,6 +1539,13 @@ mod tests {
         assert_eq!(get("error_counter"), "start");
         assert_eq!(margining.dwell_time(), Some(250));
         assert_eq!(get("run"), "1");
+
+        margining.set_error_counter(Some(ErrorCounter::Stop));
+        margining.run().unwrap();
+        assert_eq!(get("error_counter"), "stop");
+        margining.set_error_counter(None);
+        margining.run().unwrap();
+        assert_eq!(get("error_counter"), "start");
 
         margining.set_mode(&Mode::Hardware);
         margining.set_ber_level_contour(4);
