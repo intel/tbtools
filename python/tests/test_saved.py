@@ -193,6 +193,13 @@ class SavedState(unittest.TestCase):
         self.assertEqual((path.out_adapter, path.out_hop), (12, 8))
         self.assertEqual(len(adapter.counter_registers), 3)
 
+        credits = adapter.read_credits()
+        pool = credits.pools[0]
+        self.assertEqual((pool.name, pool.used, pool.total), ("common", 56, 118))
+        self.assertEqual((credits.shared.pool, credits.shared.credits), ("common", 14))
+        # The kernel did not have these for the other one.
+        self.assertIsNone(self.device.adapter(2).read_credits())
+
         with self.assertRaises(KeyError):
             self.device.adapter(50)
 

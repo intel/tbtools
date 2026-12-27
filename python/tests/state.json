@@ -157,6 +157,21 @@
       {"offset": 18, "relative_offset": 0, "value": 8405000, "name": "PATH_CS_0"},
       {"offset": 19, "relative_offset": 1, "value": 25162497, "name": "PATH_CS_1"}
      ],
+     "credits": {
+      "pools": [
+       {
+        "name": "common",
+        "used": 56,
+        "total": 118
+       }
+      ],
+      "shared": {
+       "pool": "common",
+       "credits": 14,
+       "users": 3,
+       "paths": 3
+      }
+     },
      "counters": [
       {"offset": 0, "relative_offset": 0, "value": 0},
       {"offset": 1, "relative_offset": 1, "value": 0},

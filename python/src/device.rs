@@ -63,6 +63,91 @@ impl PathEntry {
     }
 }
 
+/// Credits of a lane adapter that are set aside for one purpose.
+#[pyclass(frozen, get_all, module = "tbtools", skip_from_py_object)]
+#[derive(Clone)]
+pub struct CreditPool {
+    name: String,
+    /// Number of credits allocated from the pool.
+    used: u32,
+    /// Number of credits in the pool, including the used ones.
+    total: u32,
+}
+
+#[pymethods]
+impl CreditPool {
+    fn __repr__(&self) -> String {
+        format!("<CreditPool {} {}/{}>", self.name, self.used, self.total)
+    }
+}
+
+/// Credits that are shared by several paths.
+#[pyclass(frozen, get_all, module = "tbtools", skip_from_py_object)]
+#[derive(Clone)]
+pub struct SharedCredits {
+    /// Name of the pool the credits were allocated from, or None if there are not any.
+    pool: Option<String>,
+    /// Number of credits. These are part of the used credits of the pool too.
+    credits: u32,
+    /// Number of paths that have allocated the credits.
+    users: u32,
+    /// Number of paths through the adapter that use shared buffering.
+    paths: u32,
+}
+
+#[pymethods]
+impl SharedCredits {
+    fn __repr__(&self) -> String {
+        let pool = self.pool.as_deref().unwrap_or("-");
+        format!(
+            "<SharedCredits {pool} {} users={} paths={}>",
+            self.credits, self.users, self.paths
+        )
+    }
+}
+
+/// How the kernel has divided credits of a lane adapter.
+#[pyclass(frozen, get_all, module = "tbtools", skip_from_py_object)]
+pub struct Credits {
+    pools: Vec<CreditPool>,
+    /// None if the adapter does not support shared buffering.
+    shared: Option<SharedCredits>,
+}
+
+impl From<&debugfs::Credits> for Credits {
+    fn from(credits: &debugfs::Credits) -> Self {
+        Self {
+            pools: credits
+                .pools()
+                .iter()
+                .map(|pool| CreditPool {
+                    name: pool.name().to_string(),
+                    used: pool.used(),
+                    total: pool.total(),
+                })
+                .collect(),
+            shared: credits.shared().map(|shared| SharedCredits {
+                pool: shared.pool().map(String::from),
+                credits: shared.credits(),
+                users: shared.users(),
+                paths: shared.paths(),
+            }),
+        }
+    }
+}
+
+#[pymethods]
+impl Credits {
+    fn __repr__(&self) -> String {
+        let pools: Vec<_> = self
+            .pools
+            .iter()
+            .map(|p| format!("{} {}/{}", p.name, p.used, p.total))
+            .collect();
+        format!("<Credits {}>", pools.join(", "))
+    }
+}
+
 /// Adapter of a router.
 ///
 /// Registers are read when they are needed the first time, and again after they are written. Use
@@ -301,6 +386,14 @@ impl Adapter {
         py.detach(|| self.inner.clear_counters())
             .map_err(to_py_err)?;
         self.read_counters(py)
+    }
+
+    /// Reads how credits of a lane adapter are used. This is not cached.
+    ///
+    /// Returns None if this is not a lane adapter or the kernel does not support this.
+    fn read_credits(&mut self, py: Python<'_>) -> PyResult<Option<Credits>> {
+        py.detach(|| self.inner.read_credits()).map_err(to_py_err)?;
+        Ok(self.inner.credits().map(Credits::from))
     }
 
     /// Returns sideband registers of the USB4 port, or one of its retimers.

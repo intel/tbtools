@@ -84,8 +84,8 @@ mod tbtools {
     #[pymodule_export]
     use crate::{
         device::{
-            Adapter, Device, PathEntry, RouterCompletion, find_device, find_devices, mount_debugfs,
-            router_operations, vendor_name,
+            Adapter, CreditPool, Credits, Device, PathEntry, RouterCompletion, SharedCredits,
+            find_device, find_devices, mount_debugfs, router_operations, vendor_name,
         },
         drom::{Drom, DromEntry},
         kmsg::{LogMessage, kmsg_module},
