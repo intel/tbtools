@@ -113,7 +113,7 @@ pub mod margin {
         pub type VoltageIndp = RegField<17, 16>;
         pub const VOLTAGE_INDP_MIN: u32 = 0;
         pub const VOLTAGE_INDP_BOTH: u32 = 1;
-        pub type TimeIndp = RegField<10, 9>;
+        pub type TimeIndp = RegField<19, 18>;
         pub const TIME_INDP_MIN: u32 = 0;
         pub const TIME_INDP_BOTH: u32 = 1;
     }

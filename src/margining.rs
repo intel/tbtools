@@ -237,8 +237,8 @@ impl Caps {
 
         let independent_voltage_margins = match speed {
             Speed::Gen4 => match usb4::margin::cap_2::VoltageIndp::get_field(&values) {
-                usb4::margin::cap_0::VOLTAGE_INDP_MIN => IndependentVoltage::Gen4Minimum,
-                usb4::margin::cap_0::VOLTAGE_INDP_BOTH => IndependentVoltage::Gen4Both,
+                usb4::margin::cap_2::VOLTAGE_INDP_MIN => IndependentVoltage::Gen4Minimum,
+                usb4::margin::cap_2::VOLTAGE_INDP_BOTH => IndependentVoltage::Gen4Both,
                 _ => panic!("Unsupported independent Gen4 voltage margin caps value"),
             },
             _ => match usb4::margin::cap_0::VoltageIndp::get_field(&values) {
@@ -505,46 +505,48 @@ pub enum LaneResult {
 }
 
 impl LaneResult {
+    /// Table 8-84 of the USB4 specification tells which of the two fields is used.
     fn new(
         caps: &Caps,
         test: Test,
         rhu: bool,
-        ll_result_value: ResultValue,
-        hr_result_value: ResultValue,
+        low_left: ResultValue,
+        high_right: ResultValue,
     ) -> Self {
         match test {
             Test::Voltage => LaneResult::Voltage(match caps.independent_voltage_margins {
+                // Minimum is returned in the high/right field.
                 IndependentVoltage::Gen23Minimum | IndependentVoltage::Gen4Minimum => {
-                    LaneVoltageResult::Minimum(ll_result_value)
+                    LaneVoltageResult::Minimum(high_right)
                 }
                 IndependentVoltage::Gen23Both => LaneVoltageResult::Both {
-                    low: ll_result_value,
-                    high: hr_result_value,
+                    low: low_left,
+                    high: high_right,
                 },
                 IndependentVoltage::Gen23Either => match rhu {
-                    true => LaneVoltageResult::High(hr_result_value),
-                    false => LaneVoltageResult::Low(hr_result_value),
+                    true => LaneVoltageResult::High(high_right),
+                    false => LaneVoltageResult::Low(low_left),
                 },
                 IndependentVoltage::Gen4Both => LaneVoltageResult::Gen4Both {
-                    high: LaneResultGen4Both::new(hr_result_value, rhu),
-                    low: LaneResultGen4Both::new(ll_result_value, rhu),
+                    low: LaneResultGen4Both::new(low_left, rhu),
+                    high: LaneResultGen4Both::new(high_right, rhu),
                 },
             }),
             Test::Time => LaneResult::Timing(match caps.time.unwrap().independent_margins {
                 IndependentTiming::Gen23Minimum | IndependentTiming::Gen4Minimum => {
-                    LaneTimingResult::Minimum(ll_result_value)
+                    LaneTimingResult::Minimum(high_right)
                 }
                 IndependentTiming::Gen23Both => LaneTimingResult::Both {
-                    left: ll_result_value,
-                    right: hr_result_value,
+                    left: low_left,
+                    right: high_right,
                 },
                 IndependentTiming::Gen23Either => match rhu {
-                    true => LaneTimingResult::Right(hr_result_value),
-                    false => LaneTimingResult::Left(hr_result_value),
+                    true => LaneTimingResult::Right(high_right),
+                    false => LaneTimingResult::Left(low_left),
                 },
                 IndependentTiming::Gen4Both => LaneTimingResult::Gen4Both {
-                    right: LaneResultGen4Both::new(hr_result_value, rhu),
-                    left: LaneResultGen4Both::new(ll_result_value, rhu),
+                    left: LaneResultGen4Both::new(low_left, rhu),
+                    right: LaneResultGen4Both::new(high_right, rhu),
                 },
             }),
         }
@@ -642,19 +644,22 @@ impl Results {
         ResultValue::new(self.to_margin(margin_value), exceeds)
     }
 
-    /// High (or right) margin values.
+    /// Returns margins of each lane that was tested.
     ///
-    /// Depending on which lane was selected returns tuple of values in either `mV` or `UI` for
-    /// each margin.
+    /// The values are in either `mV` or `UI` depending on the test. If all the lanes were tested,
+    /// the last one is only there if the link is asymmetric with 3 receivers.
     pub fn margins(&self) -> [Option<LaneResult>; 3] {
-        let handle_lane = |l| {
-            self.lanes.intersects_with(l).then(|| {
+        let handle_lane = |l: Lanes| {
+            // Without the third receiver there are no results for it.
+            let is_tested = self.lanes.intersects_with(l)
+                && (l != Lanes::Lane2 || self.lanes == Lanes::Lane2 || self.result[2] != 0);
+            is_tested.then(|| {
                 LaneResult::new(
                     &self.caps,
                     self.test,
                     self.rhu,
+                    self.result_value(l, false),
                     self.result_value(l, true),
-                    self.result_value(Lanes::Lane0, false),
                 )
             })
         };
@@ -909,5 +914,98 @@ impl Margining {
             test,
             path: path_buf,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Offset is 74 mV in 37 steps so 2 mV each.
+    const VOLTAGE: u32 = 37 << 6;
+    // Offset is 0.2 UI in 20 steps.
+    const TIME: u32 = 20 << 11;
+
+    const TIME_TEST: u32 = 1 << 3;
+    const RHU: u32 = 1 << 4;
+    const ALL: u32 = 7;
+
+    // Steps are high/right 10 and 12, and low/left 11 and 13. The last one exceeds the maximum.
+    const LANES: u32 = 10 | 11 << 8 | 12 << 16 | (13 | 0x80) << 24;
+
+    fn gen3(indp: u32) -> Caps {
+        Caps::new(
+            [0x1 | 1 << 5 | VOLTAGE | indp << 3, TIME | indp << 9, 0],
+            Speed::Gen3,
+        )
+    }
+
+    fn gen4(indp: u32) -> Caps {
+        // Offset is 74 / 2 mV in 37 steps so 1 mV each. Time steps are not Gen 4 specific.
+        let cap = 0x1 | 1 << 2 | 37 << 9 | indp << 16 | indp << 18;
+        Caps::new([0, TIME, cap], Speed::Gen4)
+    }
+
+    fn margins(caps: &Caps, selected: u32, rx2: u32) -> Vec<String> {
+        Results::new(caps, [selected, LANES, rx2])
+            .margins()
+            .iter()
+            .flatten()
+            .map(|lane| format!("{lane:.2?}"))
+            .collect()
+    }
+
+    #[test]
+    fn minimum() {
+        assert_eq!(
+            margins(&gen3(0), ALL, 0),
+            ["Voltage(Minimum(Ok(20.00)))", "Voltage(Minimum(Ok(24.00)))"]
+        );
+        assert_eq!(
+            margins(&gen3(0), ALL | TIME_TEST, 0),
+            ["Timing(Minimum(Ok(0.10)))", "Timing(Minimum(Ok(0.12)))"]
+        );
+        assert_eq!(
+            margins(&gen4(0), ALL, 14),
+            [
+                "Voltage(Minimum(Ok(10.00)))",
+                "Voltage(Minimum(Ok(12.00)))",
+                "Voltage(Minimum(Ok(14.00)))"
+            ]
+        );
+    }
+
+    #[test]
+    fn either() {
+        assert_eq!(margins(&gen3(1), 0, 0), ["Voltage(Low(Ok(22.00)))"]);
+        assert_eq!(margins(&gen3(1), RHU, 0), ["Voltage(High(Ok(20.00)))"]);
+        assert_eq!(margins(&gen3(1), 1, 0), ["Voltage(Low(Exceeds(26.00)))"]);
+        assert_eq!(
+            margins(&gen3(1), 1 | RHU | TIME_TEST, 0),
+            ["Timing(Right(Ok(0.12)))"]
+        );
+    }
+
+    #[test]
+    fn both() {
+        assert_eq!(
+            margins(&gen3(2), ALL, 0),
+            [
+                "Voltage(Both { low: Ok(22.00), high: Ok(20.00) })",
+                "Voltage(Both { low: Exceeds(26.00), high: Ok(24.00) })"
+            ]
+        );
+        assert_eq!(
+            margins(&gen3(2), TIME_TEST, 0),
+            ["Timing(Both { left: Ok(0.11), right: Ok(0.10) })"]
+        );
+        assert_eq!(
+            margins(&gen4(1), RHU, 0),
+            ["Voltage(Gen4Both { low: UpperEye(Ok(11.00)), high: UpperEye(Ok(10.00)) })"]
+        );
+        assert_eq!(
+            margins(&gen4(1), TIME_TEST, 0),
+            ["Timing(Gen4Both { left: LowerEye(Ok(0.11)), right: LowerEye(Ok(0.10)) })"]
+        );
     }
 }
