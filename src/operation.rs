@@ -2,7 +2,7 @@
 //
 // Copyright (C) 2026, Mika Westerberg <westeri@kernel.org>
 
-//! Descriptions of the port operations that can be run through the [sideband](crate::sideband).
+//! Descriptions of the port operations that can be run through the [sideband].
 //!
 //! These know the fields in the metadata and data of the operations in the USB4 and USB4 Re-timer
 //! specifications. Vendor specific operations can be added.
