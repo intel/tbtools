@@ -140,56 +140,39 @@ impl Monitor {
     }
 }
 
+/// Converts the event, or returns `None` if it is not something we are interested in.
+fn parse_event(e: udev::Event) -> Option<Event> {
+    match e.event_type() {
+        udev::EventType::Add => Some(Event::Add(Device::parse(e.device())?)),
+        udev::EventType::Remove => Some(Event::Remove(Device::parse(e.device())?)),
+        udev::EventType::Change => {
+            let udev = e.device();
+            let kind = Kind::from(udev.devtype()?.to_str()?);
+            let property = |name| udev.property_value(name).and_then(|value| value.to_str());
+
+            let change_event = match kind {
+                Kind::Domain => property("TUNNEL_EVENT").map(|event| ChangeEvent::Tunnel {
+                    event: TunnelEvent::from(event),
+                    details: property("TUNNEL_DETAILS").map(String::from),
+                }),
+                Kind::Router => property("AUTHORIZED")
+                    .and_then(|authorized| authorized.parse().ok())
+                    .map(|authorized| ChangeEvent::Router { authorized }),
+                _ => None,
+            };
+
+            Some(Event::Change(Device::parse(udev)?, change_event))
+        }
+        _ => None,
+    }
+}
+
 impl Iterator for Monitor {
     type Item = Event;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let e = self.socket.iter().next()?;
-
-        match e.event_type() {
-            udev::EventType::Add => Some(Event::Add(Device::parse(e.device())?)),
-            udev::EventType::Remove => Some(Event::Remove(Device::parse(e.device())?)),
-            udev::EventType::Change => {
-                let udev = e.device();
-                let kind = Kind::from(udev.devtype()?.to_str()?);
-
-                let change_event = match kind {
-                    Kind::Domain => {
-                        if let Some(tunnel_event) =
-                            udev.property_value("TUNNEL_EVENT").and_then(|e| e.to_str())
-                        {
-                            let details = udev
-                                .property_value("TUNNEL_DETAILS")
-                                .and_then(|d| d.to_str())
-                                .map(|s| s.to_string());
-                            Some(ChangeEvent::Tunnel {
-                                event: TunnelEvent::from(tunnel_event),
-                                details,
-                            })
-                        } else {
-                            None
-                        }
-                    }
-                    Kind::Router => {
-                        if let Some(authorized) = udev
-                            .property_value("AUTHORIZED")
-                            .and_then(|a| a.to_str())
-                            .map(|s| s.parse::<u8>().ok())
-                        {
-                            Some(ChangeEvent::Router {
-                                authorized: authorized?,
-                            })
-                        } else {
-                            None
-                        }
-                    }
-                    _ => None,
-                };
-
-                Some(Event::Change(Device::parse(udev)?, change_event))
-            }
-            _ => None,
-        }
+        // Skip the others, such as binding a driver, so that the events after them are returned.
+        self.socket.iter().find_map(parse_event)
     }
 }
 
