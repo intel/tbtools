@@ -301,6 +301,52 @@ impl AdapterState {
     }
 }
 
+const CREDITS_WIDTH: u32 = 12;
+
+fn credit_cells(kind: usize, cells: u32) -> SpannedString<Style> {
+    let color = [ACCENT, DISABLED, SELECTED][kind];
+    let classic = [
+        BaseColor::Blue.dark(),
+        BaseColor::Cyan.dark(),
+        BaseColor::Black.light(),
+    ][kind];
+
+    if is_dark() {
+        SpannedString::styled("━".repeat(cells as usize), text(color))
+    } else {
+        SpannedString::styled(
+            " ".repeat(cells as usize),
+            ColorStyle::new(BaseColor::White, classic),
+        )
+    }
+}
+
+/// Returns bar that shows how much of `total` credits are used and reserved.
+pub fn credits(used: u32, reserved: u32, total: u32) -> SpannedString<Style> {
+    // Always show them if there are any.
+    let cells = |n: u32, room: u32| match n {
+        0 => 0,
+        _ => ((n * CREDITS_WIDTH + total / 2) / total.max(1)).clamp(1, room),
+    };
+    let used = cells(used, CREDITS_WIDTH - 1);
+    let reserved = cells(reserved, CREDITS_WIDTH - used);
+
+    let mut bar = credit_cells(0, used);
+    bar.append(credit_cells(1, reserved));
+    bar.append(credit_cells(2, CREDITS_WIDTH - used - reserved));
+    bar
+}
+
+/// Returns description of the colors in [`credits()`].
+pub fn credits_legend() -> SpannedString<Style> {
+    let mut legend = SpannedString::styled("Credits: ", dialog_label());
+    for (kind, name) in ["used", "reserved", "free"].iter().enumerate() {
+        legend.append(credit_cells(kind, 2));
+        legend.append(format!(" {name}  "));
+    }
+    legend
+}
+
 pub fn register_changed() -> Style {
     pick(
         bold(YELLOW),

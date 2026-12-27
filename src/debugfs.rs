@@ -22,11 +22,12 @@ use crate::{
 };
 use include_dir::{Dir, include_dir};
 use num_traits::Num;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::HashMap,
     fmt::{self, Display},
-    fs::{File, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, BufWriter, Error, ErrorKind, Read, Result, Write},
     ops::RangeInclusive,
     path::PathBuf,
@@ -66,6 +67,7 @@ const DEBUGFS_DROM: &str = "drom";
 const DEBUGFS_REGS: &str = "regs";
 const DEBUGFS_PATH: &str = "path";
 const DEBUGFS_COUNTERS: &str = "counters";
+const DEBUGFS_CREDITS: &str = "credits";
 
 // Router operation registers.
 const ROUTER_CS_9: u16 = 9;
@@ -1036,6 +1038,143 @@ fn read(path_buf: &PathBuf, offset: Option<u16>, nregs: Option<usize>) -> Result
     Ok(regs)
 }
 
+/// Credits, or buffers, of a lane adapter that are set aside for one purpose.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CreditPool {
+    name: String,
+    used: u32,
+    total: u32,
+}
+
+impl CreditPool {
+    /// Name of the pool such as "common" or "PCIe".
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Number of credits allocated from the pool.
+    pub fn used(&self) -> u32 {
+        self.used
+    }
+
+    /// Number of credits in the pool, including the used ones.
+    pub fn total(&self) -> u32 {
+        self.total
+    }
+}
+
+/// Credits that are shared by several paths.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SharedCredits {
+    pool: Option<String>,
+    credits: u32,
+    users: u32,
+    paths: u32,
+}
+
+impl SharedCredits {
+    /// Name of the pool the credits were allocated from, or `None` if there are not any.
+    pub fn pool(&self) -> Option<&str> {
+        self.pool.as_deref()
+    }
+
+    /// Number of credits. These are part of the used credits of the pool too.
+    pub fn credits(&self) -> u32 {
+        self.credits
+    }
+
+    /// Number of paths that have allocated the credits.
+    pub fn users(&self) -> u32 {
+        self.users
+    }
+
+    /// Number of paths through the adapter that use shared buffering.
+    pub fn paths(&self) -> u32 {
+        self.paths
+    }
+}
+
+/// How the connection manager has divided credits of a lane adapter.
+///
+/// This is bookkeeping of the kernel and not read from the hardware. The reserved pools are taken from
+/// the common one so they are counted as used there, even if there are no tunnels.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Credits {
+    pools: Vec<CreditPool>,
+    shared: Option<SharedCredits>,
+}
+
+impl Credits {
+    /// Returns all the pools, including the empty ones.
+    pub fn pools(&self) -> &[CreditPool] {
+        &self.pools
+    }
+
+    fn common(&self) -> Option<&CreditPool> {
+        self.pools.iter().find(|p| p.name == "common")
+    }
+
+    /// Returns number of all the credits that can be allocated.
+    pub fn total(&self) -> u32 {
+        self.common().map_or(0, CreditPool::total)
+    }
+
+    /// Returns number of credits that are set aside but not allocated.
+    pub fn reserved(&self) -> u32 {
+        self.pools
+            .iter()
+            .filter(|p| p.name != "common")
+            .map(|p| p.total.saturating_sub(p.used))
+            .sum()
+    }
+
+    /// Returns number of credits that are allocated from any of the pools.
+    pub fn used(&self) -> u32 {
+        self.common()
+            .map_or(0, |p| p.used.saturating_sub(self.reserved()))
+    }
+
+    /// Returns the shared credits, or `None` if the adapter does not support shared buffering.
+    pub fn shared(&self) -> Option<&SharedCredits> {
+        self.shared.as_ref()
+    }
+
+    fn parse_line(&mut self, line: &str) -> Option<()> {
+        let fields: Vec<_> = line.split_whitespace().collect();
+
+        match fields[..] {
+            ["shared", pool, credits, users, paths] => {
+                self.shared = Some(SharedCredits {
+                    pool: (pool != "-").then(|| pool.to_string()),
+                    credits: credits.parse().ok()?,
+                    users: users.parse().ok()?,
+                    paths: paths.parse().ok()?,
+                });
+            }
+            [name, used, total] => self.pools.push(CreditPool {
+                name: name.to_string(),
+                used: used.parse().ok()?,
+                total: total.parse().ok()?,
+            }),
+            _ => return None,
+        }
+
+        Some(())
+    }
+
+    fn parse(contents: &str) -> Result<Self> {
+        let mut credits = Self::default();
+
+        for line in contents.lines().filter(|l| !l.starts_with('#')) {
+            credits.parse_line(line).ok_or_else(|| {
+                Error::new(ErrorKind::InvalidData, format!("invalid credits: {line}"))
+            })?;
+        }
+
+        Ok(credits)
+    }
+}
+
 fn write_changed(path_buf: &PathBuf, regs: &mut [Register]) -> Result<()> {
     if !regs.iter().any(Register::is_changed) {
         return Ok(());
@@ -1256,6 +1395,7 @@ pub struct Adapter {
     path_regs: Option<Vec<Register>>,
     paths: Option<Vec<PathEntry>>,
     counter_regs: Option<Vec<Register>>,
+    credits: Option<Credits>,
     // Only used if the adapter is saved. The port itself does not have the retimer index.
     sideband: Vec<(Option<u8>, Sideband)>,
     usb4: bool,
@@ -1289,6 +1429,7 @@ impl Adapter {
             path_regs: None,
             paths: None,
             counter_regs: None,
+            credits: None,
             sideband: Vec::new(),
             usb4,
             upstream,
@@ -1904,6 +2045,36 @@ impl Adapter {
         writer.flush()
     }
 
+    /// Reads how credits of the adapter are used.
+    ///
+    /// Must be called before [`credits()`](Self::credits). Only lane adapters have these and it is
+    /// not an error if the kernel does not support this.
+    pub fn read_credits(&mut self) -> Result<()> {
+        let Some(path_buf) = self.port_path() else {
+            return Ok(());
+        };
+
+        self.credits = match fs::read_to_string(path_buf.join(DEBUGFS_CREDITS)) {
+            Ok(contents) => Some(Credits::parse(&contents)?),
+            Err(err) if err.kind() == ErrorKind::NotFound => None,
+            Err(err) => return Err(err),
+        };
+
+        Ok(())
+    }
+
+    pub(crate) fn set_credits(&mut self, credits: Credits) {
+        self.credits = Some(credits);
+    }
+
+    /// Returns how credits of the adapter are used.
+    ///
+    /// Returns `None` if they are not read, this is not a lane adapter, or the kernel does not
+    /// support this.
+    pub fn credits(&self) -> Option<&Credits> {
+        self.credits.as_ref()
+    }
+
     /// Returns `true` if this is an adapter whose [`sideband()`](Self::sideband) can be accessed.
     ///
     /// Only the lane 0 adapters of USB4 ports have sideband registers.
@@ -2428,6 +2599,41 @@ impl Device {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn credits() {
+        let credits = Credits::parse(
+            "# pool used total\ncommon 56 118\nUSB3-GenX 0 2\n\
+             # shared pool credits users paths\nshared common 14 3 2\n",
+        )
+        .unwrap();
+        let pools: Vec<_> = credits
+            .pools()
+            .iter()
+            .map(|p| (p.name(), p.used(), p.total()))
+            .collect();
+        assert_eq!(pools, [("common", 56, 118), ("USB3-GenX", 0, 2)]);
+        let shared = credits.shared().unwrap();
+        assert_eq!(shared.pool(), Some("common"));
+        assert_eq!(
+            (shared.credits(), shared.users(), shared.paths()),
+            (14, 3, 2)
+        );
+
+        let summary = |c: &Credits| (c.used(), c.reserved(), c.total());
+        assert_eq!(summary(&credits), (54, 2, 118));
+        let credits = Credits::parse("common 103 158\nDP 1 2\nDMA 0 1\n").unwrap();
+        assert_eq!(summary(&credits), (101, 2, 158));
+        let credits = Credits::parse("common 12 58\nDP 0 3\nPCIe 0 9\n").unwrap();
+        assert_eq!(summary(&credits), (0, 12, 58));
+
+        let credits = Credits::parse("common 0 0\nshared - 0 0 0\n").unwrap();
+        assert_eq!(summary(&credits), (0, 0, 0));
+        assert_eq!(credits.shared().unwrap().pool(), None);
+        assert!(Credits::parse("common 0 0\n").unwrap().shared().is_none());
+        assert!(Credits::parse("common 0\n").is_err());
+        assert!(Credits::parse("common x 0\n").is_err());
+    }
 
     #[test]
     fn access() {

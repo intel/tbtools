@@ -57,7 +57,7 @@
 //! ```
 
 use crate::{
-    debugfs::{self, Adapter, BitFields, Name, Register, Type},
+    debugfs::{self, Adapter, BitFields, Credits, Name, Register, Type},
     device::{Address, Device, Kind, LinkMode, SecurityLevel, Version, find_devices},
     drom::Drom,
     kmsg,
@@ -142,6 +142,8 @@ struct SavedAdapter {
     registers: Option<Vec<SavedRegister>>,
     paths: Option<Vec<SavedRegister>>,
     counters: Option<Vec<SavedRegister>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credits: Option<Credits>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sideband: Option<Vec<SavedSidebandRegister>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -311,6 +313,7 @@ impl From<&Adapter> for SavedAdapter {
             registers: save_registers(adapter.registers()),
             paths: save_registers(adapter.path_registers()),
             counters: save_registers(adapter.counter_registers()),
+            credits: adapter.credits().cloned(),
             sideband: adapter
                 .saved_sideband()
                 .iter()
@@ -352,6 +355,9 @@ impl SavedAdapter {
         }
         if let Some(regs) = self.counters {
             adapter.set_counter_registers(load_registers(regs));
+        }
+        if let Some(credits) = self.credits {
+            adapter.set_credits(credits);
         }
         if let Some(regs) = self.sideband {
             adapter.add_saved_sideband(None, load_sideband(false, regs)?);
@@ -622,6 +628,7 @@ impl State {
                 for (what, result) in [
                     ("paths", adapter.read_paths()),
                     ("counters", adapter.read_counters()),
+                    ("credits", adapter.read_credits()),
                 ] {
                     if let Err(err) = result
                         && err.kind() != ErrorKind::NotFound
@@ -924,6 +931,10 @@ mod test {
                         (0x10, 0, 0, 0x8028_a008),
                         (0x11, 1, 0, 0x017f_f302),
                     ]),
+                    "credits": {
+                        "pools": [{ "name": "common", "used": 56, "total": 118 }],
+                        "shared": { "pool": "common", "credits": 14, "users": 3, "paths": 3 },
+                    },
                 }, {
                     "adapter": 9,
                     "registers": regs(&[
@@ -960,6 +971,10 @@ mod test {
         );
         let path = adapter.path(8).unwrap();
         assert_eq!((path.out_adapter(), path.out_hop()), (20, 8));
+        let credits = adapter.credits().unwrap();
+        assert_eq!(credits.pools()[0].used(), 56);
+        assert_eq!(credits.shared().unwrap().pool(), Some("common"));
+        assert!(device.adapter(9).unwrap().credits().is_none());
 
         assert_eq!(device.adapter(9).unwrap().kind(), Type::PcieUp);
         assert!(device.adapter(13).unwrap().registers().is_none());
@@ -1050,6 +1065,8 @@ mod test {
         adapter.read_registers().unwrap();
         adapter.read_paths().unwrap();
         assert!(adapter.path(8).is_some());
+        adapter.read_credits().unwrap();
+        assert!(adapter.credits().is_some());
         assert!(adapter.read_counters().is_err());
         assert!(adapter.clear_counters().is_err());
         assert!(adapter.write_changed().is_err());

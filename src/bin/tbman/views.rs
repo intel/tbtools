@@ -132,6 +132,14 @@ impl AdapterView {
                 State::Disabled | State::Unknown => AdapterState::Disabled,
             };
             line.append(style.format(&state.to_string()));
+
+            // Lane 1 adapter does not have any if the lanes are bonded.
+            if let Some(credits) = adapter.credits().filter(|c| c.total() > 0) {
+                let (used, total) = (credits.used(), credits.total());
+                line.append("  ");
+                line.append(theme::credits(used, credits.reserved(), total));
+                line.append(format!(" {used}/{total}"));
+            }
         } else {
             line.append_styled("Not implemented", theme::adapter_not_implemented());
         }
@@ -152,6 +160,15 @@ impl AdapterView {
             self.adapters.push(self.format_adapter(adapter));
         }
 
+        if adapters
+            .iter()
+            .filter_map(Adapter::credits)
+            .any(|c| c.total() > 0)
+        {
+            self.adapters.push(SpannedString::new());
+            self.adapters.push(theme::credits_legend());
+        }
+
         self.changed = true;
     }
 }
@@ -168,7 +185,8 @@ impl View for AdapterView {
     }
 
     fn required_size(&mut self, _: XY<usize>) -> XY<usize> {
-        Vec2::new(50, self.adapters.len() + 1)
+        let width = self.adapters.iter().map(|a| a.width()).max();
+        Vec2::new(width.unwrap_or(0).max(50), self.adapters.len() + 1)
     }
 
     fn needs_relayout(&self) -> bool {

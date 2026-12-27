@@ -15,7 +15,7 @@ use std::{
 
 use tbtools::{
     self, Address, Device, Version,
-    debugfs::{self, BitField, BitFields, Name, Register},
+    debugfs::{self, BitField, BitFields, Credits, Name, Register},
     drom::{Drom, DromEntry, RankType, SingleDataPathPreference, TmuMode, TmuRate},
     sideband::Sideband,
     state::{CaptureOptions, State},
@@ -43,6 +43,10 @@ struct Args {
     /// Select counters config space of an adapter
     #[arg(short, long)]
     counters: bool,
+    /// Show how the kernel has divided credits of a lane adapter
+    #[arg(long, requires = "adapter", conflicts_with_all = ["path", "counters", "sideband", "cap",
+          "drom", "nregs", "offset"])]
+    credits: bool,
     /// Select sideband registers of a USB4 port or retimer, or include all of them with --export
     #[arg(short, long, requires = "adapter", conflicts_with_all = ["path", "counters", "cap", "drom"])]
     sideband: bool,
@@ -60,7 +64,7 @@ struct Args {
     drom: bool,
     /// Save everything that can be read from all devices to FILE, or standard output if it is "-"
     #[arg(long, value_name = "FILE", conflicts_with_all = ["domain", "route", "adapter",
-          "index", "path", "counters", "verbose", "cap", "drom", "input", "nregs", "offset"])]
+          "index", "path", "counters", "credits", "verbose", "cap", "drom", "input", "nregs", "offset"])]
     export: Option<PathBuf>,
     /// Include the trace buffer with --export
     #[arg(long, requires = "export", conflicts_with_all = ["route", "input"])]
@@ -580,6 +584,36 @@ fn dump_router(device: &mut Device, args: &Args) -> io::Result<()> {
     Ok(())
 }
 
+fn dump_credits(credits: &Credits) {
+    let header = format!("{:<10} {:>5} {:>5}", "Pool", "Used", "Total");
+    if io::stdout().is_terminal() {
+        println!("{}", White.bold().paint(header));
+    } else {
+        println!("{header}");
+    }
+
+    for pool in credits.pools() {
+        println!(
+            "{:<10} {} {}",
+            pool.name(),
+            color_value(&format!("{:>5}", pool.used())),
+            color_value(&format!("{:>5}", pool.total())),
+        );
+    }
+
+    if let Some(shared) = credits.shared() {
+        print!("Shared: {}", color_value(&shared.credits().to_string()));
+        if let Some(pool) = shared.pool() {
+            print!(" from {pool}");
+        }
+        println!(
+            ", users {}, paths {}",
+            color_value(&shared.users().to_string()),
+            color_value(&shared.paths().to_string()),
+        );
+    }
+}
+
 fn dump_adapter(device: &mut Device, adapter: u8, args: &Args) -> io::Result<()> {
     device.read_adapters()?;
 
@@ -596,6 +630,16 @@ fn dump_adapter(device: &mut Device, adapter: u8, args: &Args) -> io::Result<()>
             if let Some(regs) = adapter.counter_registers() {
                 dump_regs(regs, args);
             }
+        } else if args.credits {
+            adapter.read_credits()?;
+
+            let credits = adapter.credits().ok_or_else(|| {
+                io::Error::new(
+                    ErrorKind::NotFound,
+                    "not a lane adapter, or the kernel does not support this",
+                )
+            })?;
+            dump_credits(credits);
         } else if let Some(regs) = adapter.registers() {
             dump_regs(regs, args);
         }

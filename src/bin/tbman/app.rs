@@ -802,7 +802,11 @@ fn update_adapter_view(siv: &mut Cursive) {
                     show_info(s, &format!("Failed to read device adapters: {err}"));
                 }))
                 .unwrap();
-            } else if let Some(adapters) = device.adapters() {
+            } else if let Some(adapters) = device.adapters_mut() {
+                for adapter in adapters.iter_mut() {
+                    // The states are useful without these too.
+                    let _ = adapter.read_credits();
+                }
                 av.clear();
                 av.add_adapters(adapters);
             }
