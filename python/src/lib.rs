@@ -15,6 +15,7 @@ use std::{ffi::CString, io};
 mod device;
 mod drom;
 mod kmsg;
+mod monitor;
 mod register;
 mod sideband;
 mod state;
@@ -82,6 +83,7 @@ mod tbtools {
         },
         drom::{Drom, DromEntry},
         kmsg::{LogMessage, kmsg_module},
+        monitor::{Event, Monitor},
         register::Register,
         sideband::{Sideband, SidebandCompletion, SidebandRegister, port_operations},
         state::State,

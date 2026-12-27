@@ -7,6 +7,8 @@
 
 import json
 import pathlib
+import select
+import sys
 import tempfile
 import unittest
 import warnings
@@ -431,6 +433,22 @@ class SavedState(unittest.TestCase):
 
         with self.assertRaises(FileNotFoundError):
             trace.read("/nonexistent")
+
+
+@unittest.skipUnless(sys.platform == "linux", "needs udev")
+class Monitor(unittest.TestCase):
+    def test_no_events(self):
+        monitor = tbtools.Monitor()
+        self.assertEqual(monitor.read(0), [])
+        self.assertEqual(monitor.read(timeout=0.01), [])
+        readable, _, _ = select.select([monitor], [], [], 0)
+        self.assertEqual(readable, [])
+        self.assertIs(iter(monitor), monitor)
+
+    def test_kind(self):
+        tbtools.Monitor("router")
+        with self.assertRaises(ValueError):
+            tbtools.Monitor(kind="adapter")
 
 
 if __name__ == "__main__":

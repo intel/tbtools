@@ -9,7 +9,7 @@ use nix::sys::{select, time::TimeVal};
 use std::{
     fmt::{self, Display},
     io::Result,
-    os::fd::AsFd,
+    os::fd::{AsFd, BorrowedFd},
     time::Duration,
 };
 
@@ -137,6 +137,12 @@ impl Monitor {
     /// Returns mutable iterator over the events currentl available.
     pub fn iter_mut(&mut self) -> &mut Self {
         self
+    }
+}
+
+impl AsFd for Monitor {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.socket.as_fd()
     }
 }
 
