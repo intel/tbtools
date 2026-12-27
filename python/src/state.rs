@@ -11,7 +11,7 @@ use crate::{
     tunnel::{self, Tunnel},
 };
 use pyo3::prelude::*;
-use std::{fs::File, path::PathBuf};
+use std::{fs::File, io, path::PathBuf};
 use tb::state::{self, CaptureOptions};
 
 /// State of a system saved with write(), "tbdump --export" or tbman.
@@ -26,6 +26,14 @@ impl State {
     #[staticmethod]
     fn read(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
         py.detach(|| state::State::read(&path))
+            .map(Self)
+            .map_err(to_py_err)
+    }
+
+    /// Parses saved state that is already in memory, see to_json().
+    #[staticmethod]
+    fn parse(py: Python<'_>, contents: &str) -> PyResult<Self> {
+        py.detach(|| state::State::parse(contents))
             .map(Self)
             .map_err(to_py_err)
     }
@@ -58,6 +66,18 @@ impl State {
     fn write(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
         py.detach(|| self.0.write(File::create(path)?))
             .map_err(to_py_err)
+    }
+
+    /// Returns what write() writes to the file.
+    ///
+    /// This may include sensitive data so check it before sharing.
+    fn to_json(&self, py: Python<'_>) -> PyResult<String> {
+        py.detach(|| {
+            let mut contents = Vec::new();
+            self.0.write(&mut contents)?;
+            String::from_utf8(contents).map_err(io::Error::other)
+        })
+        .map_err(to_py_err)
     }
 
     /// Release of the kernel.

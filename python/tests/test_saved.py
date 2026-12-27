@@ -51,6 +51,14 @@ class SavedState(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 self.state.write(path.parent / "nonexistent" / "state.json")
 
+    def test_state_in_memory(self):
+        contents = self.state.to_json()
+        self.assertEqual(json.loads(contents)["kernel"], self.state.kernel)
+        state = tbtools.State.parse(contents)
+        self.assertEqual(state.to_json(), contents)
+        with self.assertRaises(OSError):
+            tbtools.State.parse("{}")
+
     def test_device(self):
         self.assertEqual(self.device.kernel_name, "0-0")
         self.assertEqual(self.device.vendor, 0x8087)
