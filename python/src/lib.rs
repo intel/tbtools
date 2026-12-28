@@ -94,7 +94,7 @@ mod tbtools {
         register::Register,
         sideband::{Sideband, SidebandCompletion, SidebandRegister, port_operations},
         state::State,
-        trace::{Field, TraceEntry, trace_module},
+        trace::{Field, PortOperation, RouterOperation, TraceEntry, trace_module},
         tunnel::{Hop, Path, Tunnel, find_tunnels},
     };
 

@@ -12,7 +12,9 @@ use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
 use std::io::Read;
 use tb::{
     debugfs::{BitField, BitFields, Name},
-    trace,
+    sideband::Completion,
+    state::State,
+    trace::{self, RouterOperationStatus, SidebandOperationStatus, SidebandTarget},
 };
 
 // The types of these depend on the system.
@@ -265,6 +267,146 @@ pub fn entries<R: Read>(mut buffer: trace::Buffer<R>) -> Vec<TraceEntry> {
             _ => None,
         })
         .collect()
+}
+
+/// Port operation in the trace.
+///
+/// The status is "success", "failed", "not supported", "timed out" or "unknown". The last one means
+/// that the trace does not have the end of the operation.
+#[pyclass(frozen, get_all, module = "tbtools", skip_from_py_object)]
+pub struct PortOperation {
+    /// Name such as "GET_NVM_SECTOR_SIZE", or the opcode if it is not known.
+    name: String,
+    domain: u32,
+    route: u64,
+    /// Lane adapter of the USB4 port that was used for the operation.
+    adapter: u8,
+    /// Who runs the operation: "port", "link partner" or "retimer".
+    target: &'static str,
+    /// Index of the retimer, or None if it is not for a retimer.
+    retimer: Option<u8>,
+    metadata: Option<u32>,
+    /// Seconds since the system was booted.
+    started: f64,
+    /// When it was seen completed, or running if it never completed.
+    ended: f64,
+    /// How many times the completion was polled.
+    polls: u32,
+    status: &'static str,
+}
+
+#[pymethods]
+impl PortOperation {
+    fn __repr__(&self) -> String {
+        format!(
+            "<PortOperation {:.6} {} {}>",
+            self.started, self.name, self.status
+        )
+    }
+}
+
+/// Router operation in the trace.
+///
+/// The status is "success", "failed", "not supported", "timed out" or "unknown". The last one means
+/// that the trace does not have the end of the operation.
+#[pyclass(frozen, get_all, module = "tbtools", skip_from_py_object)]
+pub struct RouterOperation {
+    /// Name such as "NVM Read". If it is not known this has the opcode.
+    name: String,
+    opcode: u16,
+    domain: u32,
+    route: u64,
+    metadata: Option<u32>,
+    data: Vec<u32>,
+    /// Seconds since the system was booted.
+    started: f64,
+    /// When it was seen completed, or running if it never completed.
+    ended: f64,
+    /// How many times the completion was polled.
+    polls: u32,
+    status: &'static str,
+    /// Value of the Status field, or None if it did not complete.
+    completion_status: Option<u8>,
+    completion_metadata: Option<u32>,
+    completion_data: Vec<u32>,
+}
+
+#[pymethods]
+impl RouterOperation {
+    fn __repr__(&self) -> String {
+        format!(
+            "<RouterOperation {:.6} {} {}>",
+            self.started, self.name, self.status
+        )
+    }
+}
+
+/// Returns port and router operations in the trace, or `None` if there is no trace.
+pub fn operations(state: &State) -> Option<(Vec<PortOperation>, Vec<RouterOperation>)> {
+    let records: Vec<_> = state.trace()?.records().collect();
+    let (port, router) = trace::find_operations(&records, state.devices());
+
+    let port = port
+        .iter()
+        .map(|o| PortOperation {
+            name: o.name(),
+            domain: o.domain_index(),
+            route: o.route(),
+            adapter: o.adapter_num(),
+            target: match o.target() {
+                SidebandTarget::Port => "port",
+                SidebandTarget::LinkPartner => "link partner",
+                SidebandTarget::Retimer(_) => "retimer",
+            },
+            retimer: match o.target() {
+                SidebandTarget::Retimer(index) => Some(index),
+                _ => None,
+            },
+            metadata: o.operation().metadata(),
+            started: seconds(
+                o.operation().started().tv_sec(),
+                o.operation().started().tv_usec(),
+            ),
+            ended: seconds(o.ended().tv_sec(), o.ended().tv_usec()),
+            polls: o.operation().polls(),
+            status: match o.status() {
+                SidebandOperationStatus::Completed(Completion::Success) => "success",
+                SidebandOperationStatus::Completed(Completion::Failed) => "failed",
+                SidebandOperationStatus::Completed(Completion::NotSupported) => "not supported",
+                SidebandOperationStatus::TimedOut => "timed out",
+                SidebandOperationStatus::Unknown => "unknown",
+            },
+        })
+        .collect();
+    let router = router
+        .iter()
+        .map(|o| RouterOperation {
+            name: o.describe().operation,
+            opcode: o.opcode(),
+            domain: o.domain_index(),
+            route: o.route(),
+            metadata: o.metadata(),
+            data: o.data().to_vec(),
+            started: seconds(o.started().tv_sec(), o.started().tv_usec()),
+            ended: seconds(o.ended().tv_sec(), o.ended().tv_usec()),
+            polls: o.polls(),
+            status: match o.status() {
+                RouterOperationStatus::Completed(0) => "success",
+                RouterOperationStatus::Completed(_) => "failed",
+                RouterOperationStatus::NotSupported => "not supported",
+                RouterOperationStatus::TimedOut => "timed out",
+                RouterOperationStatus::Unknown => "unknown",
+            },
+            completion_status: match o.status() {
+                RouterOperationStatus::Completed(status) => Some(status),
+                _ => None,
+            },
+            completion_metadata: o.completion_metadata(),
+            completion_data: o.completion_data().to_vec(),
+        })
+        .collect();
+
+    Some((port, router))
 }
 
 /// Access the trace of the control packets.

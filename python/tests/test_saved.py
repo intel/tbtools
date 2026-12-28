@@ -409,6 +409,67 @@ class SavedState(unittest.TestCase):
         messages = self.state.dmesg()
         self.assertIn("thunderbolt", messages[0].text)
 
+    def test_operations_in_trace(self):
+        def packet(ms, write, offset, value, adapter=0, space=2):
+            function = (
+                "tb_tx: type=TB_CFG_PKG_WRITE,"
+                if write
+                else "tb_rx: type=TB_CFG_PKG_READ, dropped=0,"
+            )
+            address = space << 25 | adapter << 19 | 1 << 13 | offset
+            return (
+                f"     kworker/0:1-10      [000] .....    1.{ms:03}000: {function} size=4,"
+                f" domain=0, route=0, offset={offset:#x}, len=1, port={adapter},"
+                f" config={space:#x}, seq=0,"
+                f" data=[0x00000000, 0x00000000, {address:#010x}, {value:#010x}]"
+            )
+
+        def operations(*packets):
+            contents = json.loads(STATE.read_text())
+            contents["trace"] = [packet(*p) for p in packets]
+            state = tbtools.State.parse(json.dumps(contents))
+            return state.port_operations(), state.router_operations()
+
+        self.assertEqual(operations(), ([], []))
+
+        port, (operation,) = operations(
+            (0, True, 25, 0x10), (0, True, 26, 0x80000022), (1, False, 26, 0x00000022)
+        )
+        self.assertEqual(port, [])
+        self.assertEqual((operation.name, operation.opcode), ("NVM Read", 0x22))
+        self.assertEqual((operation.domain, operation.route), (0, 0))
+        self.assertEqual((operation.metadata, operation.polls), (0x10, 1))
+        self.assertEqual((operation.status, operation.completion_status), ("success", 0))
+        self.assertAlmostEqual(operation.ended - operation.started, 0.001)
+
+        # PORT_CS_1 of adapter 1 with the opcode register of the first retimer.
+        address = self.device.adapter(1).register("PORT_CS_1").offset
+        gnss = int.from_bytes(b"GNSS", "little")
+        packets = [
+            (0, True, address + 1, gnss, 1, 1),
+            (0, True, address, 0x81120408, 1, 1),
+            (0, False, address, 0x01120408, 1, 1),
+        ]
+        for ms in range(5, 500, 5):
+            packets += [
+                (ms, True, address, 0x80120408, 1, 1),
+                (ms, False, address, 0x00120408, 1, 1),
+                (ms, False, address + 1, gnss, 1, 1),
+            ]
+        (operation,), router = operations(*packets)
+        self.assertEqual(router, [])
+        self.assertEqual(operation.name, "GET_NVM_SECTOR_SIZE")
+        self.assertEqual((operation.route, operation.adapter), (0, 1))
+        self.assertEqual((operation.target, operation.retimer), ("retimer", 1))
+        self.assertEqual((operation.status, operation.polls), ("timed out", 99))
+        self.assertAlmostEqual(operation.ended - operation.started, 0.495)
+
+        contents = json.loads(STATE.read_text())
+        del contents["trace"]
+        state = tbtools.State.parse(json.dumps(contents))
+        self.assertIsNone(state.port_operations())
+        self.assertIsNone(state.router_operations())
+
     def test_kmsg(self):
         with tempfile.NamedTemporaryFile("w", suffix=".log") as output:
             output.write("[    1.500000] thunderbolt 0-0: hello\n")

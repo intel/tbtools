@@ -7,7 +7,7 @@ use crate::{
     device::{Device, find_with},
     kmsg::{self, LogMessage},
     to_py_err,
-    trace::{TraceEntry, entries},
+    trace::{PortOperation, RouterOperation, TraceEntry, entries, operations},
     tunnel::{self, Tunnel},
 };
 use pyo3::prelude::*;
@@ -132,6 +132,20 @@ impl State {
     /// Returns control packets in the trace, or None if the trace was not saved.
     fn trace(&self, py: Python<'_>) -> Option<Vec<TraceEntry>> {
         py.detach(|| self.0.trace().map(entries))
+    }
+
+    /// Returns port operations in the trace, or None if the trace was not saved.
+    ///
+    /// These are in the order they were started. See tbtools.port_operations() for the known ones.
+    fn port_operations(&self, py: Python<'_>) -> Option<Vec<PortOperation>> {
+        py.detach(|| operations(&self.0)).map(|(port, _)| port)
+    }
+
+    /// Returns router operations in the trace, or None if the trace was not saved.
+    ///
+    /// These are in the order they were started. See tbtools.router_operations() for the known ones.
+    fn router_operations(&self, py: Python<'_>) -> Option<Vec<RouterOperation>> {
+        py.detach(|| operations(&self.0)).map(|(_, router)| router)
     }
 
     /// Returns the kernel log, or None if it was not saved.
