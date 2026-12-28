@@ -5,7 +5,10 @@
 
 //! Relations between the trace records.
 
-use super::{Entry, Record, Registers, access_problem};
+use super::{
+    Entry, Record, Registers, RouterOperationStatus, SidebandOperationStatus, access_problem,
+    find_operations,
+};
 use crate::{ConfigSpace, Device, Pdf};
 use nix::sys::time::{TimeVal, TimeValLike};
 use regex::Regex;
@@ -109,6 +112,35 @@ impl Analysis {
 
             if let Some(problem) = access_problem(entry, device, &registers) {
                 self.problems.entry(index).or_insert(problem);
+            }
+        }
+    }
+
+    /// Finds port and router operations that did not complete in time.
+    ///
+    /// The problem is in the record that starts the operation. See [`find_operations()`] about the
+    /// `devices`.
+    pub fn check_operations<'a>(
+        &mut self,
+        records: &[Record],
+        devices: impl IntoIterator<Item = &'a Device>,
+    ) {
+        let (port, router) = find_operations(records, devices);
+
+        let port = port
+            .iter()
+            .filter(|o| o.status() == SidebandOperationStatus::TimedOut)
+            .map(|o| (o.records(), o.name()));
+        let router = router
+            .iter()
+            .filter(|o| o.status() == RouterOperationStatus::TimedOut)
+            .map(|o| (o.packets(), o.describe().operation));
+
+        for (indices, name) in port.chain(router) {
+            if let Some(index) = indices.first() {
+                self.problems
+                    .entry(*index)
+                    .or_insert_with(|| format!("{name} did not complete"));
             }
         }
     }

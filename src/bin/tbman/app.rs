@@ -3740,6 +3740,7 @@ fn set_records(siv: &mut Cursive, records: Vec<Record>, written: Option<(u64, u6
     {
         let devices: &mut SelectView<Device> = &mut siv.find_name(DEVICES).unwrap();
         analysis.check_access(&records, devices.iter_mut().map(|(_, d)| d));
+        analysis.check_operations(&records, devices.iter().map(|(_, d)| d));
     }
 
     let accesses = trace_accesses(siv, &records);

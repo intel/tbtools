@@ -70,6 +70,7 @@ pub struct RouterOperation {
     data: Vec<u32>,
     started: TimeVal,
     completed: Option<TimeVal>,
+    ended: TimeVal,
     polls: u32,
     status: RouterOperationStatus,
     completion_metadata: Option<u32>,
@@ -128,6 +129,11 @@ impl RouterOperation {
         self.status
     }
 
+    /// Returns when the operation was seen completed, or running if it never completed.
+    pub fn ended(&self) -> &TimeVal {
+        &self.ended
+    }
+
     /// Returns completion metadata if it was read.
     pub fn completion_metadata(&self) -> Option<u32> {
         self.completion_metadata
@@ -144,6 +150,10 @@ impl RouterOperation {
     /// [`RouterOperationDecoder::update()`].
     pub fn packets(&self) -> &[usize] {
         &self.packets
+    }
+
+    pub(super) fn map_packets(&mut self, map: impl Fn(usize) -> usize) {
+        self.packets.iter_mut().for_each(|i| *i = map(*i));
     }
 
     /// Describes the operation in a form that can be shown to the user.
@@ -440,6 +450,7 @@ impl Pending {
                 self.completed_reads += 1;
             } else {
                 operation.polls += 1;
+                operation.ended = *timestamp;
                 if value & OV != 0 {
                     self.last_pending = Some(*timestamp);
                 } else {
@@ -636,6 +647,7 @@ impl RouterState {
                             data: written.data.iter().map_while(|d| *d).collect(),
                             started: *timestamp,
                             completed: None,
+                            ended: *timestamp,
                             polls: 0,
                             status: RouterOperationStatus::Unknown,
                             completion_metadata: None,

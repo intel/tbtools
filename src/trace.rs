@@ -97,6 +97,7 @@ use uuid::Uuid;
 mod analysis;
 mod device;
 mod html;
+mod operations;
 mod registers;
 mod router;
 mod sideband;
@@ -109,6 +110,7 @@ pub use device::{
     register_info,
 };
 pub use html::{HtmlInfo, HtmlPage};
+pub use operations::{SidebandOperation, SidebandOperationStatus, find_operations};
 pub use registers::{PreviousValue, Registers};
 pub use router::{
     RouterOperation, RouterOperationDecoder, RouterOperationDescription, RouterOperationField,
