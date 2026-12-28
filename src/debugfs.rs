@@ -1891,7 +1891,7 @@ impl Adapter {
             Ok(path_regs) => path_regs,
             // Lane 1 adapter path config space is not accessible in USB4 v2 devices so this is
             // fine, just return empty paths.
-            Err(_) if self.is_lane1() => return Ok(()),
+            Err(_) if self.is_lane1() => Vec::new(),
             Err(err) => return Err(err),
         };
 
@@ -1988,7 +1988,7 @@ impl Adapter {
             Ok(counter_regs) => Some(counter_regs),
             // Lane 1 adapter counters config space is not accessible in USB4 v2 devices so this is
             // fine, just return empty paths.
-            Err(_) if self.is_lane1() => return Ok(()),
+            Err(_) if self.is_lane1() => Some(Vec::new()),
             Err(err) => return Err(err),
         };
 
