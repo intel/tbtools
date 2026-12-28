@@ -3483,7 +3483,7 @@ fn build_analysis(trace: &Trace, index: usize) -> impl View {
         let elapsed = if us < 1000 {
             format!("{us} µs {when}")
         } else {
-            format!("{}.{:03} ms {when}", us / 1000, us % 1000)
+            format!("{} {when}", util::format_elapsed(us))
         };
         layout.add_child(build_dialog_detail(label, 14, &elapsed));
     }

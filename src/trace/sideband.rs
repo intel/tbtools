@@ -10,7 +10,7 @@ use crate::{
     debugfs::{BitFields, Name, Type},
     operation::{Field, Operation, Operations, Target},
     sideband::{Completion, DATA, METADATA, OPCODE, Opcode, SidebandRegister},
-    usb4,
+    usb4, util,
 };
 use nix::sys::time::{TimeVal, TimeValLike};
 use std::{
@@ -327,14 +327,13 @@ impl SidebandAccess {
                 description.is_problem = completion == Completion::Failed;
                 let us = (self.timestamp - port_operation.started).num_microseconds();
                 format!(
-                    "{} ({}.{:03} ms, polled {}x)",
+                    "{} ({}, polled {}x)",
                     match completion {
                         Completion::Success => "completed",
                         Completion::Failed => "failed",
                         Completion::NotSupported => "is not supported",
                     },
-                    us / 1000,
-                    us % 1000,
+                    util::format_elapsed(us),
                     port_operation.polls,
                 )
             }

@@ -253,6 +253,17 @@ pub fn local_time_for_file_name() -> io::Result<String> {
     ))
 }
 
+/// Formats elapsed time as milliseconds.
+///
+/// # Examples
+/// ```
+/// # use tbtools::util;
+/// assert_eq!(util::format_elapsed(15_530), "15.530 ms");
+/// ```
+pub fn format_elapsed(us: i64) -> String {
+    format!("{}.{:03} ms", us / 1000, us % 1000)
+}
+
 /// Formats seconds since the Unix epoch as local time (`YYYY-MM-DD HH:MM:SS`).
 pub fn format_local_time(seconds: i64) -> io::Result<String> {
     let tm = local_time(seconds as time::time_t)?;

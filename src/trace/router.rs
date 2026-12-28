@@ -9,6 +9,7 @@ use crate::{
     ConfigSpace, Device, Pdf,
     operation::Field,
     router::{self, DataType, Operation},
+    util,
 };
 use nix::sys::time::{TimeVal, TimeValLike};
 use std::{
@@ -202,9 +203,8 @@ impl RouterOperation {
             .map_or(0, |completed| (completed - self.started).num_microseconds());
         (
             format!(
-                "{result} ({}.{:03} ms, polled {}x)",
-                us / 1000,
-                us % 1000,
+                "{result} ({}, polled {}x)",
+                util::format_elapsed(us),
                 self.polls
             ),
             is_problem,
