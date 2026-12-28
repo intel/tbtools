@@ -12,6 +12,7 @@
     --line: #dae6f2; --axis: #a9bfd6; --hover: #eef5fc; --sel: #c5dffa; --mark: #fff2cc;
     --s0: #f47230; --s1: #257de0; --s2: #00b894; --s3: #f2a600;
     --bad: #c93233; --badbg: #fdeeee; --accent: #0063b8;
+    --response: #00805f; --event: #966300; --xdomain: #7b3fc4;
     --brand: linear-gradient(90deg, #003c71, #0068b5);
 }
 @media (prefers-color-scheme: dark) {
@@ -21,6 +22,7 @@
         --line: #1d3650; --axis: #35557a; --hover: #142b45; --sel: #1a4a7d; --mark: #40371a;
         --s0: #e76624; --s1: #338ced; --s2: #00a888; --s3: #d28e05;
         --bad: #f07a7b; --badbg: #3a1f2b; --accent: #62b0f5;
+        --response: #2fcca8; --event: #f0b43c; --xdomain: #c39bf8;
         --brand: linear-gradient(90deg, #002a52, #00508f);
     }
 }
@@ -30,6 +32,7 @@
     --line: #1d3650; --axis: #35557a; --hover: #142b45; --sel: #1a4a7d; --mark: #40371a;
     --s0: #e76624; --s1: #338ced; --s2: #00a888; --s3: #d28e05;
     --bad: #f07a7b; --badbg: #3a1f2b; --accent: #62b0f5;
+    --response: #2fcca8; --event: #f0b43c; --xdomain: #c39bf8;
     --brand: linear-gradient(90deg, #002a52, #00508f);
 }
 * { box-sizing: border-box; scrollbar-color: var(--axis) var(--surface); }
@@ -86,6 +89,12 @@ main { flex: 1; min-height: 0; display: flex; border-top: 1px solid var(--line);
 #rows { position: sticky; top: 0; height: 0; }
 #rows .row { position: absolute; left: 0; right: 0; cursor: default; }
 #rows .row:hover { background: var(--hover); }
+#rows .request > div:nth-child(3) { color: var(--accent); }
+#rows .response > div:nth-child(3) { color: var(--response); }
+#rows .event > div:nth-child(3) { color: var(--event); }
+#rows .xdomain > div:nth-child(3) { color: var(--xdomain); }
+#rows .write > div:nth-child(3), #rows .plug > div:nth-child(3) { font-weight: 600; }
+#rows .problem > div:nth-child(3) { color: var(--bad); }
 #rows .row.problem { background: var(--badbg); }
 #rows .row.marked { background: var(--mark); box-shadow: inset 4px 0 0 var(--s3); }
 #rows .row.selected { background: var(--sel); }
@@ -246,6 +255,15 @@ function eventName(r) {
     case CTL: return strs[r[6]];
     default: return fn(r);
     }
+}
+
+// Selects the color. Writes and plug events stand out more because they are what changes things.
+function eventClass(r) {
+    if (r[0] !== CTL) return "";
+    const pdf = strs[r[6]];
+    if (pdf.startsWith("Inter-Domain ")) return " xdomain";
+    if (/^(Read|Write) /.test(pdf)) return (pdf.endsWith("Request") ? " request" : " response") + (pdf.startsWith("Write") ? " write" : "");
+    return " event" + (r[15] !== null ? " plug" : "");
 }
 
 function target(r) {
@@ -741,7 +759,7 @@ function render() {
         if (div.hidden) return;
         const i = view[first + k], r = rows[i], c = div.children;
         div.index = i;
-        div.className = "row" + (problem.has(i) ? " problem" : "") + (i === selected ? " selected" : "") +
+        div.className = "row" + eventClass(r) + (problem.has(i) ? " problem" : "") + (i === selected ? " selected" : "") +
             (selected >= 0 && pair[selected] === i ? " partner" : "") + (marked[i] ? " marked" : "");
         div.style.top = (first + k) * ROW_H - top_ + "px";
         div.style.borderLeftColor = `var(--s${r[0]})`;
