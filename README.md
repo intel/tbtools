@@ -624,6 +624,10 @@ The page also shows the topology at the selected row. It only has the routers
 and hosts that were seen in the input. The device names come from the kernel
 log. Click a router to show only its control packets.
 
+Add `#time=` and seconds from boot to the address, for example
+`trace.html#time=123.456789`, to open the page with the closest control packet
+selected.
+
 Register writes show what they change, like `0x4814001c → 0x4814003c`, if the
 previous value is in the trace. The hardware can change the register too so it
 may have had some other value right before the write.

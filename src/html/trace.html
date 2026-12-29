@@ -1159,6 +1159,16 @@ function jump(i) {
     select(i, true);
 }
 
+// Selects the packet that is closest to the time in the address, for example #time=123.456789.
+function openAddress() {
+    const time = /^#time=(\d+(?:\.\d+)?)$/.exec(location.hash);
+    if (!time) return;
+    const us = time[1] * 1e6, distance = i => Math.abs(rows[i][1] - us);
+    let closest = -1;
+    rows.forEach((r, i) => { if (r[0] === CTL && (closest < 0 || distance(i) < distance(closest))) closest = i; });
+    if (closest >= 0) jump(closest);
+}
+
 function step(delta) {
     if (!view.length) return;
     // Start from what is visible if nothing is selected yet.
@@ -1484,6 +1494,8 @@ document.addEventListener("keydown", e => {
 buildTopology();
 new ResizeObserver(() => { layout(); setTop(top_); drawTimeline(); }).observe(scroller);
 applyFilters();
+openAddress();
+addEventListener("hashchange", openAddress);
 </script>
 </body>
 </html>
