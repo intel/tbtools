@@ -49,6 +49,23 @@ button, select, input {
 button { cursor: pointer; }
 button:hover, select:hover { background: var(--hover); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.menu { position: relative; }
+.menu summary {
+    display: flex; align-items: center; gap: 8px; height: 32px; width: 210px; padding: 0 9px; cursor: pointer;
+    background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; white-space: nowrap; list-style: none;
+}
+.menu summary:hover { background: var(--hover); }
+.menu summary span { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.menu summary::after { content: "▾"; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu > div {
+    position: absolute; z-index: 5; top: 100%; left: 0; margin-top: 4px; padding: 6px 12px 6px 9px; max-height: 70vh; overflow: auto;
+    background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; box-shadow: 0 4px 16px #0003; white-space: nowrap;
+}
+.menu label { display: flex; align-items: center; gap: 8px; padding: 2px 0; cursor: pointer; }
+.menu label:first-child { font-weight: 600; border-bottom: 1px solid var(--line); }
+.menu label span { color: var(--ink2); }
+.menu input { height: auto; margin: 0; }
 header, #filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; }
 header { background: var(--brand); color: #ffffff; }
 header button, header select { background: #ffffff1f; color: #ffffff; border-color: #ffffff66; }
@@ -187,7 +204,7 @@ tr.changed td:nth-child(3) { color: var(--accent); font-weight: 600; }
     <span id="sources" role="group" aria-label="Sources"></span>
     <select id="domain" aria-label="Domain" title="Applies to control packets only"></select>
     <select id="route" aria-label="Route" title="Applies to control packets only"></select>
-    <select id="event" aria-label="Event" title="Applies to everything but the kernel log"></select>
+    <details id="event" class="menu" title="Applies to everything but the kernel log"><summary></summary><div></div></details>
     <button id="problems" class="toggle" aria-pressed="false" title="Show only problems (n and N jump between them)"></button>
     <button id="sideband" class="toggle" aria-pressed="false" title="Show only sideband register accesses instead of all the control packets"></button>
     <button id="operations" class="toggle" aria-pressed="false" title="Show only router operations instead of all the control packets"></button>
@@ -666,9 +683,10 @@ function matcher() {
 // Leaves out also the ones that only wait for a port operation to complete.
 const isShownAccess = a => a && !a[2] && (isOperation(a) ? onlyOperations : onlySideband);
 
+const hiddenEvents = new Set();
 function applyFilters() {
     const match = matcher();
-    const domain = $("domain").value, route = $("route").value, event = $("event").value;
+    const domain = $("domain").value, route = $("route").value;
     const out = new Int32Array(N);
     let n = 0;
     for (let i = 0; i < N; i++) {
@@ -678,7 +696,7 @@ function applyFilters() {
         if ((onlySideband || onlyOperations) && src === CTL && !isShownAccess(accessEnd.get(r))) continue;
         if (domain && src === CTL && String(r[8]) !== domain) continue;
         if (route && src === CTL && strs[r[9]] !== route) continue;
-        if (event && src !== LOG && eventName(r) !== event) continue;
+        if (hiddenEvents.size && src !== LOG && hiddenEvents.has(eventName(r))) continue;
         if (match && !match(i)) continue;
         out[n++] = i;
     }
@@ -1368,7 +1386,9 @@ function press(button, on) { button.setAttribute("aria-pressed", on); }
 
 function resetFilters() {
     $("search").value = "";
-    for (const id of ["domain", "route", "event"]) $(id).value = "";
+    for (const id of ["domain", "route"]) $(id).value = "";
+    hiddenEvents.clear();
+    showEvents();
     enabled.fill(true);
     onlyProblems = onlySideband = onlyOperations = false;
     range = full.slice();
@@ -1377,6 +1397,49 @@ function resetFilters() {
     press($("sideband"), false);
     press($("operations"), false);
     applyFilters();
+}
+
+// Updates the menu to match what is shown.
+function showEvents() {
+    const boxes = [...$("event").querySelectorAll("input[value]")], all = $("event").querySelector("input");
+    boxes.forEach(b => { b.checked = !hiddenEvents.has(b.value); });
+    const on = boxes.filter(b => b.checked).map(b => b.value);
+    all.checked = on.length === boxes.length;
+    all.indeterminate = on.length > 0 && !all.checked;
+    $("event").querySelector("summary span").textContent = all.checked ? "All events" : !on.length ? "No events"
+        : on.length === boxes.length - 1 ? `All but ${[...hiddenEvents][0]}`
+        : on.length < 3 ? on.join(", ") : `${on[0]} and ${on.length - 1} more`;
+}
+
+function fillEvents(events) {
+    const menu = $("event"), add = (text, count, value) => {
+        const label = document.createElement("label"), box = document.createElement("input");
+        box.type = "checkbox";
+        if (value !== undefined) box.setAttribute("value", value);
+        label.append(box, text);
+        if (count) label.append(Object.assign(document.createElement("span"), { textContent: num(count) }));
+        menu.lastElementChild.append(label);
+    };
+    menu.firstElementChild.append(document.createElement("span"));
+    add("All events");
+    for (const [name, count] of events) add(name, count, name);
+    menu.hidden = events.length < 2;
+    showEvents();
+    menu.addEventListener("change", e => {
+        const { value, checked } = e.target;
+        for (const name of e.target.hasAttribute("value") ? [value] : events.map(([name]) => name)) {
+            if (checked) hiddenEvents.delete(name); else hiddenEvents.add(name);
+        }
+        showEvents();
+        applyFilters();
+    });
+    menu.addEventListener("keydown", e => {
+        if (e.key !== "Escape" || !menu.open) return;
+        e.stopPropagation();
+        menu.open = false;
+        menu.firstElementChild.focus();
+    });
+    document.addEventListener("pointerdown", e => { if (!menu.contains(e.target)) menu.open = false; });
 }
 
 function fill(id, all, values) {
@@ -1396,7 +1459,7 @@ function fill(id, all, values) {
     const natural = new Intl.Collator("en", { numeric: true }).compare;
     fill("domain", "All domains", [...domains].sort((a, b) => a - b).map(d => [String(d), "Domain " + d]));
     fill("route", "All routes", [...routes].sort((a, b) => a.length - b.length || natural(a, b)).map(r => [r, "Route " + r]));
-    fill("event", "All events", [...events].sort((a, b) => natural(a[0], b[0])).map(([e, n]) => [e, `${e} (${num(n)})`]));
+    fillEvents([...events].sort((a, b) => natural(a[0], b[0])));
 
     for (const s of lanes) {
         const b = el("button", undefined, "toggle"), key = el("span", undefined, "key");
