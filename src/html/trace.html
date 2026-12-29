@@ -203,7 +203,7 @@ tr.changed td:nth-child(3) { color: var(--accent); font-weight: 600; }
     <input id="search" type="search" placeholder="Search, or /regex/" aria-label="Search">
     <span id="sources" role="group" aria-label="Sources"></span>
     <select id="domain" aria-label="Domain" title="Applies to control packets only"></select>
-    <select id="route" aria-label="Route" title="Applies to control packets only"></select>
+    <details id="route" class="menu" title="Applies to control packets only"><summary></summary><div></div></details>
     <details id="event" class="menu" title="Applies to everything but the kernel log"><summary></summary><div></div></details>
     <button id="problems" class="toggle" aria-pressed="false" title="Show only problems (n and N jump between them)"></button>
     <button id="sideband" class="toggle" aria-pressed="false" title="Show only sideband register accesses instead of all the control packets"></button>
@@ -683,10 +683,11 @@ function matcher() {
 // Leaves out also the ones that only wait for a port operation to complete.
 const isShownAccess = a => a && !a[2] && (isOperation(a) ? onlyOperations : onlySideband);
 
-const hiddenEvents = new Set();
+// What is not selected in the menus.
+const unselected = { route: new Set(), event: new Set() };
 function applyFilters() {
     const match = matcher();
-    const domain = $("domain").value, route = $("route").value;
+    const domain = $("domain").value;
     const out = new Int32Array(N);
     let n = 0;
     for (let i = 0; i < N; i++) {
@@ -695,8 +696,8 @@ function applyFilters() {
         if (onlyProblems && !problem.has(i)) continue;
         if ((onlySideband || onlyOperations) && src === CTL && !isShownAccess(accessEnd.get(r))) continue;
         if (domain && src === CTL && String(r[8]) !== domain) continue;
-        if (route && src === CTL && strs[r[9]] !== route) continue;
-        if (hiddenEvents.size && src !== LOG && hiddenEvents.has(eventName(r))) continue;
+        if (src === CTL && unselected.route.has(strs[r[9]])) continue;
+        if (unselected.event.size && src !== LOG && unselected.event.has(eventName(r))) continue;
         if (match && !match(i)) continue;
         out[n++] = i;
     }
@@ -936,7 +937,7 @@ function buildTopology() {
             n.button.disabled = !routes.has(n.key);
             n.button.addEventListener("click", () => {
                 const active = isFiltered(n);
-                $("route").value = active ? "" : n.route;
+                selectOnly("route", active ? null : n.route);
                 $("domain").value = active ? "" : String(n.domain);
                 applyFilters();
             });
@@ -1010,7 +1011,7 @@ function updateTunnels(at) {
     for (const n of nodes.values()) n.button.parentElement.classList.toggle("path", onPath.has(n.key));
 }
 
-const isFiltered = n => $("route").value === n.route && ($("domain").value || String(n.domain)) === String(n.domain);
+const isFiltered = n => selectedIn("route").join() === n.route && ($("domain").value || String(n.domain)) === String(n.domain);
 
 // Shows how things were at the selected row.
 function updateTopology() {
@@ -1443,9 +1444,8 @@ function press(button, on) { button.setAttribute("aria-pressed", on); }
 
 function resetFilters() {
     $("search").value = "";
-    for (const id of ["domain", "route"]) $(id).value = "";
-    hiddenEvents.clear();
-    showEvents();
+    $("domain").value = "";
+    for (const id in unselected) selectOnly(id, null);
     enabled.fill(true);
     onlyProblems = onlySideband = onlyOperations = false;
     range = full.slice();
@@ -1456,38 +1456,52 @@ function resetFilters() {
     applyFilters();
 }
 
-// Updates the menu to match what is shown.
-function showEvents() {
-    const boxes = [...$("event").querySelectorAll("input[value]")], all = $("event").querySelector("input");
-    boxes.forEach(b => { b.checked = !hiddenEvents.has(b.value); });
-    const on = boxes.filter(b => b.checked).map(b => b.value);
-    all.checked = on.length === boxes.length;
-    all.indeterminate = on.length > 0 && !all.checked;
-    $("event").querySelector("summary span").textContent = all.checked ? "All events" : !on.length ? "No events"
-        : on.length === boxes.length - 1 ? `All but ${[...hiddenEvents][0]}`
-        : on.length < 3 ? on.join(", ") : `${on[0]} and ${on.length - 1} more`;
+// Menus where many can be selected. The name of the menu is what it has, and all of them are selected
+// at first.
+const choices = id => [...$(id).querySelectorAll("input[value]")];
+const selectedIn = id => choices(id).map(b => b.value).filter(v => !unselected[id].has(v));
+
+// Selects everything if the value is null, or if it is not there.
+function selectOnly(id, value) {
+    const values = choices(id).map(b => b.value);
+    unselected[id].clear();
+    if (values.includes(value)) values.forEach(v => { if (v !== value) unselected[id].add(v); });
+    showMenu(id);
 }
 
-function fillEvents(events) {
-    const menu = $("event"), add = (text, count, value) => {
+// Updates the menu to match what is selected.
+function showMenu(id) {
+    const boxes = choices(id), all = $(id).querySelector("input");
+    boxes.forEach(b => { b.checked = !unselected[id].has(b.value); });
+    const [on, off] = [true, false].map(is => boxes.filter(b => b.checked === is).map(b => b.dataset.name));
+    all.checked = !off.length;
+    all.indeterminate = on.length > 0 && off.length > 0;
+    $(id).querySelector("summary span").textContent = !off.length ? `All ${id}s` : !on.length ? `No ${id}s`
+        : on.length < 3 ? on.join(", ") : off.length === 1 ? `All but ${off[0]}` : `${on[0]} and ${on.length - 1} more`;
+}
+
+// Values have the value, name and how many there are.
+function fillMenu(id, values) {
+    const menu = $(id), add = (name, count, value) => {
         const label = document.createElement("label"), box = document.createElement("input");
         box.type = "checkbox";
+        box.dataset.name = name;
         if (value !== undefined) box.setAttribute("value", value);
-        label.append(box, text);
+        label.append(box, name);
         if (count) label.append(Object.assign(document.createElement("span"), { textContent: num(count) }));
         menu.lastElementChild.append(label);
     };
     menu.firstElementChild.append(document.createElement("span"));
-    add("All events");
-    for (const [name, count] of events) add(name, count, name);
-    menu.hidden = events.length < 2;
-    showEvents();
+    add(`All ${id}s`);
+    for (const [value, name, count] of values) add(name, count, value);
+    menu.hidden = values.length < 2;
+    showMenu(id);
     menu.addEventListener("change", e => {
         const { value, checked } = e.target;
-        for (const name of e.target.hasAttribute("value") ? [value] : events.map(([name]) => name)) {
-            if (checked) hiddenEvents.delete(name); else hiddenEvents.add(name);
+        for (const v of e.target.hasAttribute("value") ? [value] : values.map(([v]) => v)) {
+            if (checked) unselected[id].delete(v); else unselected[id].add(v);
         }
-        showEvents();
+        showMenu(id);
         applyFilters();
     });
     menu.addEventListener("keydown", e => {
@@ -1506,17 +1520,17 @@ function fill(id, all, values) {
 }
 
 {
-    const counts = [0, 0, 0], domains = new Set(), routes = new Set(), events = new Map();
+    const counts = [0, 0, 0], domains = new Set(), routes = new Map(), events = new Map();
     for (const r of rows) {
         counts[r[0]]++;
         if (r[0] === CTL) domains.add(r[8]);
-        if (r[0] === CTL) routes.add(strs[r[9]]);
+        if (r[0] === CTL) routes.set(strs[r[9]], (routes.get(strs[r[9]]) ?? 0) + 1);
         if (r[0] !== LOG) events.set(eventName(r), (events.get(eventName(r)) ?? 0) + 1);
     }
     const natural = new Intl.Collator("en", { numeric: true }).compare;
     fill("domain", "All domains", [...domains].sort((a, b) => a - b).map(d => [String(d), "Domain " + d]));
-    fill("route", "All routes", [...routes].sort((a, b) => a.length - b.length || natural(a, b)).map(r => [r, "Route " + r]));
-    fillEvents([...events].sort((a, b) => natural(a[0], b[0])));
+    fillMenu("route", [...routes].sort(([a], [b]) => a.length - b.length || natural(a, b)).map(([r, n]) => [r, "Route " + r, n]));
+    fillMenu("event", [...events].sort((a, b) => natural(a[0], b[0])).map(([e, n]) => [e, e, n]));
 
     for (const s of lanes) {
         const b = el("button", undefined, "toggle"), key = el("span", undefined, "key");
