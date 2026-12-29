@@ -1437,6 +1437,9 @@ function fill(id, all, values) {
     $("clock").value = clock;
     $("clock").addEventListener("change", () => { clock = $("clock").value; render(); drawTimeline(); });
 
+    // The name goes first because there is not much room in the tab.
+    const taken = meta.source === "live" && meta.boot !== null && N ? ` ${new Date(meta.boot * 1000 + rows[N - 1][1] / 1000).toLocaleString()}` : "";
+    document.title = `${meta.source}${taken} · ${document.title}`;
     $("info").textContent = [meta.source, meta.log && "kernel log: " + meta.log, "tbtools " + meta.version].filter(Boolean).join(" · ");
     if (meta.written && meta.written[1] > meta.written[0]) {
         $("notice").hidden = false;
