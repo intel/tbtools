@@ -1215,17 +1215,51 @@ let bins = null, hover = -1, drag = null;
 
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const plotW = () => canvas.clientWidth - LABEL - 12;
-const xToTime = x => range[0] + Math.max(0, Math.min(1, (x - LABEL) / plotW())) * (range[1] - range[0]);
-const timeToX = t => LABEL + (t - range[0]) / (range[1] - range[0] || 1) * plotW();
+
+// Long times when nothing happens are drawn shorter, otherwise they can take most of the timeline. This
+// has the time and place, from 0 to 1, of each row. "cuts" are the ones that are shorter.
+const LONGEST = .02;
+let axis = null;
+function computeAxis() {
+    const key = range.join();
+    if (axis && axis.key === key) return axis;
+    const from = lowerBound(rows, range[0], r => r[1]), t = [range[0]];
+    for (let i = from; i < N && rows[i][1] <= range[1]; i++) t.push(rows[i][1]);
+    t.push(range[1]);
+    const gaps = t.slice(1).map((v, i) => v - t[i]), sorted = Float64Array.from(gaps.filter(g => g > 0)).sort().reverse();
+    // With only a few rows each of them needs more.
+    const share = Math.max(LONGEST, 3 / sorted.length);
+    let left = range[1] - range[0], longest = share * left;
+    for (let k = 0; k < sorted.length && sorted[k] > longest && share * (k + 1) < 1; k++) {
+        left -= sorted[k];
+        longest = share * left / (1 - share * (k + 1));
+    }
+    const total = gaps.reduce((sum, g) => sum + Math.min(g, longest), 0) || 1, place = [0], cuts = [];
+    gaps.forEach((g, i) => {
+        place.push(place[i] + Math.min(g, longest) / total);
+        if (g > longest * 1.5) cuts.push(i);
+    });
+    return axis = { key, t, place, cuts };
+}
+// Finds v from one of the lists and returns what is in the same place in the other one.
+function convert(from, to, v) {
+    const i = Math.max(1, Math.min(from.length - 1, lowerBound(from, v)));
+    const part = (v - from[i - 1]) / (from[i] - from[i - 1] || 1);
+    return to[i - 1] + (to[i] - to[i - 1]) * Math.max(0, Math.min(1, part));
+}
+const timeToPlace = t => convert(computeAxis().t, axis.place, t);
+const xToTime = x => convert(computeAxis().place, axis.t, Math.max(0, Math.min(1, (x - LABEL) / plotW())));
+const timeToX = t => LABEL + timeToPlace(t) * plotW();
+const cutAt = t => computeAxis().cuts.find(i => t > axis.t[i] && t < axis.t[i + 1]);
 
 function computeBins() {
-    const n = Math.max(1, Math.floor(plotW() / 4)), span = range[1] - range[0] || 1;
+    const n = Math.max(1, Math.floor(plotW() / 4));
     const key = [n, ...range].join();
     if (bins && bins.key === key) return;
     bins = { key, n, count: lanes.map(() => new Uint32Array(n)), bad: new Uint32Array(n) };
-    const laneOf = SOURCES.map((_, s) => lanes.indexOf(s));
-    for (let i = lowerBound(rows, range[0], r => r[1]); i < N && rows[i][1] <= range[1]; i++) {
-        const b = Math.min(n - 1, Math.floor((rows[i][1] - range[0]) / span * n));
+    const laneOf = SOURCES.map((_, s) => lanes.indexOf(s)), { place } = computeAxis();
+    for (let i = lowerBound(rows, range[0], r => r[1]), k = 1; i < N && rows[i][1] <= range[1]; i++, k++) {
+        const b = Math.min(n - 1, Math.floor(place[k] * n));
         bins.count[laneOf[rows[i][0]]][b]++;
         if (problem.has(i)) bins.bad[b]++;
     }
@@ -1266,6 +1300,17 @@ function drawMarkers(g, bottom) {
 
 const markersAt = x => markerGroups().findLast(g => x >= g.x - 4 && x < g.x + 16)?.markers ?? [];
 
+// Where the rows that are visible in the list are. This moves smoothly also between two rows.
+function visiblePart() {
+    const x = y => {
+        const at = Math.max(0, Math.min(view.length - 1, y / ROW_H)), k = Math.floor(at);
+        const a = timeToX(rows[view[k]][1]), b = timeToX(rows[view[Math.min(k + 1, view.length - 1)]][1]);
+        return a + (b - a) * (at - k);
+    };
+    const x0 = x(top_), x1 = x(top_ + scroller.clientHeight), w = Math.max(10, x1 - x0);
+    return [Math.max(LABEL, Math.min(LABEL + plotW() - w, (x0 + x1 - w) / 2)), w];
+}
+
 function drawTimeline() {
     const w = canvas.clientWidth, h = MARKS + (lanes.length + 1) * LANE + AXIS + 6, dpr = window.devicePixelRatio || 1;
     canvas.style.height = h + "px";
@@ -1304,16 +1349,25 @@ function drawTimeline() {
     g.fillStyle = css("--ink2");
     for (let k = 0; k <= 4; k++) {
         g.textAlign = k === 0 ? "left" : k === 4 ? "right" : "center";
-        g.fillText(formatTime(Math.round(range[0] + (range[1] - range[0]) * k / 4)), LABEL + plotW() * k / 4, bottom + AXIS / 2);
+        g.fillText(formatTime(Math.round(xToTime(LABEL + plotW() * k / 4))), LABEL + plotW() * k / 4, bottom + AXIS / 2);
     }
     g.textAlign = "left";
+    // Two lines where the time is shorter than it should be.
+    g.strokeStyle = css("--ink2");
+    g.beginPath();
+    for (const i of axis.cuts) {
+        const x = (timeToX(axis.t[i]) + timeToX(axis.t[i + 1])) / 2;
+        for (const d of [-2, 2]) { g.moveTo(x + d - 2, bottom + 2); g.lineTo(x + d + 2, bottom - 6); }
+    }
+    g.stroke();
 
     if (view.length) {
-        const first = view[Math.floor(top_ / ROW_H)], last = view[Math.min(view.length - 1, Math.floor((top_ + scroller.clientHeight) / ROW_H))];
-        const x0 = timeToX(rows[first][1]), x1 = timeToX(rows[last][1]);
+        const [x, w] = visiblePart();
+        g.fillStyle = g.strokeStyle = css("--ink");
         g.globalAlpha = .15;
-        g.fillStyle = css("--ink");
-        g.fillRect(x0, 0, Math.max(3, x1 - x0), bottom);
+        g.fillRect(x, 0, w, bottom);
+        g.globalAlpha = .7;
+        g.strokeRect(x + .5, 1.5, w - 1, bottom - 2);
         g.globalAlpha = 1;
     }
     if (selected >= 0 && rows[selected][1] >= range[0] && rows[selected][1] <= range[1]) {
@@ -1336,8 +1390,9 @@ function showTip(e) {
     hover = x < LABEL || x > LABEL + plotW() ? -1 : Math.min(bins.n - 1, Math.floor((x - LABEL) / plotW() * bins.n));
     tip.hidden = hover < 0;
     if (hover >= 0) {
-        const t = Math.round(range[0] + (range[1] - range[0]) * hover / bins.n);
+        const t = Math.round(xToTime(LABEL + (hover + .5) / bins.n * plotW())), cut = cutAt(t);
         tip.replaceChildren(el("div", formatTime(t)));
+        if (cut !== undefined) tip.append(el("div", `Nothing for ${duration(axis.t[cut + 1] - axis.t[cut])}, drawn shorter`));
         lanes.forEach((s, l) => {
             const line = el("div"), key = el("i");
             key.style.background = `var(--s${s})`;
@@ -1375,8 +1430,10 @@ canvas.addEventListener("pointerup", () => {
     } else if (marker) {
         jump(marker.i);
     } else if (view.length) {
-        const pos = lowerBound(view, xToTime(x0), i => rows[i][1]);
-        select(view[Math.min(pos, view.length - 1)], true);
+        // Selects the closest one.
+        const pos = Math.min(lowerBound(view, xToTime(x0), i => rows[i][1]), view.length - 1);
+        const distance = k => Math.abs(timeToX(rows[view[k]][1]) - x0);
+        select(view[pos > 0 && distance(pos - 1) < distance(pos) ? pos - 1 : pos], true);
     }
 });
 canvas.addEventListener("dblclick", () => { range = full.slice(); applyFilters(); });
