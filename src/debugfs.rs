@@ -16,7 +16,7 @@ use crate::{
     device::{Address, ConfigSpace, Device, saved_error},
     drom::Drom,
     genmask_t,
-    margining::Margining,
+    margining::{MARGINING_DIR, Margining},
     sideband::Sideband,
     usb4, util, vendor,
 };
@@ -1398,6 +1398,7 @@ pub struct Adapter {
     credits: Option<Credits>,
     // Only used if the adapter is saved. The port itself does not have the retimer index.
     sideband: Vec<(Option<u8>, Sideband)>,
+    margining: Option<bool>,
     usb4: bool,
     upstream: bool,
 }
@@ -1431,6 +1432,7 @@ impl Adapter {
             counter_regs: None,
             credits: None,
             sideband: Vec::new(),
+            margining: None,
             usb4,
             upstream,
         }
@@ -1471,7 +1473,12 @@ impl Adapter {
     }
 
     pub(crate) fn set_saved(&mut self) {
+        self.margining = self.has_margining();
         self.debugfs_path = None;
+    }
+
+    pub(crate) fn set_saved_margining(&mut self, margining: Option<bool>) {
+        self.margining = margining;
     }
 
     pub(crate) fn add_saved_sideband(&mut self, retimer: Option<u8>, mut sideband: Sideband) {
@@ -2114,6 +2121,23 @@ impl Adapter {
             adapter: self.adapter,
             index,
         })
+    }
+
+    /// Returns `true` if the kernel has receiver lane margining for this adapter.
+    ///
+    /// Only the lane 0 adapters of USB4 ports that are connected can have it, and only if the driver
+    /// manages the links and not the firmware. The hardware may still not support it, that is known
+    /// after [`margining()`](Self::margining) is called.
+    ///
+    /// Returns `None` if this comes from a saved state that does not tell it.
+    pub fn has_margining(&self) -> Option<bool> {
+        if !self.is_lane0() {
+            return Some(false);
+        }
+        match self.port_path() {
+            Some(path) => Some(path.join(MARGINING_DIR).exists()),
+            None => self.margining,
+        }
     }
 
     /// Returns receiver lane margining of the USB4 port, or retimer `index` of it.

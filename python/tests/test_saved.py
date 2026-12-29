@@ -181,6 +181,9 @@ class SavedState(unittest.TestCase):
         self.assertEqual(adapter.state, "CL0")
         self.assertEqual(adapter.link_generation, 3)
         self.assertTrue(adapter.has_sideband)
+        # The state is from a version that did not save this.
+        self.assertIsNone(adapter.has_margining)
+        self.assertIs(self.device.adapter(2).has_margining, False)
         self.assertEqual(adapter.min_hop, 8)
         self.assertEqual(adapter.downstream_route, 1)
         self.assertIsNone(adapter.upstream_route)

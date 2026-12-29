@@ -148,6 +148,9 @@ struct SavedAdapter {
     sideband: Option<Vec<SavedSidebandRegister>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     retimers: Vec<SavedRetimer>,
+    /// Only the lane 0 adapters have this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    margining: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -329,6 +332,7 @@ impl From<&Adapter> for SavedAdapter {
                     })
                 })
                 .collect(),
+            margining: adapter.has_margining().filter(|_| adapter.is_lane0()),
         }
     }
 }
@@ -366,6 +370,7 @@ impl SavedAdapter {
             let sideband = load_sideband(true, retimer.sideband)?;
             adapter.add_saved_sideband(Some(retimer.index), sideband);
         }
+        adapter.set_saved_margining(self.margining);
 
         Ok(adapter)
     }
@@ -1073,6 +1078,37 @@ mod test {
         assert!(!adapter.has_sideband());
         assert!(adapter.sideband().is_err());
         assert!(adapter.retimer_sideband(1).is_err());
+    }
+
+    #[test]
+    fn margining() {
+        // Earlier versions did not save this.
+        let old = State::parse(&state().to_string()).unwrap();
+        assert_eq!(old.devices()[0].adapter(1).unwrap().has_margining(), None);
+        assert_eq!(
+            old.devices()[0].adapter(9).unwrap().has_margining(),
+            Some(false)
+        );
+
+        for value in [true, false] {
+            let mut state = state();
+            state["devices"][0]["adapters"][0]["margining"] = json!(value);
+
+            let mut out = Vec::new();
+            let state = State::parse(&state.to_string()).unwrap();
+            state.write(&mut out).unwrap();
+            let state = State::parse(std::str::from_utf8(&out).unwrap()).unwrap();
+            let adapter = state.devices()[0].adapter(1).unwrap();
+            assert_eq!(adapter.has_margining(), Some(value));
+            // No access to the hardware.
+            assert!(adapter.margining(None).is_err());
+
+            let out: Value = serde_json::from_slice(&out).unwrap();
+            for adapter in out["devices"][0]["adapters"].as_array().unwrap() {
+                let adapter = adapter.as_object().unwrap();
+                assert_eq!(adapter.contains_key("margining"), adapter["adapter"] == 1);
+            }
+        }
     }
 
     #[test]

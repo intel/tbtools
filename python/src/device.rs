@@ -249,6 +249,14 @@ impl Adapter {
         self.inner.has_sideband()
     }
 
+    /// True if the kernel has receiver lane margining for this adapter, see margining().
+    ///
+    /// None if this comes from a saved state that does not tell it.
+    #[getter]
+    fn has_margining(&self) -> Option<bool> {
+        self.inner.has_margining()
+    }
+
     /// Smallest input HopID, or None if the adapter does not have paths.
     #[getter]
     fn min_hop(&self) -> Option<u16> {

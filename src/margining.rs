@@ -28,7 +28,7 @@ static BER_LEVEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r".+ \((\d+)\
 static SELECT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[(\w+)\]").unwrap());
 
 // Margining directory and the possible attributes.
-const MARGINING_DIR: &str = "margining";
+pub(crate) const MARGINING_DIR: &str = "margining";
 const MARGINING_BER_LEVEL_CONTOUR: &str = "ber_level_contour";
 const MARGINING_CAPS: &str = "caps";
 const MARGINING_DWELL_TIME: &str = "dwell_time";
