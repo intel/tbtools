@@ -68,7 +68,7 @@ uninstall-binaries:
 	$(RM) -f $(PREFIX)/bin/lstb
 
 build-python:
-	$(CARGO) build $(CFLAGS) --package tbtools-python --target-dir target
+	$(CARGO) build $(CFLAGS) $(FEATURES) --package tbtools-python --target-dir target
 	# Allows using it without installing
 	$(LN) -sf $(PYTHON_LIB) $(PYTHON_BUILD_DIR)/$(PYTHON_MODULE)
 

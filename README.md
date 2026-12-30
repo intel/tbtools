@@ -105,7 +105,8 @@ $ cargo build --features bpf
 
 When building through the `Makefile` this is done automatically if
 `clang` is found. It can be forced either way with `make BPF=1` or
-`make BPF=0`.
+`make BPF=0`. The Python module has the same as `tbtools.tune` if it is built with
+`bpf` too.
 
 The tools can be built on other Unix systems too. There is no access to the
 devices but for example traces taken on a Linux system can be viewed there:

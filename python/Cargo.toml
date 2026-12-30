@@ -13,6 +13,11 @@ crate-type = ["cdylib"]
 test = false
 doctest = false
 
+[features]
+default = []
+# Enables tbtools.tune, see the bpf feature of the library.
+bpf = ["tb/bpf"]
+
 [dependencies]
 # With extension-module it is not linked to the Python library so it works with
 # any Python 3.9 or later.

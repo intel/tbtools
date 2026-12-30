@@ -24,6 +24,29 @@ DROM = bytes.fromhex(
 )
 
 
+@unittest.skipUnless(hasattr(tbtools, "tune"), "built without BPF")
+class Tune(unittest.TestCase):
+    def test_invalid(self):
+        """These are found before the BPF program is loaded."""
+        tune = tbtools.tune
+        with self.assertRaises(ValueError):
+            tune.credits(0x8086, 0x1234, pcie=128)
+        with self.assertRaises(ValueError):
+            tune.credits(0x8086, 0x1234, dp_main=0)
+        with self.assertRaises(ValueError):
+            tune.limit_dp(0x8086, 0x1234, [13, 64])
+        with self.assertRaises(ValueError):
+            tune.force_tunnel(0, 0, 1, 13)
+        with self.assertRaises(ValueError):
+            tune.fixup(0x8086, 0x1234, 64, order=1)
+        with self.assertRaises(ValueError):
+            tune.counters("sata")
+        with self.assertRaises(ValueError):
+            tune.counters("dma", adapter=64)
+        with self.assertRaises(ValueError):
+            tune.counters(hopid=0)
+
+
 class SavedState(unittest.TestCase):
     def setUp(self):
         self.state = tbtools.State.read(STATE)

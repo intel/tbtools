@@ -16,6 +16,7 @@ use std::{
     io::{Error, ErrorKind, Result},
     mem::{self, MaybeUninit},
     ptr, slice,
+    str::FromStr,
 };
 
 use clap::ValueEnum;
@@ -79,6 +80,15 @@ pub enum PathKind {
     Dp,
     /// Paths between hosts
     Dma,
+}
+
+impl FromStr for PathKind {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        <Self as ValueEnum>::from_str(s, true)
+            .map_err(|_| invalid_input(format!("unsupported kind: {s}")))
+    }
 }
 
 impl PathKind {

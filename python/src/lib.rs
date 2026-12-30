@@ -21,6 +21,8 @@ mod register;
 mod sideband;
 mod state;
 mod trace;
+#[cfg(feature = "bpf")]
+mod tune;
 mod tunnel;
 
 /// Converts errors about the arguments to what Python users expect.
@@ -97,6 +99,10 @@ mod tbtools {
         trace::{Field, PortOperation, RouterOperation, TraceEntry, trace_module},
         tunnel::{Hop, Path, Tunnel, find_tunnels},
     };
+
+    #[cfg(feature = "bpf")]
+    #[pymodule_export]
+    use crate::tune::tune_module;
 
     #[pymodule_export]
     #[allow(non_upper_case_globals)]
