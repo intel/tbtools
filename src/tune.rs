@@ -15,9 +15,10 @@
 use std::{
     io::{Error, ErrorKind, Result},
     mem::{self, MaybeUninit},
-    slice,
+    ptr, slice,
 };
 
+use clap::ValueEnum;
 use libbpf_rs::{
     Link, MapCore, MapFlags,
     skel::{OpenSkel, SkelBuilder},
@@ -68,6 +69,41 @@ pub struct Credits {
     pub pcie: Option<u8>,
     /// Applies only to host routers.
     pub dma: Option<u8>,
+}
+
+/// What kind of tunnel the path is part of.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+pub enum PathKind {
+    Pcie,
+    Usb3,
+    Dp,
+    /// Paths between hosts
+    Dma,
+}
+
+impl PathKind {
+    // These match PATH_* in fixup.bpf.c.
+    fn as_u8(self) -> u8 {
+        match self {
+            Self::Pcie => 1,
+            Self::Usb3 => 2,
+            Self::Dp => 3,
+            Self::Dma => 4,
+        }
+    }
+}
+
+/// Selects paths, the ones that are `None` match all of them.
+///
+/// The `route`, `adapter` and `hopid` need to match either the source or the destination of the
+/// path, so both directions are selected.
+#[derive(Clone, Debug, Default)]
+pub struct PathFilter {
+    pub domain: u8,
+    pub kind: Option<PathKind>,
+    pub route: Option<u64>,
+    pub adapter: Option<u8>,
+    pub hopid: Option<u16>,
 }
 
 /// Source and destination adapter of a tunnel.
@@ -136,7 +172,12 @@ fn attach(
         .rodata_data
         .as_deref_mut()
         .ok_or_else(|| Error::other("rodata is not memory mapped"))?;
-    setup(skel.struct_ops.fixup_ops_mut(), rodata);
+    let ops = skel.struct_ops.fixup_ops_mut();
+    setup(ops, rodata);
+    // Allows the rest to work with kernels that do not have this one.
+    if !rodata.apply_counters {
+        ops.counter_preference = ptr::null_mut();
+    }
 
     let mut skel = skel.load().map_err(bpf_error)?;
 
@@ -233,6 +274,29 @@ pub fn clx(domain: u8, route: Option<u64>, cl0s: bool, cl1: bool, cl2: bool) -> 
         rodata.clx_domain = domain;
         rodata.clx_route = route.unwrap_or(0);
         rodata.clx_states = states;
+    })
+}
+
+/// Enables packet counters for the paths that match `filter`.
+///
+/// Applies to paths that are created after this. They are counted in each router they go through,
+/// as long as the adapter where the packets come in has counters left.
+pub fn counters(filter: &PathFilter) -> Result<Tuning> {
+    if let Some(adapter) = filter.adapter {
+        check_adapter(adapter)?;
+    }
+    if filter.hopid == Some(0) {
+        return Err(invalid_input("HopID 0 is not used by tunnels".to_string()));
+    }
+
+    attach(&[], None, |_, rodata| {
+        rodata.apply_counters = true;
+        rodata.counters_domain = filter.domain;
+        rodata.counters_kind = filter.kind.map_or(0, PathKind::as_u8);
+        rodata.counters_any_route = filter.route.is_none();
+        rodata.counters_route = filter.route.unwrap_or(0);
+        rodata.counters_adapter = filter.adapter.unwrap_or(0);
+        rodata.counters_hopid = filter.hopid.unwrap_or(0);
     })
 }
 

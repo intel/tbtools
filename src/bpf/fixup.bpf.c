@@ -14,6 +14,11 @@
 #define TB_TYPE_PORT		0x000001
 #define TB_TYPE_DP_IN		0x0e0101
 #define TB_TYPE_DP_OUT		0x0e0102
+#define TB_TYPE_NHI		0x000002
+#define TB_TYPE_PCIE_DOWN	0x100101
+#define TB_TYPE_PCIE_UP		0x100102
+#define TB_TYPE_USB3_GX_DOWN	0x200101
+#define TB_TYPE_USB3_GX_UP	0x200102
 
 #define TB_CL0S			(1 << 0)
 #define TB_CL1			(1 << 1)
@@ -24,6 +29,11 @@
 #define DP_MAIN_CREDITS		(1 << 2)
 #define PCIE_CREDITS		(1 << 3)
 #define DMA_CREDITS		(1 << 4)
+
+#define PATH_PCIE		1
+#define PATH_USB3		2
+#define PATH_DP			3
+#define PATH_DMA		4
 
 const volatile u32 credits_mask;
 
@@ -45,6 +55,15 @@ const volatile bool apply_clx;
 const volatile u8 clx_domain;
 const volatile u64 clx_route;
 const volatile u8 clx_states;
+
+/* Zero means any except for the domain and the route */
+const volatile bool apply_counters;
+const volatile u8 counters_domain;
+const volatile u8 counters_kind;
+const volatile bool counters_any_route;
+const volatile u64 counters_route;
+const volatile u8 counters_adapter;
+const volatile u16 counters_hopid;
 
 struct adapter_fixup {
 	u8 adapter;
@@ -273,12 +292,59 @@ int BPF_PROG(tunnel_preference, const struct tb_port *src,
 	return -EOPNOTSUPP;
 }
 
+static inline u8 path_kind(const struct tb_port *src)
+{
+	switch (src->config.type) {
+	case TB_TYPE_PCIE_DOWN:
+	case TB_TYPE_PCIE_UP:
+		return PATH_PCIE;
+	case TB_TYPE_USB3_GX_DOWN:
+	case TB_TYPE_USB3_GX_UP:
+		return PATH_USB3;
+	case TB_TYPE_DP_IN:
+	case TB_TYPE_DP_OUT:
+		return PATH_DP;
+	case TB_TYPE_NHI:
+	case TB_TYPE_PORT:
+		/* Path from the other host starts from the lane adapter */
+		return PATH_DMA;
+	default:
+		return 0;
+	}
+}
+
+static inline bool counters_match(const struct tb_port *port, int hopid)
+{
+	if (!counters_any_route && tb_route(port->sw) != counters_route)
+		return false;
+	if (counters_adapter && port->port != counters_adapter)
+		return false;
+	return !counters_hopid || hopid == counters_hopid;
+}
+
+SEC("struct_ops/counter_preference")
+int BPF_PROG(counter_preference, const struct tb_port *src, int src_hopid,
+	     const struct tb_port *dst, int dst_hopid)
+{
+	if (!apply_counters || src->sw->tb->index != counters_domain)
+		return -EOPNOTSUPP;
+	if (counters_kind && path_kind(src) != counters_kind)
+		return -EOPNOTSUPP;
+	if (!counters_match(src, src_hopid) && !counters_match(dst, dst_hopid))
+		return -EOPNOTSUPP;
+
+	bpf_printk("counting packets %llx:%u -> %llx:%u\n",
+		   tb_route(src->sw), src->port, tb_route(dst->sw), dst->port);
+	return 1;
+}
+
 SEC(".struct_ops.link")
 struct tb_bpf_ops fixup_ops = {
 	.switch_fixup = (void *)switch_fixup,
 	.port_fixup = (void *)port_fixup,
 	.clx_preference = (void *)clx_preference,
 	.tunnel_preference = (void *)tunnel_preference,
+	.counter_preference = (void *)counter_preference,
 };
 
 char _license[] SEC("license") = "GPL";

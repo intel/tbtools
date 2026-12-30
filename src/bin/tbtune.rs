@@ -8,7 +8,7 @@ use num_traits::Num;
 use std::{io, str::FromStr};
 
 use tbtools::{
-    tune::{self, AdapterFixup, AdapterPair, Credits},
+    tune::{self, AdapterFixup, AdapterPair, Credits, PathFilter, PathKind},
     util,
 };
 
@@ -70,6 +70,27 @@ enum Commands {
         /// Do not enable any CL states.
         #[arg(long, group = "states", conflicts_with_all = ["cl0s", "cl1", "cl2"])]
         disable: bool,
+    },
+    /// Counts packets of the paths that are created after this.
+    ///
+    /// Router, adapter and HopID can be the source or the destination of the path. By default
+    /// all paths are counted, but some adapters have only a few counters.
+    Counters {
+        /// Domain number.
+        #[arg(short, long, default_value_t = 0)]
+        domain: u8,
+        /// Count only paths of this kind of tunnels.
+        #[arg(short, long, value_enum)]
+        kind: Option<PathKind>,
+        /// Route string of the router.
+        #[arg(value_parser = util::parse_route, short, long)]
+        route: Option<u64>,
+        /// Adapter number.
+        #[arg(short, long, value_parser = clap::value_parser!(u8).range(1..64))]
+        adapter: Option<u8>,
+        /// HopID in the adapter.
+        #[arg(short = 'H', long, value_parser = clap::value_parser!(u16).range(1..2048))]
+        hopid: Option<u16>,
     },
     /// Force a given DP IN/OUT pair for DP tunneling.
     ForceDp {
@@ -190,6 +211,19 @@ fn main() -> io::Result<()> {
             // Nothing else can be set with this.
             disable: _,
         } => tune::clx(domain, route, cl0s, cl1, cl2)?,
+        Commands::Counters {
+            domain,
+            kind,
+            route,
+            adapter,
+            hopid,
+        } => tune::counters(&PathFilter {
+            domain,
+            kind,
+            route,
+            adapter,
+            hopid,
+        })?,
         Commands::KeepDp { domain } => {
             let mut pairs = tune::dp_tunnels(domain)?;
             if pairs.is_empty() {

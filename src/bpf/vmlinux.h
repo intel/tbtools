@@ -54070,6 +54070,7 @@ struct tb_bpf_ops {
 	void (*port_fixup)(struct tb_port *);
 	int (*clx_preference)(const struct tb_switch *);
 	int (*tunnel_preference)(const struct tb_port *, const struct tb_port *);
+	int (*counter_preference)(const struct tb_port *, int, const struct tb_port *, int);
 };
 
 struct bpf_struct_ops_tb_bpf_ops {
@@ -134133,6 +134134,7 @@ struct tb_port {
 	u8 link_nr: 1;
 	struct ida in_hopids;
 	struct ida out_hopids;
+	struct ida counters;
 	struct list_head list;
 	unsigned int total_credits;
 	unsigned int ctl_credits;
