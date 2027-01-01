@@ -9,7 +9,7 @@ use crate::{
     not_found,
     register::{self, Key, NewValue, Register},
     sideband::Sideband,
-    to_py_err,
+    to_dict, to_py_err,
 };
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
 use std::{collections::BTreeMap, io, path::PathBuf, time::Duration};
@@ -416,6 +416,24 @@ impl Adapter {
             })
             .map_err(to_py_err)?;
         Ok(Sideband::new(inner, self.inner.adapter()))
+    }
+
+    /// Returns what the USB4 port, or one of its retimers, can measure as a dictionary.
+    ///
+    /// This is the same as margining().caps, or None if it does not have margining. However, this does
+    /// not access the hardware and works with the saved states too. Raises OSError if the saved state
+    /// does not tell it.
+    #[pyo3(signature = (retimer=None))]
+    fn margining_caps<'py>(
+        &self,
+        py: Python<'py>,
+        retimer: Option<u8>,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        self.inner
+            .margining_caps(retimer)
+            .map_err(to_py_err)?
+            .map(|caps| to_dict(py, &caps))
+            .transpose()
     }
 
     /// Returns receiver lane margining of the USB4 port, or one of its retimers.

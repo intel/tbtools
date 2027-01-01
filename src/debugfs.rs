@@ -16,7 +16,7 @@ use crate::{
     device::{Address, ConfigSpace, Device, saved_error},
     drom::Drom,
     genmask_t,
-    margining::{MARGINING_DIR, Margining},
+    margining::{self, MARGINING_DIR, Margining},
     sideband::Sideband,
     usb4, util, vendor,
 };
@@ -29,6 +29,7 @@ use std::{
     fmt::{self, Display},
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, BufWriter, Error, ErrorKind, Read, Result, Write},
+    iter,
     ops::RangeInclusive,
     path::PathBuf,
     sync::{LazyLock, Mutex},
@@ -1399,6 +1400,8 @@ pub struct Adapter {
     // Only used if the adapter is saved. The port itself does not have the retimer index.
     sideband: Vec<(Option<u8>, Sideband)>,
     margining: Option<bool>,
+    // Of the port and its retimers.
+    margining_caps: Option<Vec<(Option<u8>, [u32; 3])>>,
     usb4: bool,
     upstream: bool,
 }
@@ -1433,6 +1436,7 @@ impl Adapter {
             credits: None,
             sideband: Vec::new(),
             margining: None,
+            margining_caps: None,
             usb4,
             upstream,
         }
@@ -1474,7 +1478,49 @@ impl Adapter {
 
     pub(crate) fn set_saved(&mut self) {
         self.margining = self.has_margining();
+        self.margining_caps = self.read_margining_caps();
         self.debugfs_path = None;
+    }
+
+    pub(crate) fn saved_margining_caps(&self) -> Option<&[(Option<u8>, [u32; 3])]> {
+        self.margining_caps.as_deref()
+    }
+
+    pub(crate) fn set_saved_margining_caps(&mut self, caps: Option<Vec<(Option<u8>, [u32; 3])>>) {
+        self.margining_caps = caps;
+    }
+
+    // Returns directory of the port or one of its retimers, `None` if the adapter is saved.
+    fn margining_path(&self, index: Option<u8>) -> Option<PathBuf> {
+        let port_path = self.port_path()?;
+        let path = match index {
+            // The retimers are next to the routers.
+            Some(index) => self.debugfs_path.as_ref()?.with_file_name(format!(
+                "{}-{:x}:{}.{index}",
+                self.domain, self.route, self.adapter
+            )),
+            None => port_path,
+        };
+        Some(path.join(MARGINING_DIR))
+    }
+
+    // Reads the capabilities of the port and its retimers, `None` if this fails.
+    fn read_margining_caps(&self) -> Option<Vec<(Option<u8>, [u32; 3])>> {
+        if !self.is_lane0() {
+            return None;
+        }
+        let mut found = Vec::new();
+        // The kernel does not look for more of them.
+        const MAX_RETIMERS: u8 = 6;
+
+        for index in iter::once(None).chain((1..=MAX_RETIMERS).map(Some)) {
+            match margining::Caps::read_values(&self.margining_path(index)?) {
+                Ok(values) => found.push((index, values)),
+                Err(err) if err.kind() == ErrorKind::NotFound => (),
+                Err(_) => return None,
+            }
+        }
+        Some(found)
     }
 
     pub(crate) fn set_saved_margining(&mut self, margining: Option<bool>) {
@@ -2137,6 +2183,36 @@ impl Adapter {
         match self.port_path() {
             Some(path) => Some(path.join(MARGINING_DIR).exists()),
             None => self.margining,
+        }
+    }
+
+    /// Returns what the receiver of the USB4 port, or retimer `index` of it, can measure.
+    ///
+    /// Returns `None` if it does not have margining. This is faster than
+    /// [`margining()`](Self::margining) because it does not access the hardware, and works also if
+    /// this comes from a saved state. Returns an error if the saved state does not tell it.
+    pub fn margining_caps(&self, index: Option<u8>) -> Result<Option<margining::Caps>> {
+        if !self.is_lane0() {
+            return Ok(None);
+        }
+        let values = if let Some(path) = self.margining_path(index) {
+            match margining::Caps::read_values(&path) {
+                Ok(values) => Some(values),
+                Err(err) if err.kind() == ErrorKind::NotFound => None,
+                Err(err) => return Err(err),
+            }
+        } else {
+            let saved = self.margining_caps.as_ref().ok_or_else(|| {
+                Error::new(
+                    ErrorKind::NotFound,
+                    "margining capabilities are not in the saved state",
+                )
+            })?;
+            saved.iter().find(|(i, _)| *i == index).map(|(_, v)| *v)
+        };
+        match values {
+            Some(values) => margining::Caps::parse(values, self.link_speed()),
+            None => Ok(None),
         }
     }
 

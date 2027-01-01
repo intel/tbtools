@@ -348,7 +348,24 @@ impl Caps {
     }
 
     fn with_path(path: &Path, speed: Speed) -> Result<Self> {
-        Self::new(read_dwords(path, MARGINING_CAPS)?, speed)
+        Self::new(Self::read_values(path)?, speed)
+    }
+
+    /// Reads the values from the margining directory. The kernel has these already so this does not
+    /// access the hardware.
+    pub(crate) fn read_values(path: &Path) -> Result<[u32; 3]> {
+        read_dwords(path, MARGINING_CAPS)
+    }
+
+    /// Returns `None` if margining is not actually supported. Some routers such as the Anker one
+    /// are like this even though it's spec violation.
+    pub(crate) fn parse(values: [u32; 3], speed: Speed) -> Result<Option<Self>> {
+        let caps = Self::new(values, speed)?;
+        Ok(caps.is_supported().then_some(caps))
+    }
+
+    fn is_supported(&self) -> bool {
+        self.hardware || self.software
     }
 }
 
@@ -1294,10 +1311,7 @@ impl Margining {
             Ok(caps) => Ok(caps),
         }?;
 
-        // Check that the margining is actually supported. Some routers such as the Anker one does
-        // not support margining even though it's spec violation.
-
-        if !caps.hardware && !caps.software {
+        if !caps.is_supported() {
             return Err(Error::from(ErrorKind::Unsupported));
         }
 

@@ -184,6 +184,9 @@ class SavedState(unittest.TestCase):
         # The state is from a version that did not save this.
         self.assertIsNone(adapter.has_margining)
         self.assertIs(self.device.adapter(2).has_margining, False)
+        with self.assertRaises(OSError):
+            adapter.margining_caps()
+        self.assertIsNone(self.device.adapter(2).margining_caps())
         self.assertEqual(adapter.min_hop, 8)
         self.assertEqual(adapter.downstream_route, 1)
         self.assertIsNone(adapter.upstream_route)

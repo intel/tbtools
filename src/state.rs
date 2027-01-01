@@ -151,6 +151,17 @@ struct SavedAdapter {
     /// Only the lane 0 adapters have this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     margining: Option<bool>,
+    /// What the port and its retimers support, only the lane 0 adapters have this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    margining_caps: Option<Vec<SavedMarginingCaps>>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedMarginingCaps {
+    /// `None` is the port.
+    retimer: Option<u8>,
+    /// Same as in the kernel.
+    values: [u32; 3],
 }
 
 #[derive(Deserialize, Serialize)]
@@ -333,6 +344,11 @@ impl From<&Adapter> for SavedAdapter {
                 })
                 .collect(),
             margining: adapter.has_margining().filter(|_| adapter.is_lane0()),
+            margining_caps: adapter.saved_margining_caps().map(|caps| {
+                caps.iter()
+                    .map(|&(retimer, values)| SavedMarginingCaps { retimer, values })
+                    .collect()
+            }),
         }
     }
 }
@@ -371,6 +387,10 @@ impl SavedAdapter {
             adapter.add_saved_sideband(Some(retimer.index), sideband);
         }
         adapter.set_saved_margining(self.margining);
+        adapter.set_saved_margining_caps(
+            self.margining_caps
+                .map(|caps| caps.into_iter().map(|c| (c.retimer, c.values)).collect()),
+        );
 
         Ok(adapter)
     }
@@ -1078,6 +1098,42 @@ mod test {
         assert!(!adapter.has_sideband());
         assert!(adapter.sideband().is_err());
         assert!(adapter.retimer_sideband(1).is_err());
+    }
+
+    #[test]
+    fn margining_caps() {
+        let old = State::parse(&state().to_string()).unwrap();
+        let adapter = old.devices()[0].adapter(1).unwrap();
+        assert!(adapter.margining_caps(None).is_err());
+        let adapter = old.devices()[0].adapter(9).unwrap();
+        assert!(adapter.margining_caps(None).unwrap().is_none());
+
+        let mut state = state();
+        // The first retimer does not have time margining, and the second does not have anything.
+        state["devices"][0]["adapters"][0]["margining_caps"] = json!([
+            {"retimer": null, "values": [0x23, 0, 0]},
+            {"retimer": 1, "values": [0x1, 0, 0]},
+            {"retimer": 2, "values": [0, 0, 0]},
+        ]);
+        let mut out = Vec::new();
+        State::parse(&state.to_string())
+            .unwrap()
+            .write(&mut out)
+            .unwrap();
+        let state = State::parse(std::str::from_utf8(&out).unwrap()).unwrap();
+        let adapter = state.devices()[0].adapter(1).unwrap();
+        let caps = adapter.margining_caps(None).unwrap().unwrap();
+        assert!(caps.hardware && caps.software && caps.time.is_some());
+        assert!(
+            adapter
+                .margining_caps(Some(1))
+                .unwrap()
+                .unwrap()
+                .time
+                .is_none()
+        );
+        assert!(adapter.margining_caps(Some(2)).unwrap().is_none());
+        assert!(adapter.margining_caps(Some(3)).unwrap().is_none());
     }
 
     #[test]
